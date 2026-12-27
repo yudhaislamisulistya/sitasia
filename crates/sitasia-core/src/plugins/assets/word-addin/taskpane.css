@@ -470,6 +470,28 @@ select:focus {
   margin-right: 4px;
 }
 
+.cited-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cited-remove {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 3px;
+  flex-shrink: 0;
+}
+
+.cited-remove:hover {
+  color: var(--danger);
+}
+
 .empty {
   padding: 12px;
   text-align: center;

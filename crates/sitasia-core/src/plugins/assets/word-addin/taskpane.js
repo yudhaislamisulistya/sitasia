@@ -550,7 +550,10 @@ function renderCited() {
   state.citedIds.forEach((id, idx) => {
     const cached = state.citedItems.get(id);
     const li = document.createElement('li');
-    li.className = 'item';
+    li.className = 'item cited-row';
+
+    const body = document.createElement('div');
+    body.className = 'item-body';
     const title = document.createElement('span');
     title.className = 'item-title';
     const badge = document.createElement('span');
@@ -563,8 +566,21 @@ function renderCited() {
     meta.textContent = cached
       ? `${formatAuthors(cached.authors)}${cached.year ? ` (${cached.year})` : ''}`
       : 'Stored in document';
-    li.appendChild(title);
-    li.appendChild(meta);
+    body.appendChild(title);
+    body.appendChild(meta);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'cited-remove';
+    removeBtn.title = 'Remove this reference and update document citations';
+    removeBtn.setAttribute('aria-label', `Remove ${cached ? cached.title : id}`);
+    removeBtn.textContent = '×';
+    removeBtn.onclick = () => {
+      void handleRemoveCitedItem(id);
+    };
+
+    li.appendChild(body);
+    li.appendChild(removeBtn);
     els.citedList.appendChild(li);
   });
 }
@@ -856,12 +872,91 @@ async function formatClustersRequest(clusters, mode = null) {
   });
 }
 
-async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClusterId = null) {
+async function detectActiveCiteClusterId() {
+  if (!inWordHost()) return null;
+  try {
+    let found = null;
+    await globalThis.Word.run(async (context) => {
+      const sel = context.document.getSelection();
+      const parent = sel.parentContentControlOrNullObject;
+      parent.load(['isNullObject', 'tag']);
+      await context.sync();
+      if (!parent.isNullObject && typeof parent.tag === 'string' && parent.tag.startsWith(CITE_TAG_PREFIX)) {
+        found = parent.tag.slice(CITE_TAG_PREFIX.length);
+      }
+    });
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+async function syncClustersWithDocumentOrder(removedClusterIds = []) {
+  if (!inWordHost()) return { clusters: state.clusters, removedCount: 0, duplicateBibsRemoved: 0 };
+  let ordered = state.clusters;
+  let removedCount = 0;
+  let duplicateBibsRemoved = 0;
+
+  await globalThis.Word.run(async (context) => {
+    const controls = context.document.body.contentControls;
+    controls.load('items/tag');
+    await context.sync();
+
+    const byId = new Map(state.clusters.map((c) => [c.id, c]));
+    const seenClusterIds = new Set();
+    const reordered = [];
+    const removedSet = new Set(removedClusterIds);
+    let bibSeen = false;
+
+    for (const cc of controls.items) {
+      const tag = cc.tag || '';
+      if (tag === BIB_CONTROL_TAG) {
+        if (bibSeen) {
+          cc.delete(false);
+          duplicateBibsRemoved += 1;
+        } else {
+          bibSeen = true;
+        }
+        continue;
+      }
+      if (!tag.startsWith(CITE_TAG_PREFIX)) continue;
+      const cid = tag.slice(CITE_TAG_PREFIX.length);
+      if (removedSet.has(cid)) {
+        cc.delete(false);
+        removedCount += 1;
+        continue;
+      }
+      if (byId.has(cid) && !seenClusterIds.has(cid)) {
+        seenClusterIds.add(cid);
+        reordered.push(byId.get(cid));
+      }
+    }
+
+    for (const c of state.clusters) {
+      if (!seenClusterIds.has(c.id)) {
+        removedCount += 1;
+      }
+    }
+    ordered = reordered;
+    await context.sync();
+  });
+
+  return { clusters: ordered, removedCount, duplicateBibsRemoved };
+}
+
+async function syncWordDocumentControls(
+  clusters,
+  inTextList,
+  bibEntries,
+  newClusterId = null,
+  updateClusterId = null
+) {
   if (!inWordHost()) {
-    const newIdx = newClusterId
-      ? clusters.findIndex((c) => c.id === newClusterId)
+    const targetId = newClusterId || updateClusterId;
+    const targetIdx = targetId
+      ? clusters.findIndex((c) => c.id === targetId)
       : inTextList.length - 1;
-    const text = inTextList[newIdx] || inTextList[inTextList.length - 1] || '';
+    const text = inTextList[targetIdx] || inTextList[inTextList.length - 1] || '';
     if (text) {
       await navigator.clipboard.writeText(text);
     }
@@ -876,8 +971,18 @@ async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClu
     await context.sync();
 
     const byTag = new Map();
+    const extraBibControls = [];
     for (const cc of controls.items) {
-      if (cc.tag) byTag.set(cc.tag, cc);
+      if (!cc.tag) continue;
+      if (cc.tag === BIB_CONTROL_TAG) {
+        if (byTag.has(BIB_CONTROL_TAG)) {
+          extraBibControls.push(cc);
+        } else {
+          byTag.set(BIB_CONTROL_TAG, cc);
+        }
+      } else {
+        byTag.set(cc.tag, cc);
+      }
     }
 
     // Update all existing citation Content Controls in-place for live renumbering / style switch
@@ -886,7 +991,7 @@ async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClu
       const text = inTextList[i];
       if (!text) continue;
       const tag = `${CITE_TAG_PREFIX}${cluster.id}`;
-      if (cluster.id === newClusterId) {
+      if (cluster.id === newClusterId && !byTag.has(tag)) {
         const range = context.document.getSelection();
         const cc = range.insertContentControl();
         cc.tag = tag;
@@ -899,13 +1004,24 @@ async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClu
       } else if (byTag.has(tag)) {
         const cc = byTag.get(tag);
         cc.insertText(text, globalThis.Word.InsertLocation.replace);
+        if (cluster.id === updateClusterId || cluster.id === newClusterId) {
+          insertedText = text;
+        }
       }
     }
 
+    // Remove any accidental duplicate bibliography Content Controls
+    for (const extra of extraBibControls) {
+      extra.delete(false);
+    }
+
     // Auto-update bibliography Content Control if already inserted in the document
-    if (Array.isArray(bibEntries) && bibEntries.length > 0 && byTag.has(BIB_CONTROL_TAG)) {
+    if (byTag.has(BIB_CONTROL_TAG)) {
       const heading = (state.bibHeading || 'References').trim() || 'References';
-      const bibText = `${heading}\n\n${bibEntries.join('\n')}`;
+      const bibText =
+        Array.isArray(bibEntries) && bibEntries.length > 0
+          ? `${heading}\n\n${bibEntries.join('\n')}`
+          : '';
       byTag.get(BIB_CONTROL_TAG).insertText(bibText, globalThis.Word.InsertLocation.replace);
     }
 
@@ -915,34 +1031,83 @@ async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClu
   return { insertedText, mode: 'word' };
 }
 
+function mergeItemsIntoCluster(existingItems, incomingItems) {
+  const merged = existingItems.map((entry) => ({ ...entry }));
+  for (const incoming of incomingItems) {
+    const idx = merged.findIndex((e) => e.item_id === incoming.item_id);
+    if (idx >= 0) {
+      merged[idx] = {
+        ...merged[idx],
+        locator: incoming.locator || merged[idx].locator || '',
+        prefix: incoming.prefix || merged[idx].prefix || '',
+        suppress_author: incoming.suppress_author
+      };
+    } else {
+      merged.push({ ...incoming });
+    }
+  }
+  return merged;
+}
+
 async function handleInsertCitation() {
   if (state.selectedIds.length === 0) return;
   setButtonLoading(els.insertCitationBtn, true, 'Inserting…');
   setFeedback('');
   try {
-    const newCluster = {
-      id: makeClusterId(),
-      items: state.selectedIds.map((id) => {
-        const meta = state.selectedMeta.get(id) || {};
-        return {
-          item_id: id,
-          locator: (meta.locator || '').trim(),
-          prefix: (meta.prefix || '').trim(),
-          suppress_author: Boolean(meta.suppress_author)
-        };
-      })
-    };
-    const nextClusters = [...state.clusters, newCluster];
+    const incomingItems = state.selectedIds.map((id) => {
+      const meta = state.selectedMeta.get(id) || {};
+      return {
+        item_id: id,
+        locator: (meta.locator || '').trim(),
+        prefix: (meta.prefix || '').trim(),
+        suppress_author: Boolean(meta.suppress_author)
+      };
+    });
+
+    const activeClusterId = await detectActiveCiteClusterId();
+    const activeIdx = activeClusterId
+      ? state.clusters.findIndex((c) => c.id === activeClusterId)
+      : -1;
+
+    let nextClusters;
+    let newClusterId = null;
+    let updatedClusterId = null;
+    let paperCount = incomingItems.length;
+
+    if (activeIdx >= 0) {
+      const target = state.clusters[activeIdx];
+      const mergedItems = mergeItemsIntoCluster(target.items || [], incomingItems);
+      nextClusters = state.clusters.map((c, idx) =>
+        idx === activeIdx ? { ...c, items: mergedItems } : c
+      );
+      updatedClusterId = target.id;
+      paperCount = mergedItems.length;
+    } else {
+      const newCluster = {
+        id: makeClusterId(),
+        items: incomingItems
+      };
+      nextClusters = [...state.clusters, newCluster];
+      newClusterId = newCluster.id;
+    }
+
     const formatted = await formatClustersRequest(nextClusters, null);
     const inTextList = Array.isArray(formatted.in_text) ? formatted.in_text : [];
     const bibEntries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
-    const lastText = inTextList[inTextList.length - 1] || '';
-    if (!lastText) {
+    const targetIdx = updatedClusterId ? activeIdx : inTextList.length - 1;
+    const targetText = inTextList[targetIdx] || '';
+    if (!targetText) {
       setFeedback('Empty citation returned from Sitasia.', true);
       return;
     }
 
-    const res = await syncWordDocumentControls(nextClusters, inTextList, bibEntries, newCluster.id);
+    const res = await syncWordDocumentControls(
+      nextClusters,
+      inTextList,
+      bibEntries,
+      newClusterId,
+      updatedClusterId
+    );
     state.clusters = nextClusters;
     await persistCitationStateToDocument();
     state.selectedIds = [];
@@ -951,8 +1116,9 @@ async function handleInsertCitation() {
     renderCited();
 
     if (res.mode === 'word') {
+      const verb = updatedClusterId ? 'Updated citation in-place' : 'Inserted';
       setFeedback(
-        `Inserted ${res.insertedText} (${newCluster.items.length} paper${newCluster.items.length > 1 ? 's' : ''}).`
+        `${verb}: ${res.insertedText} (${paperCount} paper${paperCount > 1 ? 's' : ''}).`
       );
     } else {
       setFeedback(`Copied ${res.insertedText} (Word host not detected).`);
@@ -965,8 +1131,36 @@ async function handleInsertCitation() {
   }
 }
 
+async function handleRemoveCitedItem(itemId) {
+  if (!itemId) return;
+  const emptyClusterIds = [];
+  const nextClusters = [];
+  for (const cluster of state.clusters) {
+    const remaining = (cluster.items || []).filter((e) => e.item_id !== itemId);
+    if (remaining.length === 0) {
+      emptyClusterIds.push(cluster.id);
+    } else {
+      nextClusters.push({ ...cluster, items: remaining });
+    }
+  }
+  state.clusters = nextClusters;
+  if (inWordHost() && emptyClusterIds.length > 0) {
+    await syncClustersWithDocumentOrder(emptyClusterIds);
+  }
+  await persistCitationStateToDocument();
+  if (state.clusters.length > 0) {
+    await handleRefreshAllCitations(els.refreshCitesBtn);
+  } else {
+    if (inWordHost()) {
+      await syncWordDocumentControls([], [], [], null, null);
+    }
+    renderCited();
+    setFeedback('Removed reference from document citations.');
+  }
+}
+
 async function handleRefreshAllCitations(triggerBtn = null) {
-  if (state.clusters.length === 0) {
+  if (state.clusters.length === 0 && !inWordHost()) {
     setFeedback('No document citations to update yet.');
     return;
   }
@@ -974,14 +1168,37 @@ async function handleRefreshAllCitations(triggerBtn = null) {
   setButtonLoading(btn, true, 'Updating…');
   setFeedback('');
   try {
+    let removedCount = 0;
+    let duplicateBibsRemoved = 0;
+    if (inWordHost()) {
+      const synced = await syncClustersWithDocumentOrder([]);
+      state.clusters = synced.clusters;
+      removedCount = synced.removedCount;
+      duplicateBibsRemoved = synced.duplicateBibsRemoved;
+    }
+
+    if (state.clusters.length === 0) {
+      if (inWordHost()) {
+        await syncWordDocumentControls([], [], [], null, null);
+      }
+      await persistCitationStateToDocument();
+      setFeedback('No active citations found in document; cleared stale references.');
+      return;
+    }
+
     const formatted = await formatClustersRequest(state.clusters, null);
     const inTextList = Array.isArray(formatted.in_text) ? formatted.in_text : [];
     const bibEntries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
-    await syncWordDocumentControls(state.clusters, inTextList, bibEntries, null);
+    await syncWordDocumentControls(state.clusters, inTextList, bibEntries, null, null);
     await persistCitationStateToDocument();
-    setFeedback(`Updated ${state.clusters.length} citation(s) using ${state.style}.`);
+
+    const extras = [];
+    if (removedCount > 0) extras.push(`${removedCount} removed`);
+    if (duplicateBibsRemoved > 0) extras.push(`${duplicateBibsRemoved} duplicate bib removed`);
+    const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+    setFeedback(`Updated ${state.clusters.length} citation(s) in-place using ${state.style}${suffix}.`);
   } catch (err) {
-    setFeedback(err instanceof Error ? err.message : 'Failed to refresh citations', true);
+    setFeedback(err instanceof Error ? err.message : 'Failed to update references', true);
   } finally {
     setButtonLoading(btn, false);
     renderCited();
@@ -1007,10 +1224,13 @@ async function handleInsertBibliography() {
         const controls = body.contentControls;
         controls.load('items/tag');
         await context.sync();
-        const existing = controls.items.find((c) => c.tag === BIB_CONTROL_TAG);
+        const bibControls = controls.items.filter((c) => c.tag === BIB_CONTROL_TAG);
         const text = `${heading}\n\n${entries.join('\n')}`;
-        if (existing) {
-          existing.insertText(text, globalThis.Word.InsertLocation.replace);
+        if (bibControls.length > 0) {
+          bibControls[0].insertText(text, globalThis.Word.InsertLocation.replace);
+          for (let i = 1; i < bibControls.length; i += 1) {
+            bibControls[i].delete(false);
+          }
         } else {
           const cc = body.insertParagraph('', globalThis.Word.InsertLocation.end).insertContentControl();
           cc.tag = BIB_CONTROL_TAG;
@@ -1022,7 +1242,7 @@ async function handleInsertBibliography() {
         }
         await context.sync();
       });
-      setFeedback(`Inserted / updated bibliography (${entries.length} entries).`);
+      setFeedback(`Updated bibliography in-place (${entries.length} entries).`);
     } else {
       await navigator.clipboard.writeText(`${heading}\n\n${entries.join('\n\n')}`);
       setFeedback(`Copied bibliography (${entries.length} entries).`);
