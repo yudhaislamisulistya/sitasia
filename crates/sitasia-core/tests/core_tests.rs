@@ -1867,3 +1867,92 @@ fn pdf_extracts_xmp_metadata_and_link_annotation_doi() {
     );
     assert_eq!(extracted.year_hint, Some(2025));
 }
+
+#[test]
+fn paper_search_pagination_urls_parsers_and_s2_warning() {
+    use sitasia_core::lookup::paper_search::{
+        build_arxiv_search_url, build_crossref_search_url, build_openalex_search_url,
+        build_semantic_scholar_search_url, format_s2_rate_limit_warning,
+        parse_arxiv_search_page, parse_crossref_works_search_page, parse_openalex_search_page,
+        parse_semantic_scholar_search_page,
+    };
+
+    // URL builders for page 1 and page 3
+    let oa_p1 = build_openalex_search_url("Machine learning", Some(2020), Some(2025), 1, 10);
+    assert!(oa_p1.contains("per-page=10&page=1"));
+    assert!(oa_p1.contains("publication_year%3A%3E%3D2020"));
+    let oa_p3 = build_openalex_search_url("Machine learning", None, None, 3, 15);
+    assert!(oa_p3.contains("per-page=15&page=3"));
+
+    // S2 caps limit at 10 without key and 15 with key, and offsets properly
+    let s2_nokey = build_semantic_scholar_search_url("Machine learning", Some(2020), Some(2024), 3, 25, false);
+    assert!(s2_nokey.contains("offset=20&limit=10"));
+    assert!(s2_nokey.contains("&year=2020-2024"));
+    let s2_key = build_semantic_scholar_search_url("Machine learning", Some(2020), None, 2, 25, true);
+    assert!(s2_key.contains("offset=15&limit=15"));
+    assert!(s2_key.contains("&year=2020-"));
+
+    let cr_p3 = build_crossref_search_url("Machine learning", 3, 10);
+    assert!(cr_p3.contains("rows=10&offset=20"));
+    let ax_p3 = build_arxiv_search_url("Machine learning", 3, 10);
+    assert!(ax_p3.contains("start=20&max_results=10"));
+
+    // Page-aware parsers read total & has_more accurately
+    let oa_page = parse_openalex_search_page(
+        r#"{"meta":{"count":42},"results":[{"id":"W1","title":"Paper A","publication_year":2024}]}"#,
+        1,
+        10,
+    )
+    .expect("openalex page");
+    assert_eq!(oa_page.total, Some(42));
+    assert!(oa_page.has_more);
+    assert_eq!(oa_page.items.len(), 1);
+
+    let s2_page = parse_semantic_scholar_search_page(
+        r#"{"total":100,"offset":10,"next":20,"data":[{"paperId":"p1","title":"Paper B","year":2023}]}"#,
+        10,
+    )
+    .expect("s2 page");
+    assert_eq!(s2_page.total, Some(100));
+    assert!(s2_page.has_more);
+    assert_eq!(s2_page.items.len(), 1);
+
+    let cr_page = parse_crossref_works_search_page(
+        r#"{"message":{"total-results":5,"items":[{"type":"journal-article","title":["Paper C"],"issued":{"date-parts":[[2022]]}}]}}"#,
+        10,
+        10,
+    )
+    .expect("crossref page");
+    assert_eq!(cr_page.total, Some(5));
+    assert!(!cr_page.has_more);
+
+    let ax_page = parse_arxiv_search_page(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+            <opensearch:totalResults>25</opensearch:totalResults>
+            <entry>
+                <id>http://arxiv.org/abs/2401.00001v1</id>
+                <published>2024-01-01T00:00:00Z</published>
+                <title>Paper D</title>
+                <summary>Summary</summary>
+                <author><name>Jane Doe</name></author>
+            </entry>
+        </feed>"#,
+        0,
+        10,
+    )
+    .expect("arxiv page");
+    assert_eq!(ax_page.total, Some(25));
+    assert!(ax_page.has_more);
+    assert_eq!(ax_page.items.len(), 1);
+
+    // Rate limit warning omits raw URLs and guides user based on API key presence
+    let warn_no_key = format_s2_rate_limit_warning(20, false);
+    assert!(!warn_no_key.contains("https://"));
+    assert!(warn_no_key.contains("API key"));
+    assert!(warn_no_key.contains("20s"));
+
+    let warn_with_key = format_s2_rate_limit_warning(15, true);
+    assert!(!warn_with_key.contains("https://"));
+    assert!(warn_with_key.contains("15s"));
+    assert!(!warn_with_key.contains("add a Semantic Scholar API key"));
+}
