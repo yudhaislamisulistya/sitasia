@@ -4,7 +4,7 @@
   xmlns:d="http://openoffice.org/extensions/description/2006"
   xmlns:l="http://libreoffice.org/extensions/description/2011">
   <identifier value="org.sitasia.writer" />
-  <version value="0.1.1" />
+  <version value="0.2.0" />
   <display-name>
     <name lang="en">Sitasia Citation Plugin for LibreOffice Writer</name>
   </display-name>

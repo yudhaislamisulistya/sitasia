@@ -4,7 +4,7 @@
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:type="TaskPaneApp">
   <Id>8d45a7c0-6e91-4b5a-9b34-7a2c1d0f0211</Id>
-  <Version>0.1.1.0</Version>
+  <Version>0.2.0.0</Version>
   <ProviderName>Sitasia</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Sitasia Cite" />
