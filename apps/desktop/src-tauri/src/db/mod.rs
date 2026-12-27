@@ -265,6 +265,10 @@ pub struct UploadAttachmentResponse {
     pub deduplicated: bool,
     pub detected_doi: Option<String>,
     pub detected_arxiv_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1563,6 +1567,8 @@ impl DesktopDb {
             deduplicated,
             detected_doi,
             detected_arxiv_id,
+            oa_source: None,
+            oa_url: None,
         })
     }
 

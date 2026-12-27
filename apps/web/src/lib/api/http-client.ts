@@ -390,6 +390,13 @@ export class HttpApiClient implements SitasiaApiClient {
     );
   }
 
+  fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse> {
+    return this.requestJson<UploadAttachmentResponse>(
+      `/workspaces/${wid}/items/${itemId}/attachments/fetch-oa`,
+      { method: 'POST' }
+    );
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/attachments/${id}`, { method: 'DELETE' });
   }

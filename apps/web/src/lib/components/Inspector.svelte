@@ -2,8 +2,10 @@
   import {
     Check,
     Copy,
+    Download,
     ExternalLink,
     FileText,
+    Loader2,
     Plus,
     RefreshCw,
     RotateCcw,
@@ -54,6 +56,7 @@
   let citeInText = $state('');
   let citeBib = $state('');
   let citeLoading = $state(false);
+  let fetchingOa = $state(false);
   let pdfInputEl = $state<HTMLInputElement | null>(null);
 
   const item = $derived(app.selectedItem);
@@ -215,6 +218,28 @@
       await app.uploadPdfFiles(files, item.id);
     }
     input.value = '';
+  }
+
+  async function handleFetchOaPdf() {
+    if (!item || !app.activeWorkspaceId || fetchingOa) return;
+    fetchingOa = true;
+    try {
+      const res = await app.api.fetchOpenAccessPdf(app.activeWorkspaceId, item.id);
+      if (!app.selectedAttachments.some((a) => a.id === res.attachment.id)) {
+        app.selectedAttachments = [res.attachment, ...app.selectedAttachments];
+      }
+      app.notify(
+        `Downloaded Open Access PDF (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · deduplicated' : ''}`,
+        'success'
+      );
+    } catch (err) {
+      app.notify(
+        err instanceof Error ? err.message : 'No Open Access PDF found for this reference',
+        'error'
+      );
+    } finally {
+      fetchingOa = false;
+    }
   }
 
   async function assignCollection(cid: string) {
@@ -695,7 +720,7 @@
         <!-- PDFs & Quick Citation -->
         <div class="space-y-4">
           <div>
-            <div class="mb-2 flex items-center justify-between">
+            <div class="mb-2 flex items-center justify-between gap-2">
               <h3 class="text-xs font-semibold text-[var(--text-primary)]">Attachments</h3>
               <input
                 bind:this={pdfInputEl}
@@ -705,14 +730,33 @@
                 class="hidden"
                 onchange={handlePdfUpload}
               />
-              <button
-                type="button"
-                class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                onclick={() => pdfInputEl?.click()}
-              >
-                <Upload class="h-3 w-3" />
-                Attach PDF
-              </button>
+              <div class="flex items-center gap-1.5">
+                {#if item.doi || item.arxiv_id}
+                  <button
+                    type="button"
+                    disabled={fetchingOa}
+                    class="flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15 disabled:opacity-60"
+                    onclick={handleFetchOaPdf}
+                    title="Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall"
+                  >
+                    {#if fetchingOa}
+                      <Loader2 class="h-3 w-3 animate-spin" />
+                      Fetching...
+                    {:else}
+                      <Download class="h-3 w-3" />
+                      Fetch OA PDF
+                    {/if}
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => pdfInputEl?.click()}
+                >
+                  <Upload class="h-3 w-3" />
+                  Attach PDF
+                </button>
+              </div>
             </div>
 
             {#if app.selectedAttachments.length === 0}

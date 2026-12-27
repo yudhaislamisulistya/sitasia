@@ -10,6 +10,7 @@ use crate::models::{normalize_doi, ItemDraft};
 
 pub mod arxiv;
 pub mod crossref;
+pub mod open_access;
 pub mod openlibrary;
 pub mod pubmed;
 
@@ -177,5 +178,23 @@ impl MetadataLookupClient {
             Identifier::Isbn(isbn) => openlibrary::fetch_isbn(&self.http, &isbn).await,
             Identifier::Pmid(pmid) => pubmed::fetch_pmid(&self.http, &pmid).await,
         }
+    }
+
+    /// Find a legal Open Access PDF URL via arXiv, OpenAlex, or Unpaywall.
+    pub async fn find_open_access_pdf(
+        &self,
+        doi: Option<&str>,
+        arxiv_id: Option<&str>,
+    ) -> CoreResult<Option<open_access::OaPdfCandidate>> {
+        open_access::find_open_access_pdf(&self.http, doi, arxiv_id).await
+    }
+
+    /// Safely download an Open Access PDF candidate with SSRF & size guards.
+    pub async fn download_open_access_pdf(
+        &self,
+        candidate: &open_access::OaPdfCandidate,
+        max_bytes: usize,
+    ) -> CoreResult<Vec<u8>> {
+        open_access::download_open_access_pdf(&self.http, candidate, max_bytes).await
     }
 }

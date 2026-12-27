@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use serde_json::json;
 use sitasia_core::dedup::DuplicateCandidate;
 use sitasia_core::models::{
-    Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User, Workspace, WorkspaceType,
+    format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
+    Workspace, WorkspaceType, DEFAULT_PDF_FILENAME_TEMPLATE,
 };
 use sitasia_core::parsers::ReferenceFormat;
 use sitasia_sync::{SyncReport, SyncStatus};
@@ -718,4 +719,64 @@ pub async fn get_sync_status(
         .status(workspace_id)
         .await
         .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fetch_open_access_pdf(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+) -> Result<UploadAttachmentResponse, String> {
+    let item = state
+        .db
+        .get_item(workspace_id, item_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let has_doi = item.doi.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_arxiv = item
+        .arxiv_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_doi && !has_arxiv {
+        return Err(
+            "Reference has no DOI or arXiv ID to look up an Open Access PDF".to_string(),
+        );
+    }
+
+    let candidate = state
+        .lookup
+        .find_open_access_pdf(item.doi.as_deref(), item.arxiv_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            "No legal Open Access PDF found via arXiv, OpenAlex, or Unpaywall".to_string()
+        })?;
+
+    let pdf_bytes = state
+        .lookup
+        .download_open_access_pdf(&candidate, 50 * 1024 * 1024)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let file_name = format_pdf_filename(
+        DEFAULT_PDF_FILENAME_TEMPLATE,
+        &item.authors,
+        item.year,
+        &item.title,
+        item.venue.as_deref(),
+    );
+    let mut res = state
+        .db
+        .upload_attachment(
+            workspace_id,
+            item_id,
+            file_name,
+            "application/pdf".to_string(),
+            pdf_bytes,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    res.oa_source = Some(candidate.source);
+    res.oa_url = Some(candidate.url);
+    Ok(res)
 }

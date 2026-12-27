@@ -8,6 +8,9 @@ use sitasia_core::citation::{
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateReason};
 use sitasia_core::lookup::arxiv::parse_arxiv_atom;
 use sitasia_core::lookup::crossref::parse_crossref_json;
+use sitasia_core::lookup::open_access::{
+    arxiv_pdf_candidate, parse_openalex_oa_json, parse_unpaywall_json, validate_oa_pdf_url,
+};
 use sitasia_core::lookup::openlibrary::parse_openlibrary_json;
 use sitasia_core::lookup::pubmed::parse_pubmed_json;
 use sitasia_core::lookup::{detect_identifier, Identifier};
@@ -835,4 +838,47 @@ fn custom_citation_key_and_pdf_filename_templates() {
         ),
         "2017_Vaswani_Attention.pdf"
     );
+}
+
+#[test]
+fn open_access_pdf_parsers_and_ssrf_guard() {
+    let arxiv = arxiv_pdf_candidate("arXiv:1706.03762").expect("arxiv candidate");
+    assert_eq!(arxiv.url, "https://arxiv.org/pdf/1706.03762.pdf");
+    assert_eq!(arxiv.source, "arxiv");
+
+    let arxiv_url =
+        arxiv_pdf_candidate("https://arxiv.org/abs/2303.08774v2").expect("arxiv abs url");
+    assert_eq!(arxiv_url.url, "https://arxiv.org/pdf/2303.08774v2.pdf");
+
+    let openalex_json = r#"{
+        "best_oa_location": {
+            "pdf_url": "https://arxiv.org/pdf/1706.03762.pdf",
+            "version": "submittedVersion",
+            "license": "cc-by"
+        }
+    }"#;
+    let oa = parse_openalex_oa_json(openalex_json).expect("openalex candidate");
+    assert_eq!(oa.source, "openalex");
+    assert_eq!(oa.url, "https://arxiv.org/pdf/1706.03762.pdf");
+    assert_eq!(oa.license.as_deref(), Some("cc-by"));
+
+    let unpaywall_json = r#"{
+        "best_oa_location": null,
+        "oa_locations": [
+            { "url_for_pdf": "https://europepmc.org/articles/PMC12345?pdf=render", "version": "publishedVersion", "license": "cc-by" }
+        ]
+    }"#;
+    let upw = parse_unpaywall_json(unpaywall_json).expect("unpaywall candidate");
+    assert_eq!(upw.source, "unpaywall");
+    assert_eq!(upw.url, "https://europepmc.org/articles/PMC12345?pdf=render");
+
+    // SSRF guard rejects loopback, link-local, private, and non-HTTP schemes
+    assert!(validate_oa_pdf_url("http://127.0.0.1:8080/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://localhost/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://169.254.169.254/latest").is_err());
+    assert!(validate_oa_pdf_url("http://10.0.0.1/x.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://192.168.1.5/x.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://[::1]/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("file:///etc/passwd").is_err());
+    assert!(validate_oa_pdf_url("https://arxiv.org/pdf/1706.03762.pdf").is_ok());
 }

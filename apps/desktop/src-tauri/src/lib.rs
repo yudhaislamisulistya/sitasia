@@ -105,6 +105,7 @@ pub fn run() {
             commands::remove_tag_from_item,
             commands::list_attachments,
             commands::upload_attachment,
+            commands::fetch_open_access_pdf,
             commands::delete_attachment,
             commands::read_attachment_bytes,
             commands::list_annotations,

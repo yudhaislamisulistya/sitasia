@@ -240,6 +240,13 @@ export class TauriApiClient implements SitasiaApiClient {
     });
   }
 
+  fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse> {
+    return tauriInvoke<UploadAttachmentResponse>('fetch_open_access_pdf', {
+      workspace_id: wid,
+      item_id: itemId
+    });
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return tauriInvoke<void>('delete_attachment', { workspace_id: wid, id });
   }

@@ -213,6 +213,8 @@ export interface UploadAttachmentResponse {
   detected_doi?: string;
   detected_arxiv_id?: string;
   grobid_tei_xml?: string;
+  oa_source?: string;
+  oa_url?: string;
 }
 
 export type AnnotationType = 'highlight' | 'note' | 'area';
