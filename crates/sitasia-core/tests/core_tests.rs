@@ -1317,11 +1317,40 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
         .arg(&tmp_path)
         .output();
     let _ = std::fs::remove_file(&tmp_path);
-    if let Ok(output) = py_result {
+        if let Ok(output) = py_result {
         assert!(
             output.status.success(),
             "python3 zipfile validation failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn crossref_title_search_similarity_guard() {
+    use sitasia_core::lookup::crossref::parse_crossref_search_json;
+
+    let body = r#"{
+        "message": {
+            "items": [
+                {
+                    "type": "journal-article",
+                    "title": ["Attention Is All You Need"],
+                    "author": [{"given": "Ashish", "family": "Vaswani"}],
+                    "issued": {"date-parts": [[2017]]},
+                    "DOI": "10.48550/arXiv.1706.03762"
+                }
+            ]
+        }
+    }"#;
+
+    let matched = parse_crossref_search_json(body, "Attention is all you need!")
+        .expect("parse match")
+        .expect("should match close title");
+    assert_eq!(matched.title, "Attention Is All You Need");
+    assert_eq!(matched.year, Some(2017));
+
+    let rejected = parse_crossref_search_json(body, "Quantum Computing in Healthcare Systems")
+        .expect("parse non-match");
+    assert!(rejected.is_none());
 }

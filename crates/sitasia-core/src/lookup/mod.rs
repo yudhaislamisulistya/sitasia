@@ -182,6 +182,11 @@ impl MetadataLookupClient {
         }
     }
 
+    /// Search Crossref by title and return a match only when title similarity is high.
+    pub async fn lookup_by_title(&self, title: &str) -> CoreResult<Option<ItemDraft>> {
+        crossref::search_by_title(&self.http, title).await
+    }
+
     /// Find a legal Open Access PDF URL via arXiv, OpenAlex, or Unpaywall.
     pub async fn find_open_access_pdf(
         &self,

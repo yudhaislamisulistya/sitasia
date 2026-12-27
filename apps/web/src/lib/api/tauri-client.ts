@@ -171,6 +171,10 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<ItemDraft>('lookup_identifier', { identifier });
   }
 
+  lookupByTitle(title: string): Promise<ItemDraft | null> {
+    return tauriInvoke<ItemDraft | null>('lookup_by_title', { title });
+  }
+
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;

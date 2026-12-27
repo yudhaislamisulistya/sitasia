@@ -94,6 +94,7 @@ pub fn run() {
             commands::find_duplicates,
             commands::merge_items,
             commands::lookup_identifier,
+            commands::lookup_by_title,
             commands::fetch_citation_graph,
             commands::ai_ask_paper,
             commands::ai_summarize_paper,

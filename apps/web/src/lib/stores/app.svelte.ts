@@ -1030,11 +1030,31 @@ export class SitasiaStore {
     const wid = this.activeWorkspaceId;
     if (!wid || files.length === 0) return;
 
+    const parseHintAuthors = (raw?: string | null) => {
+      if (!raw?.trim()) return [];
+      return raw
+        .split(/[;]|,\s+(?=[A-Z][a-z]+\s+[A-Z])/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const parts = entry.split(/\s+/);
+          return {
+            family: parts[parts.length - 1],
+            given: parts.length > 1 ? parts.slice(0, -1).join(' ') : undefined
+          };
+        });
+    };
+
+    if (files.length > 1 && !targetItemId) {
+      this.notify(`Importing ${files.length} PDF files & extracting metadata…`, 'info');
+    }
+
     for (const file of files) {
       try {
         let itemId = targetItemId ?? null;
+        const cleanTitle =
+          file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
         if (!itemId) {
-          const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
           const created = await this.api.createItem(wid, {
             item_type: 'article-journal',
             title: cleanTitle,
@@ -1044,6 +1064,11 @@ export class SitasiaStore {
           itemId = created.id;
           if (this.activeCollectionId) {
             await this.api.addItemToCollection(wid, this.activeCollectionId, itemId);
+            if (this.scopedItemIds) {
+              const nextScope = new Set(this.scopedItemIds);
+              nextScope.add(itemId);
+              this.scopedItemIds = nextScope;
+            }
           }
         }
 
@@ -1066,26 +1091,77 @@ export class SitasiaStore {
         const nextPdfIds = new Set(this.pdfItemIds);
         nextPdfIds.add(itemId);
         this.pdfItemIds = nextPdfIds;
-        if (res.detected_doi && !targetItemId) {
-          try {
-            const enriched = await this.api.lookupIdentifier(res.detected_doi);
+
+        if (!targetItemId) {
+          let enriched: ItemDraft | null = null;
+          let sourceLabel = '';
+
+          if (res.detected_doi) {
+            try {
+              enriched = await this.api.lookupIdentifier(res.detected_doi);
+              sourceLabel = `DOI ${res.detected_doi}`;
+            } catch {
+              enriched = null;
+            }
+          }
+          if (!enriched && res.detected_arxiv_id) {
+            try {
+              enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
+              sourceLabel = `arXiv:${res.detected_arxiv_id}`;
+            } catch {
+              enriched = null;
+            }
+          }
+          const titleCandidate = res.title_hint?.trim() || cleanTitle;
+          if (!enriched && titleCandidate.length >= 6) {
+            try {
+              enriched = await this.api.lookupByTitle(titleCandidate);
+              if (enriched) sourceLabel = 'Crossref title match';
+            } catch {
+              enriched = null;
+            }
+          }
+
+          if (enriched) {
             const updated = await this.api.updateItem(wid, itemId, {
-              title: enriched.title,
-              authors: enriched.authors,
+              item_type: enriched.item_type,
+              title: enriched.title || titleCandidate,
+              authors: enriched.authors.length > 0 ? enriched.authors : parseHintAuthors(res.author_hint),
               year: enriched.year ?? undefined,
+              date_issued: enriched.date_issued ?? undefined,
               venue: enriched.venue ?? undefined,
               volume: enriched.volume ?? undefined,
               issue: enriched.issue ?? undefined,
               pages: enriched.pages ?? undefined,
-              doi: enriched.doi ?? res.detected_doi,
+              publisher: enriched.publisher ?? undefined,
+              doi: enriched.doi ?? res.detected_doi ?? undefined,
+              isbn: enriched.isbn ?? undefined,
+              issn: enriched.issn ?? undefined,
+              arxiv_id: enriched.arxiv_id ?? res.detected_arxiv_id ?? undefined,
+              url: enriched.url ?? undefined,
               abstract_text: enriched.abstract_text ?? undefined
             });
             this.items = this.items.map((i) => (i.id === itemId ? updated : i));
-            this.notify(`Uploaded & enriched "${updated.title}"`, 'success');
-          } catch {
+            this.notify(`Imported & extracted "${updated.title}" (${sourceLabel})`, 'success');
+          } else if (res.title_hint || res.author_hint || res.detected_doi || res.detected_arxiv_id) {
+            const hintAuthors = parseHintAuthors(res.author_hint);
+            const updated = await this.api.updateItem(wid, itemId, {
+              title: res.title_hint?.trim() || cleanTitle,
+              authors: hintAuthors.length > 0 ? hintAuthors : undefined,
+              doi: res.detected_doi ?? undefined,
+              arxiv_id: res.detected_arxiv_id ?? undefined
+            });
+            this.items = this.items.map((i) => (i.id === itemId ? updated : i));
             this.notify(
-              `Uploaded "${file.name}" (DOI detected: ${res.detected_doi})`,
-              res.deduplicated ? 'info' : 'success'
+              `Imported "${updated.title}" using PDF metadata hints${res.deduplicated ? ' · deduplicated' : ''}`,
+              'success'
+            );
+          } else {
+            this.notify(
+              res.deduplicated
+                ? `Attached "${file.name}" (deduplicated via SHA-256)`
+                : `Uploaded "${file.name}"`,
+              'success'
             );
           }
         } else {

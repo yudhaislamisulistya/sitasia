@@ -221,6 +221,18 @@ pub async fn lookup_identifier(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn lookup_by_title(
+    state: State<'_, DesktopState>,
+    title: String,
+) -> Result<Option<ItemDraft>, String> {
+    state
+        .lookup
+        .lookup_by_title(&title)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn list_collections(
     state: State<'_, DesktopState>,
     workspace_id: Uuid,

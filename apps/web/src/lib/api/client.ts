@@ -96,6 +96,7 @@ export interface SitasiaApiClient {
 
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
+  lookupByTitle(title: string): Promise<ItemDraft | null>;
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;

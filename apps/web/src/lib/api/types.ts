@@ -212,6 +212,8 @@ export interface UploadAttachmentResponse {
   deduplicated: boolean;
   detected_doi?: string;
   detected_arxiv_id?: string;
+  title_hint?: string | null;
+  author_hint?: string | null;
   grobid_tei_xml?: string;
   oa_source?: string;
   oa_url?: string;

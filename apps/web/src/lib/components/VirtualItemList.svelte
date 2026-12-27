@@ -39,6 +39,7 @@
   ];
 
   let scrollEl = $state<HTMLDivElement | null>(null);
+  let pdfDropInputEl = $state<HTMLInputElement | null>(null);
   let dragDepth = $state(0);
   let filtersOpen = $state(false);
   const isDragging = $derived(dragDepth > 0);
@@ -178,6 +179,29 @@
       >
         <Plus class="h-3.5 w-3.5" />
         <span class="hidden sm:inline">Manual</span>
+      </button>
+
+      <input
+        bind:this={pdfDropInputEl}
+        type="file"
+        accept=".pdf,application/pdf"
+        multiple
+        class="hidden"
+        onchange={async (e) => {
+          const input = e.currentTarget as HTMLInputElement;
+          const files = Array.from(input.files ?? []);
+          input.value = '';
+          if (files.length > 0) await app.uploadPdfFiles(files, null);
+        }}
+      />
+      <button
+        type="button"
+        class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+        onclick={() => pdfDropInputEl?.click()}
+        title="Upload PDF files and auto-extract article metadata"
+      >
+        <FileUp class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Upload PDF</span>
       </button>
 
       <button
@@ -690,11 +714,11 @@
 
   <!-- Drag & Drop PDF overlay -->
   {#if isDragging}
-    <div class="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-surface)]/92 backdrop-blur-xs">
-      <FileUp class="mb-2 h-8 w-8 text-[var(--accent)]" />
-      <p class="text-sm font-semibold text-[var(--text-primary)]">Drop PDFs to import</p>
+    <div class="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-surface)]/95 backdrop-blur-xs">
+      <FileUp class="mb-2 h-9 w-9 text-[var(--accent)]" />
+      <p class="text-sm font-semibold text-[var(--text-primary)]">Drop PDF files here to auto-extract metadata</p>
       <p class="mt-0.5 text-xs text-[var(--text-secondary)]">
-        Sitasia will extract text, compute SHA-256, and detect DOIs automatically.
+        Sitasia extracts text, computes SHA-256, checks DOI/arXiv, and enriches details from Crossref automatically.
       </p>
     </div>
   {/if}

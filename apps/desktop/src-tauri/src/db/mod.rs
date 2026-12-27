@@ -267,6 +267,10 @@ pub struct UploadAttachmentResponse {
     pub detected_doi: Option<String>,
     pub detected_arxiv_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_url: Option<String>,
@@ -1519,6 +1523,8 @@ impl DesktopDb {
         let mut page_count = None;
         let mut detected_doi = None;
         let mut detected_arxiv_id = None;
+        let mut title_hint = None;
+        let mut author_hint = None;
 
         if is_pdf {
             let owned = bytes.clone();
@@ -1529,6 +1535,8 @@ impl DesktopDb {
                 page_count = Some(extraction.page_count as i32);
                 detected_doi = extraction.detected_doi;
                 detected_arxiv_id = extraction.detected_arxiv_id;
+                title_hint = extraction.title_hint;
+                author_hint = extraction.author_hint;
             }
         }
 
@@ -1582,6 +1590,8 @@ impl DesktopDb {
             deduplicated,
             detected_doi,
             detected_arxiv_id,
+            title_hint,
+            author_hint,
             oa_source: None,
             oa_url: None,
         })

@@ -315,6 +315,13 @@ export class HttpApiClient implements SitasiaApiClient {
     });
   }
 
+  lookupByTitle(title: string): Promise<ItemDraft | null> {
+    return this.requestJson<ItemDraft | null>('/lookup/title', {
+      method: 'POST',
+      body: JSON.stringify({ title })
+    });
+  }
+
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;

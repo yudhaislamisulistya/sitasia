@@ -28,6 +28,24 @@ async fn lookup_identifier(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct LookupTitleRequest {
+    pub title: String,
+}
+
+async fn lookup_by_title(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Json(req): Json<LookupTitleRequest>,
+) -> ApiResult<Json<Option<ItemDraft>>> {
+    let trimmed = req.title.trim();
+    if trimmed.is_empty() {
+        return Err(ApiError::bad_request("Title cannot be empty"));
+    }
+    let draft = state.lookup.lookup_by_title(trimmed).await?;
+    Ok(Json(draft))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CitationGraphRequest {
     pub doi: Option<String>,
     pub title: Option<String>,
@@ -60,5 +78,6 @@ async fn fetch_citation_graph(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/lookup/identifier", post(lookup_identifier))
+        .route("/lookup/title", post(lookup_by_title))
         .route("/lookup/citation-graph", post(fetch_citation_graph))
 }
