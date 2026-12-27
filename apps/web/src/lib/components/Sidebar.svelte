@@ -84,7 +84,7 @@
 
 <aside
   aria-label="Library navigation"
-  class="fixed inset-y-0 left-0 z-40 flex w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:translate-x-0 {app.mobileSidebarOpen
+  class="fixed inset-y-0 left-0 z-40 flex w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:transform-none {app.mobileSidebarOpen
     ? 'translate-x-0 shadow-xl'
     : '-translate-x-full'}"
 >
@@ -123,7 +123,7 @@
       >
         <span class="flex items-center gap-2">
           <BookMarked class="h-3.5 w-3.5" />
-          All papers
+          {app.t('sidebar.allPapers')}
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.items.length}</span>
       </button>
@@ -137,7 +137,7 @@
       >
         <span class="flex items-center gap-2">
           <Star class="h-3.5 w-3.5" />
-          Favorites
+          {app.t('sidebar.favorites')}
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{favoriteCount}</span>
       </button>
@@ -151,7 +151,7 @@
       >
         <span class="flex items-center gap-2">
           <CircleDot class="h-3.5 w-3.5" />
-          Unread
+          {app.t('sidebar.unread')}
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{unreadCount}</span>
       </button>
@@ -165,7 +165,7 @@
       >
         <span class="flex items-center gap-2">
           <Award class="h-3.5 w-3.5 text-[var(--accent)]" />
-          My Publications
+          {app.t('sidebar.myPublications')}
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.myPublicationItems.length}</span>
       </button>
@@ -179,7 +179,7 @@
       >
         <span class="flex items-center gap-2">
           <Copy class="h-3.5 w-3.5" />
-          Duplicates
+          {app.t('sidebar.duplicates')}
         </span>
         {#if app.duplicateCandidates.length > 0}
           <span class="rounded-full bg-amber-500/15 px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-amber-700 dark:text-amber-300">
@@ -197,7 +197,7 @@
       >
         <span class="flex items-center gap-2">
           <Trash2 class="h-3.5 w-3.5" />
-          Trash
+          {app.t('sidebar.trash')}
         </span>
         {#if app.trashItems.length > 0}
           <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.trashItems.length}</span>
@@ -208,7 +208,7 @@
     <!-- Smart Collections (Dynamic Saved Searches) -->
     <div class="mt-5">
       <div class="mb-1 flex items-center justify-between px-2">
-        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Smart Collections</span>
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">{app.t('sidebar.smartCollections')}</span>
         <button
           type="button"
           aria-label="Create smart collection"
@@ -220,7 +220,7 @@
       </div>
 
       {#if app.smartCollections.length === 0}
-        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No saved filters yet.</p>
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">{app.t('sidebar.noSavedFilters')}</p>
       {:else}
         <div class="space-y-0.5">
           {#each app.smartCollections as sc (sc.id)}
@@ -239,7 +239,7 @@
               </button>
               <div class="flex shrink-0 items-center gap-0.5">
                 <span class="tabular-nums text-[11px] text-[var(--text-muted)] group-hover:hidden">
-                  {app.countSmartCollection(sc)}
+                  {app.smartCollectionCounts[sc.id] ?? 0}
                 </span>
                 <button
                   type="button"
@@ -267,7 +267,7 @@
     <!-- Nested Collections -->
     <div class="mt-5">
       <div class="mb-1 flex items-center justify-between px-2">
-        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Collections</span>
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">{app.t('sidebar.collections')}</span>
         <button
           type="button"
           aria-label="Create collection"
@@ -299,7 +299,7 @@
       {/if}
 
       {#if collectionTree.length === 0}
-        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No collections yet.</p>
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">{app.t('sidebar.noCollections')}</p>
       {:else}
         <div class="space-y-0.5">
           {#each collectionTree as node (node.collection.id)}
@@ -312,7 +312,7 @@
     <!-- Colored Tags -->
     <div class="mt-5">
       <div class="mb-1 flex items-center justify-between px-2">
-        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Tags</span>
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">{app.t('sidebar.tags')}</span>
         <button
           type="button"
           aria-label="Create tag"

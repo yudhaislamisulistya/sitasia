@@ -25,9 +25,18 @@ import {
   DEFAULT_PDF_FILENAME_TEMPLATE,
   formatAuthorsShort,
   formatPdfFilenameFromTemplate,
+  generateCitationKeyFromTemplate,
   getItemSlr
 } from '$lib/utils/format';
 import { evaluateSmartCollection } from '$lib/utils/smart-collections';
+import {
+  LANGUAGE_OPTIONS,
+  translate,
+  type Language,
+  type TranslationKey
+} from '$lib/i18n';
+
+export { LANGUAGE_OPTIONS, type Language, type TranslationKey };
 
 export type LibraryView =
   | 'all'
@@ -43,7 +52,68 @@ export type LibraryView =
 export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
+export type ColorTheme = 'sitasia' | 'ocean' | 'forest' | 'plum' | 'terracotta' | 'graphite';
 export type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
+
+export interface ColorThemeOption {
+  id: ColorTheme;
+  label: string;
+  description: string;
+  swatch: string;
+  swatchDark: string;
+  secondary: string;
+}
+
+export const COLOR_THEME_OPTIONS: ColorThemeOption[] = [
+  {
+    id: 'sitasia',
+    label: 'Sitasia V4',
+    description: 'Deep teal & coral',
+    swatch: '#0e5a5f',
+    swatchDark: '#239ba3',
+    secondary: '#d94e28'
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    description: 'Academic blue',
+    swatch: '#1d4ed8',
+    swatchDark: '#60a5fa',
+    secondary: '#0284c7'
+  },
+  {
+    id: 'forest',
+    label: 'Forest',
+    description: 'Emerald journal',
+    swatch: '#166534',
+    swatchDark: '#34d399',
+    secondary: '#b45309'
+  },
+  {
+    id: 'plum',
+    label: 'Plum',
+    description: 'Royal violet',
+    swatch: '#6d28d9',
+    swatchDark: '#a78bfa',
+    secondary: '#db2777'
+  },
+  {
+    id: 'terracotta',
+    label: 'Terracotta',
+    description: 'Warm coral',
+    swatch: '#c2410c',
+    swatchDark: '#f06b46',
+    secondary: '#0e5a5f'
+  },
+  {
+    id: 'graphite',
+    label: 'Graphite',
+    description: 'Calm monochrome',
+    swatch: '#334155',
+    swatchDark: '#94a3b8',
+    secondary: '#475569'
+  }
+];
 
 export interface ListFilterState {
   itemType: ItemType | '';
@@ -90,6 +160,8 @@ export interface ToastMessage {
 }
 
 const THEME_STORAGE_KEY = 'sitasia.theme';
+const COLOR_THEME_STORAGE_KEY = 'sitasia.colorTheme';
+const LANGUAGE_STORAGE_KEY = 'sitasia.lang';
 const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
 const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
@@ -117,6 +189,10 @@ export class SitasiaStore {
 
   // Theme & preferences
   theme = $state<ThemeMode>('light');
+  colorTheme = $state<ColorTheme>('sitasia');
+  language = $state<Language>('en');
+  isOnline = $state<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  private connectivityBound = false;
   defaultCitationStyle = $state<string>('apa');
   citationKeyTemplate = $state<string>(DEFAULT_CITATION_KEY_TEMPLATE);
   pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
@@ -164,6 +240,7 @@ export class SitasiaStore {
   pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
+  searching = $state(false);
   semanticSearchEnabled = $state(false);
   semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
@@ -215,6 +292,18 @@ export class SitasiaStore {
   myPublicationItems = $derived(
     this.items.filter((i) => i.extra_json?.my_publication === true)
   );
+
+  smartCollectionCounts = $derived.by(() => {
+    const counts: Record<string, number> = {};
+    for (const sc of this.smartCollections) {
+      let n = 0;
+      for (const item of this.items) {
+        if (this.matchesSmartCollection(item, sc)) n += 1;
+      }
+      counts[sc.id] = n;
+    }
+    return counts;
+  });
 
   itemsById = $derived.by(() => {
     const map = new Map<string, Item>();
@@ -375,6 +464,34 @@ export class SitasiaStore {
     this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
   }
 
+  setColorTheme(themeId: ColorTheme): void {
+    this.colorTheme = themeId;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.colorTheme = themeId;
+    }
+    try {
+      localStorage.setItem(COLOR_THEME_STORAGE_KEY, themeId);
+    } catch {
+      // ignore
+    }
+  }
+
+  setLanguage(lang: Language): void {
+    this.language = lang;
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+    try {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }
+
+  t(key: TranslationKey): string {
+    return translate(this.language, key);
+  }
+
   setDefaultCitationStyle(styleId: string): void {
     this.defaultCitationStyle = styleId;
     try {
@@ -456,9 +573,16 @@ export class SitasiaStore {
     );
   }
 
+  requireOnline(featureLabel: string): boolean {
+    if (this.isOnline) return true;
+    this.notify(`You are offline — ${featureLabel} requires an active internet connection`, 'info');
+    return false;
+  }
+
   async triggerSync(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
+    if (!this.requireOnline('server sync')) return;
     this.syncing = true;
     try {
       const report = await this.api.triggerSyncNow(wid);
@@ -481,7 +605,13 @@ export class SitasiaStore {
   }
 
   async checkForUpdates(silent = false): Promise<UpdateInfo | null> {
-    if (!this.isTauri || !this.api.checkForUpdates || this.checkingUpdates) return null;
+    if (!this.api.checkForUpdates || this.checkingUpdates) return null;
+    if (!this.isOnline) {
+      if (!silent) {
+        this.notify('You are offline — update check requires an active internet connection', 'info');
+      }
+      return null;
+    }
     this.checkingUpdates = true;
     try {
       const info = await this.api.checkForUpdates();
@@ -507,6 +637,30 @@ export class SitasiaStore {
   async init(): Promise<void> {
     if (typeof document !== 'undefined') {
       this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+      try {
+        const savedColorTheme = localStorage.getItem(COLOR_THEME_STORAGE_KEY) as ColorTheme | null;
+        if (savedColorTheme && COLOR_THEME_OPTIONS.some((o) => o.id === savedColorTheme)) {
+          this.colorTheme = savedColorTheme;
+        }
+        const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY) as Language | null;
+        if (savedLang === 'en' || savedLang === 'id') {
+          this.language = savedLang;
+        }
+      } catch {
+        // ignore
+      }
+      document.documentElement.dataset.colorTheme = this.colorTheme;
+      document.documentElement.lang = this.language;
+    }
+    if (typeof window !== 'undefined' && !this.connectivityBound) {
+      this.connectivityBound = true;
+      this.isOnline = navigator.onLine;
+      window.addEventListener('online', () => {
+        this.isOnline = true;
+      });
+      window.addEventListener('offline', () => {
+        this.isOnline = false;
+      });
     }
     try {
       const savedStyle = localStorage.getItem(STYLE_STORAGE_KEY);
@@ -562,6 +716,7 @@ export class SitasiaStore {
     try {
       this.user = await this.api.me();
       await this.loadWorkspaces();
+      void this.checkForUpdates(true);
     } catch {
       this.api.logout();
       this.user = null;
@@ -891,21 +1046,45 @@ export class SitasiaStore {
     await this.refreshWorkspaceData();
   }
 
+  private async fetchAllItems(wid: string, isTrashed: boolean): Promise<Item[]> {
+    const pageSize = 500;
+    const maxTotal = 10_000;
+    const out: Item[] = [];
+    for (let offset = 0; offset < maxTotal; offset += pageSize) {
+      const batch = await this.api.listItems(wid, {
+        is_trashed: isTrashed,
+        limit: pageSize,
+        offset
+      });
+      out.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return out;
+  }
+
   async refreshWorkspaceData(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid) return;
     this.dataLoading = true;
     try {
-      const [items, trash, collections, tags, styles, duplicates, allNotes, withPdf] = await Promise.all([
-        this.api.listItems(wid, { is_trashed: false, limit: 500 }),
-        this.api.listItems(wid, { is_trashed: true, limit: 500 }),
+      const [items, trash, collections, tags, styles, duplicates, allNotes] = await Promise.all([
+        this.fetchAllItems(wid, false),
+        this.fetchAllItems(wid, true),
         this.api.listCollections(wid),
         this.api.listTags(wid),
         this.api.listStyles(wid).catch(() => this.citationStyles),
         this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[]),
-        this.api.listNotes(wid).catch(() => [] as Note[]),
-        this.api.listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 }).catch(() => [] as Item[])
+        this.api.listNotes(wid).catch(() => [] as Note[])
       ]);
+      let pdfIds: Set<string>;
+      if (items.length === 0 || items.some((i) => typeof i.has_pdf === 'boolean')) {
+        pdfIds = new Set(items.filter((i) => i.has_pdf === true).map((i) => i.id));
+      } else {
+        const withPdf = await this.api
+          .listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 })
+          .catch(() => [] as Item[]);
+        pdfIds = new Set(withPdf.map((i) => i.id));
+      }
       this.items = items;
       this.trashItems = trash;
       this.collections = collections;
@@ -913,7 +1092,7 @@ export class SitasiaStore {
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
       this.workspaceNotes = allNotes;
-      this.pdfItemIds = new Set(withPdf.map((i) => i.id));
+      this.pdfItemIds = pdfIds;
       await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {
@@ -960,13 +1139,18 @@ export class SitasiaStore {
     if (this.searchTimer) clearTimeout(this.searchTimer);
     const trimmed = query.trim();
     if (!trimmed) {
+      this.searching = false;
       this.searchHitIds = null;
       this.searchSourcesById = {};
       return;
     }
+    this.searching = true;
     this.searchTimer = setTimeout(async () => {
       const wid = this.activeWorkspaceId;
-      if (!wid) return;
+      if (!wid) {
+        this.searching = false;
+        return;
+      }
       try {
         if (this.semanticSearchEnabled) {
           this.semanticSearching = true;
@@ -1001,6 +1185,7 @@ export class SitasiaStore {
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Search failed', 'error');
       } finally {
+        this.searching = false;
         this.semanticSearching = false;
       }
     }, this.semanticSearchEnabled ? 350 : 180);
@@ -1152,6 +1337,45 @@ export class SitasiaStore {
         });
     };
 
+    const isCrypticPdfFilename = (fileName: string): boolean => {
+      const stem = fileName.replace(/\.pdf$/i, '').trim();
+      if (stem.length < 5) return true;
+      const lower = stem.toLowerCase();
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stem)) return true;
+      if (/^\d+$/.test(stem)) return true;
+      if (/^1-s2\.0-/i.test(stem)) return true;
+      if (/^s\d{5}-\d{3}-\d{5}-[0-9a-z]$/i.test(stem)) return true;
+      if (/^pii[_-]/i.test(stem)) return true;
+      if (/^(download|document|untitled|paper|article|manuscript|fulltext|main|export|view|file|scan|img)[_-]?\d*$/i.test(lower)) {
+        return true;
+      }
+      if (/^[0-9a-f_-]{12,}$/i.test(stem)) return true;
+      const compact = stem.replace(/[_\-\s]+/g, '');
+      const digitRatio = (compact.match(/\d/g)?.length ?? 0) / Math.max(1, compact.length);
+      if (digitRatio > 0.55) return true;
+      const alphaWords = stem.split(/[^a-zA-Z]+/).filter((w) => w.length >= 3);
+      return alphaWords.length < 2 && !/\s/.test(stem);
+    };
+
+    const titleTokenOverlap = (a: string, b: string): number => {
+      const norm = (s: string) =>
+        new Set(
+          s
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter((t) => t.length >= 3)
+        );
+      const sa = norm(a);
+      const sb = norm(b);
+      if (sa.size === 0 || sb.size === 0) return 0;
+      let shared = 0;
+      for (const token of sa) {
+        if (sb.has(token)) shared += 1;
+      }
+      return shared / Math.min(sa.size, sb.size);
+    };
+
     if (files.length > 1 && !targetItemId) {
       this.notify(`Importing ${files.length} PDF files & extracting metadata…`, 'info');
     }
@@ -1159,6 +1383,7 @@ export class SitasiaStore {
     for (const file of files) {
       try {
         let itemId = targetItemId ?? null;
+        const originalCryptic = isCrypticPdfFilename(file.name);
         const cleanTitle =
           file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
         if (!itemId) {
@@ -1202,41 +1427,88 @@ export class SitasiaStore {
         if (!targetItemId) {
           let enriched: ItemDraft | null = null;
           let sourceLabel = '';
+          const titleHint = res.title_hint?.trim() || '';
+          const searchCandidate = titleHint || (!originalCryptic ? cleanTitle : '');
 
-          if (res.detected_doi) {
-            try {
-              enriched = await this.api.lookupIdentifier(res.detected_doi);
-              sourceLabel = `DOI ${res.detected_doi}`;
-            } catch {
-              enriched = null;
+          if (this.isOnline) {
+            if (res.detected_doi) {
+              try {
+                enriched = await this.api.lookupIdentifier(res.detected_doi);
+                sourceLabel = `DOI ${res.detected_doi}`;
+              } catch {
+                enriched = null;
+              }
+            }
+            if (!enriched && res.detected_arxiv_id) {
+              try {
+                enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
+                sourceLabel = `arXiv:${res.detected_arxiv_id}`;
+              } catch {
+                enriched = null;
+              }
+            }
+            if (!enriched && searchCandidate.length >= 8) {
+              try {
+                enriched = await this.api.lookupByTitle(searchCandidate);
+                if (enriched) sourceLabel = 'Crossref title match';
+              } catch {
+                enriched = null;
+              }
+            }
+            if (!enriched && searchCandidate.length >= 8) {
+              try {
+                const searchRes = await this.api.searchPapers({
+                  query: searchCandidate,
+                  sources: ['openalex', 'crossref', 'semantic_scholar'],
+                  limit: 3,
+                  s2_api_key: this.semanticScholarApiKey || undefined
+                });
+                const best = searchRes.results.find(
+                  (r) => titleTokenOverlap(searchCandidate, r.title) >= 0.55
+                );
+                if (best) {
+                  enriched = {
+                    item_type: best.item_type,
+                    title: best.title,
+                    authors: best.authors,
+                    year: best.year ?? undefined,
+                    venue: best.venue ?? undefined,
+                    publisher: best.publisher ?? undefined,
+                    doi: best.doi ?? undefined,
+                    arxiv_id: best.arxiv_id ?? undefined,
+                    url: best.url ?? undefined,
+                    abstract_text: best.abstract_text ?? undefined
+                  };
+                  sourceLabel = `${best.sources[0] ?? 'scholarly'} search match`;
+                }
+              } catch {
+                enriched = null;
+              }
             }
           }
-          if (!enriched && res.detected_arxiv_id) {
-            try {
-              enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
-              sourceLabel = `arXiv:${res.detected_arxiv_id}`;
-            } catch {
-              enriched = null;
-            }
-          }
-          const titleCandidate = res.title_hint?.trim() || cleanTitle;
-          if (!enriched && titleCandidate.length >= 6) {
-            try {
-              enriched = await this.api.lookupByTitle(titleCandidate);
-              if (enriched) sourceLabel = 'Crossref title match';
-            } catch {
-              enriched = null;
-            }
-          }
+
+          const hintAuthors = parseHintAuthors(res.author_hint);
+          let finalItem: Item | null = null;
+          let renamedNotice = '';
 
           if (enriched) {
-            const updated = await this.api.updateItem(wid, itemId, {
+            const mergedTitle = enriched.title || titleHint || cleanTitle;
+            const mergedAuthors = enriched.authors.length > 0 ? enriched.authors : hintAuthors;
+            const mergedYear = enriched.year ?? res.year_hint ?? undefined;
+            const mergedVenue = enriched.venue ?? res.venue_hint ?? undefined;
+            const nextKey = generateCitationKeyFromTemplate(this.citationKeyTemplate, {
+              authors: mergedAuthors,
+              year: mergedYear,
+              title: mergedTitle,
+              venue: mergedVenue
+            });
+            finalItem = await this.api.updateItem(wid, itemId, {
               item_type: enriched.item_type,
-              title: enriched.title || titleCandidate,
-              authors: enriched.authors.length > 0 ? enriched.authors : parseHintAuthors(res.author_hint),
-              year: enriched.year ?? undefined,
+              title: mergedTitle,
+              authors: mergedAuthors,
+              year: mergedYear,
               date_issued: enriched.date_issued ?? undefined,
-              venue: enriched.venue ?? undefined,
+              venue: mergedVenue,
               volume: enriched.volume ?? undefined,
               issue: enriched.issue ?? undefined,
               pages: enriched.pages ?? undefined,
@@ -1246,21 +1518,71 @@ export class SitasiaStore {
               issn: enriched.issn ?? undefined,
               arxiv_id: enriched.arxiv_id ?? res.detected_arxiv_id ?? undefined,
               url: enriched.url ?? undefined,
-              abstract_text: enriched.abstract_text ?? undefined
+              abstract_text: enriched.abstract_text ?? undefined,
+              citation_key: nextKey
             });
-            this.items = this.items.map((i) => (i.id === itemId ? updated : i));
-            this.notify(`Imported & extracted "${updated.title}" (${sourceLabel})`, 'success');
-          } else if (res.title_hint || res.author_hint || res.detected_doi || res.detected_arxiv_id) {
-            const hintAuthors = parseHintAuthors(res.author_hint);
-            const updated = await this.api.updateItem(wid, itemId, {
-              title: res.title_hint?.trim() || cleanTitle,
+            this.items = this.items.map((i) => (i.id === itemId ? finalItem! : i));
+          } else if (
+            titleHint ||
+            hintAuthors.length > 0 ||
+            res.year_hint ||
+            res.venue_hint ||
+            res.detected_doi ||
+            res.detected_arxiv_id
+          ) {
+            const mergedTitle = titleHint || cleanTitle;
+            const nextKey = generateCitationKeyFromTemplate(this.citationKeyTemplate, {
+              authors: hintAuthors,
+              year: res.year_hint ?? undefined,
+              title: mergedTitle,
+              venue: res.venue_hint ?? undefined
+            });
+            finalItem = await this.api.updateItem(wid, itemId, {
+              title: mergedTitle,
               authors: hintAuthors.length > 0 ? hintAuthors : undefined,
+              year: res.year_hint ?? undefined,
+              venue: res.venue_hint ?? undefined,
               doi: res.detected_doi ?? undefined,
-              arxiv_id: res.detected_arxiv_id ?? undefined
+              arxiv_id: res.detected_arxiv_id ?? undefined,
+              citation_key: nextKey
             });
-            this.items = this.items.map((i) => (i.id === itemId ? updated : i));
+            this.items = this.items.map((i) => (i.id === itemId ? finalItem! : i));
+          }
+
+          if (
+            finalItem &&
+            (this.autoRenamePdf || originalCryptic) &&
+            !isCrypticPdfFilename(`${finalItem.title}.pdf`)
+          ) {
+            const newFilename = formatPdfFilenameFromTemplate(this.pdfFilenameTemplate, {
+              authors: finalItem.authors,
+              year: finalItem.year,
+              title: finalItem.title,
+              venue: finalItem.venue
+            });
+            if (newFilename && newFilename !== res.attachment.file_name) {
+              try {
+                const renamed = await this.api.renameAttachment(wid, res.attachment.id, newFilename);
+                if (this.selectedItemId === itemId) {
+                  this.selectedAttachments = this.selectedAttachments.map((a) =>
+                    a.id === renamed.id ? renamed : a
+                  );
+                }
+                renamedNotice = ` · renamed to ${renamed.file_name}`;
+              } catch {
+                // Keep original filename if rename fails
+              }
+            }
+          }
+
+          if (finalItem && enriched) {
             this.notify(
-              `Imported "${updated.title}" using PDF metadata hints${res.deduplicated ? ' · deduplicated' : ''}`,
+              `Imported & extracted "${finalItem.title}" (${sourceLabel})${renamedNotice}`,
+              'success'
+            );
+          } else if (finalItem) {
+            this.notify(
+              `Imported "${finalItem.title}" using PDF metadata hints${res.deduplicated ? ' · deduplicated' : ''}${renamedNotice}`,
               'success'
             );
           } else {
@@ -1541,14 +1863,57 @@ export class SitasiaStore {
         // continue updating remaining selected items
       }
     }
-    if (patch.is_trashed) {
+    if (patch.is_trashed === true) {
       this.clearChecked();
       this.notify(`Moved ${itemIds.length} paper(s) to trash`, 'info');
+    } else if (patch.is_trashed === false) {
+      this.clearChecked();
+      this.notify(`Restored ${itemIds.length} paper(s) from trash`, 'success');
     } else if (patch.is_read === true) {
       this.notify(`Marked ${itemIds.length} paper(s) as read`, 'success');
     } else if (patch.is_favorite === true) {
       this.notify(`Starred ${itemIds.length} paper(s)`, 'success');
     }
+  }
+
+  async bulkDeletePermanently(itemIds: string[]): Promise<{ deleted: number; failed: number }> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || itemIds.length === 0) return { deleted: 0, failed: 0 };
+    let deleted = 0;
+    let failed = 0;
+    const deletedSet = new Set<string>();
+    for (const id of itemIds) {
+      try {
+        await this.api.deleteItem(wid, id);
+        deletedSet.add(id);
+        deleted += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    if (deletedSet.size > 0) {
+      this.items = this.items.filter((i) => !deletedSet.has(i.id));
+      this.trashItems = this.trashItems.filter((i) => !deletedSet.has(i.id));
+      this.checkedIds = this.checkedIds.filter((id) => !deletedSet.has(id));
+      this.selectedIds = this.selectedIds.filter((id) => !deletedSet.has(id));
+      if (this.selectedItemId && deletedSet.has(this.selectedItemId)) {
+        this.selectedItemId = null;
+        this.selectedAttachments = [];
+        this.selectedNotes = [];
+      }
+    }
+    if (failed > 0) {
+      this.notify(`Deleted ${deleted} paper(s) forever (${failed} failed)`, 'error');
+    } else if (deleted > 0) {
+      this.notify(`Deleted ${deleted} paper(s) forever`, 'info');
+    }
+    return { deleted, failed };
+  }
+
+  async emptyTrash(): Promise<{ deleted: number; failed: number }> {
+    const ids = this.trashItems.map((i) => i.id);
+    if (ids.length === 0) return { deleted: 0, failed: 0 };
+    return this.bulkDeletePermanently(ids);
   }
 
   async deleteCollection(cid: string): Promise<void> {

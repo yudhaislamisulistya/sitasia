@@ -24,6 +24,8 @@ pub struct PaperSearchQuery {
     pub year_to: Option<i32>,
     #[serde(default)]
     pub oa_only: bool,
+    #[serde(default = "default_search_page")]
+    pub page: usize,
     #[serde(default = "default_search_limit")]
     pub limit: usize,
     #[serde(default)]
@@ -32,8 +34,27 @@ pub struct PaperSearchQuery {
     pub s2_api_key: Option<String>,
 }
 
+fn default_search_page() -> usize {
+    1
+}
+
 fn default_search_limit() -> usize {
-    20
+    10
+}
+
+/// Paginated results returned by a single scholarly provider.
+#[derive(Debug, Clone)]
+pub struct SourcePageResult {
+    pub items: Vec<PaperSearchResult>,
+    pub total: Option<u64>,
+    pub has_more: bool,
+}
+
+/// Outcome of a Semantic Scholar search request, separating HTTP 429 rate limiting from hard errors.
+#[derive(Debug, Clone)]
+pub enum SemanticScholarOutcome {
+    Ok(SourcePageResult),
+    RateLimited { retry_after_secs: u64 },
 }
 
 /// Normalized search result item merged across scholarly APIs.
@@ -72,6 +93,14 @@ pub struct PaperSearchResponse {
     pub sources_queried: Vec<String>,
     pub warnings: Vec<String>,
     pub cached: bool,
+    #[serde(default = "default_search_page")]
+    pub page: usize,
+    #[serde(default = "default_search_limit")]
+    pub per_page: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_estimate: Option<u64>,
+    #[serde(default)]
+    pub has_more: bool,
 }
 
 fn clean_opt_string(val: Option<&Value>) -> Option<String> {
@@ -581,17 +610,21 @@ pub fn merge_and_deduplicate_paper_results(
     merged
 }
 
-pub async fn search_openalex_works(
-    client: &Client,
+/// Build a paginated OpenAlex `/works` search URL.
+pub fn build_openalex_search_url(
     query: &str,
     year_from: Option<i32>,
     year_to: Option<i32>,
-    limit: usize,
-) -> CoreResult<Vec<PaperSearchResult>> {
+    page: usize,
+    per_page: usize,
+) -> String {
+    let safe_page = page.max(1);
+    let safe_per_page = per_page.clamp(1, 25);
     let mut url = format!(
-        "https://api.openalex.org/works?search={}&per-page={}",
+        "https://api.openalex.org/works?search={}&per-page={}&page={}",
         urlencoding::encode(query.trim()),
-        limit.clamp(1, 25)
+        safe_per_page,
+        safe_page
     );
     let mut filters = Vec::new();
     if let Some(yf) = year_from {
@@ -604,57 +637,271 @@ pub async fn search_openalex_works(
         url.push_str("&filter=");
         url.push_str(&urlencoding::encode(&filters.join(",")));
     }
+    url
+}
+
+/// Build a paginated Semantic Scholar Graph API `/paper/search` URL.
+/// Caps `limit` to 10 without an API key (15 with a key) and `offset` to 990.
+pub fn build_semantic_scholar_search_url(
+    query: &str,
+    year_from: Option<i32>,
+    year_to: Option<i32>,
+    page: usize,
+    per_page: usize,
+    has_api_key: bool,
+) -> String {
+    let cap = if has_api_key { 15 } else { 10 };
+    let s2_limit = per_page.clamp(1, cap);
+    let offset = page.max(1).saturating_sub(1).saturating_mul(s2_limit).min(990);
+    let mut url = format!(
+        "https://api.semanticscholar.org/graph/v1/paper/search?query={}&offset={}&limit={}&fields=paperId,title,authors,year,venue,abstract,citationCount,externalIds,openAccessPdf,url",
+        urlencoding::encode(query.trim()),
+        offset,
+        s2_limit
+    );
+    match (year_from, year_to) {
+        (Some(yf), Some(yt)) => url.push_str(&format!("&year={yf}-{yt}")),
+        (Some(yf), None) => url.push_str(&format!("&year={yf}-")),
+        (None, Some(yt)) => url.push_str(&format!("&year=-{yt}")),
+        (None, None) => {}
+    }
+    url
+}
+
+/// Build a paginated Crossref `/works` search URL.
+pub fn build_crossref_search_url(query: &str, page: usize, per_page: usize) -> String {
+    let rows = per_page.clamp(1, 25);
+    let offset = page.max(1).saturating_sub(1).saturating_mul(rows);
+    format!(
+        "https://api.crossref.org/works?query={}&rows={}&offset={}",
+        urlencoding::encode(query.trim()),
+        rows,
+        offset
+    )
+}
+
+/// Build a paginated arXiv Atom search URL.
+pub fn build_arxiv_search_url(query: &str, page: usize, per_page: usize) -> String {
+    let max_results = per_page.clamp(1, 20);
+    let start = page.max(1).saturating_sub(1).saturating_mul(max_results);
+    format!(
+        "https://export.arxiv.org/api/query?search_query=all:{}&start={}&max_results={}",
+        urlencoding::encode(query.trim()),
+        start,
+        max_results
+    )
+}
+
+/// Format a concise, user-friendly Semantic Scholar HTTP 429 warning without exposing raw URLs.
+pub fn format_s2_rate_limit_warning(retry_after_secs: u64, has_api_key: bool) -> String {
+    let secs = retry_after_secs.max(1);
+    if has_api_key {
+        format!(
+            "Semantic Scholar is temporarily rate-limited (HTTP 429). Showing results from other sources; retrying in ~{secs}s."
+        )
+    } else {
+        format!(
+            "Semantic Scholar is rate-limited (HTTP 429). Showing results from other sources; add a Semantic Scholar API key in Settings or wait ~{secs}s before retrying."
+        )
+    }
+}
+
+/// Parse an OpenAlex `/works` search JSON response along with pagination metadata.
+pub fn parse_openalex_search_page(
+    body: &str,
+    page: usize,
+    per_page: usize,
+) -> CoreResult<SourcePageResult> {
+    let root: Value =
+        serde_json::from_str(body).map_err(|e| CoreError::Lookup(format!("OpenAlex JSON: {e}")))?;
+    let total = root
+        .get("meta")
+        .and_then(|m| m.get("count"))
+        .and_then(Value::as_u64);
+    let items = parse_openalex_search_json(body)?;
+    let safe_per_page = per_page.clamp(1, 25);
+    let seen = page.max(1).saturating_mul(safe_per_page) as u64;
+    let has_more = match total {
+        Some(t) => seen < t && !items.is_empty(),
+        None => items.len() >= safe_per_page,
+    };
+    Ok(SourcePageResult {
+        items,
+        total,
+        has_more,
+    })
+}
+
+/// Parse a Semantic Scholar `/paper/search` JSON response along with pagination metadata.
+pub fn parse_semantic_scholar_search_page(
+    body: &str,
+    offset: usize,
+) -> CoreResult<SourcePageResult> {
+    let root: Value = serde_json::from_str(body)
+        .map_err(|e| CoreError::Lookup(format!("Semantic Scholar JSON: {e}")))?;
+    let total = root.get("total").and_then(Value::as_u64);
+    let next = root.get("next").and_then(Value::as_u64);
+    let items = parse_semantic_scholar_search_json(body)?;
+    let has_more = next.is_some()
+        || match total {
+            Some(t) => ((offset + items.len()) as u64) < t && !items.is_empty(),
+            None => false,
+        };
+    Ok(SourcePageResult {
+        items,
+        total,
+        has_more,
+    })
+}
+
+/// Parse a Crossref `/works` search JSON response along with pagination metadata.
+pub fn parse_crossref_works_search_page(
+    body: &str,
+    offset: usize,
+    rows: usize,
+) -> CoreResult<SourcePageResult> {
+    let root: Value =
+        serde_json::from_str(body).map_err(|e| CoreError::Lookup(format!("Crossref JSON: {e}")))?;
+    let total = root
+        .get("message")
+        .and_then(|m| m.get("total-results"))
+        .and_then(Value::as_u64);
+    let items = parse_crossref_works_search_json(body)?;
+    let has_more = match total {
+        Some(t) => ((offset + items.len()) as u64) < t && !items.is_empty(),
+        None => items.len() >= rows.max(1),
+    };
+    Ok(SourcePageResult {
+        items,
+        total,
+        has_more,
+    })
+}
+
+/// Parse an arXiv Atom search XML response along with `<opensearch:totalResults>` metadata.
+pub fn parse_arxiv_search_page(
+    xml: &str,
+    start: usize,
+    max_results: usize,
+) -> CoreResult<SourcePageResult> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let mut in_total = false;
+    let mut total: Option<u64> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let local = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
+                in_total = local == "totalResults";
+            }
+            Ok(Event::Text(e)) if in_total => {
+                if let Ok(text) = e.unescape() {
+                    if let Ok(parsed) = text.trim().parse::<u64>() {
+                        total = Some(parsed);
+                    }
+                }
+            }
+            Ok(Event::End(_)) => {
+                in_total = false;
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    let items = parse_arxiv_search_atom(xml)?;
+    let has_more = match total {
+        Some(t) => ((start + items.len()) as u64) < t && !items.is_empty(),
+        None => items.len() >= max_results.max(1),
+    };
+    Ok(SourcePageResult {
+        items,
+        total,
+        has_more,
+    })
+}
+
+pub async fn search_openalex_works(
+    client: &Client,
+    query: &str,
+    year_from: Option<i32>,
+    year_to: Option<i32>,
+    page: usize,
+    limit: usize,
+) -> CoreResult<SourcePageResult> {
+    let safe_limit = limit.clamp(1, 25);
+    let safe_page = page.max(1);
+    let url = build_openalex_search_url(query, year_from, year_to, safe_page, safe_limit);
     let resp = client.get(url).send().await?.error_for_status()?;
     let body = resp.text().await?;
-    parse_openalex_search_json(&body)
+    parse_openalex_search_page(&body, safe_page, safe_limit)
 }
 
 pub async fn search_semantic_scholar_works(
     client: &Client,
     query: &str,
+    year_from: Option<i32>,
+    year_to: Option<i32>,
+    page: usize,
     limit: usize,
     api_key: Option<&str>,
-) -> CoreResult<Vec<PaperSearchResult>> {
-    let url = format!(
-        "https://api.semanticscholar.org/graph/v1/paper/search?query={}&limit={}&fields=paperId,title,authors,year,venue,abstract,citationCount,externalIds,openAccessPdf,url",
-        urlencoding::encode(query.trim()),
-        limit.clamp(1, 25)
-    );
+) -> CoreResult<SemanticScholarOutcome> {
+    let trimmed_key = api_key.map(str::trim).filter(|s| !s.is_empty());
+    let has_api_key = trimmed_key.is_some();
+    let cap = if has_api_key { 15 } else { 10 };
+    let s2_limit = limit.clamp(1, cap);
+    let offset = page.max(1).saturating_sub(1).saturating_mul(s2_limit).min(990);
+    let url = build_semantic_scholar_search_url(query, year_from, year_to, page, limit, has_api_key);
+
     let mut req = client.get(url);
-    if let Some(key) = api_key.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(key) = trimmed_key {
         req = req.header("x-api-key", key);
     }
-    let resp = req.send().await?.error_for_status()?;
+    let resp = req.send().await?;
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after_secs = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|s| s.clamp(10, 60))
+            .unwrap_or(20);
+        return Ok(SemanticScholarOutcome::RateLimited { retry_after_secs });
+    }
+    let resp = resp.error_for_status()?;
     let body = resp.text().await?;
-    parse_semantic_scholar_search_json(&body)
+    let page_res = parse_semantic_scholar_search_page(&body, offset)?;
+    Ok(SemanticScholarOutcome::Ok(page_res))
 }
 
 pub async fn search_crossref_works(
     client: &Client,
     query: &str,
+    page: usize,
     limit: usize,
-) -> CoreResult<Vec<PaperSearchResult>> {
-    let url = format!(
-        "https://api.crossref.org/works?query={}&rows={}",
-        urlencoding::encode(query.trim()),
-        limit.clamp(1, 25)
-    );
+) -> CoreResult<SourcePageResult> {
+    let rows = limit.clamp(1, 25);
+    let offset = page.max(1).saturating_sub(1).saturating_mul(rows);
+    let url = build_crossref_search_url(query, page, rows);
     let resp = client.get(url).send().await?.error_for_status()?;
     let body = resp.text().await?;
-    parse_crossref_works_search_json(&body)
+    parse_crossref_works_search_page(&body, offset, rows)
 }
 
 pub async fn search_arxiv_works(
     client: &Client,
     query: &str,
+    page: usize,
     limit: usize,
-) -> CoreResult<Vec<PaperSearchResult>> {
-    let url = format!(
-        "https://export.arxiv.org/api/query?search_query=all:{}&start=0&max_results={}",
-        urlencoding::encode(query.trim()),
-        limit.clamp(1, 20)
-    );
+) -> CoreResult<SourcePageResult> {
+    let max_results = limit.clamp(1, 20);
+    let start = page.max(1).saturating_sub(1).saturating_mul(max_results);
+    let url = build_arxiv_search_url(query, page, max_results);
     let resp = client.get(url).send().await?.error_for_status()?;
     let body = resp.text().await?;
-    parse_arxiv_search_atom(&body)
+    parse_arxiv_search_page(&body, start, max_results)
 }

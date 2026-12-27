@@ -155,6 +155,7 @@ pub fn detect_identifier(raw: &str) -> CoreResult<Identifier> {
 pub struct MetadataLookupClient {
     http: Client,
     search_cache: Arc<Mutex<HashMap<String, (Instant, paper_search::PaperSearchResponse)>>>,
+    s2_cooldown_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Default for MetadataLookupClient {
@@ -174,6 +175,7 @@ impl MetadataLookupClient {
         Self {
             http,
             search_cache: Arc::new(Mutex::new(HashMap::new())),
+            s2_cooldown_until: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -182,6 +184,7 @@ impl MetadataLookupClient {
         Self {
             http,
             search_cache: Arc::new(Mutex::new(HashMap::new())),
+            s2_cooldown_until: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -282,15 +285,17 @@ impl MetadataLookupClient {
         sources.sort();
         sources.dedup();
 
+        let page = req.page.max(1);
         let limit = req.limit.clamp(1, 50);
         let cache_key = format!(
-            "{}|{}|{:?}|{:?}|{}|{}",
+            "{}|{}|{:?}|{:?}|{}|limit={}|page={}",
             trimmed.to_ascii_lowercase(),
             sources.join(","),
             req.year_from,
             req.year_to,
             req.oa_only,
-            limit
+            limit,
+            page
         );
 
         if !req.refresh {
@@ -307,7 +312,14 @@ impl MetadataLookupClient {
 
         let mut lists = Vec::new();
         let mut warnings = Vec::new();
+        let mut total_estimate: Option<u64> = None;
+        let mut any_has_more = false;
         let per_source = limit.min(20);
+        let has_s2_key = req
+            .s2_api_key
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
 
         let want_oa = sources.iter().any(|s| s == "openalex");
         let want_s2 = sources.iter().any(|s| s == "semantic_scholar");
@@ -321,6 +333,7 @@ impl MetadataLookupClient {
                     trimmed,
                     req.year_from,
                     req.year_to,
+                    page,
                     per_source,
                 )
                 .await,
@@ -328,41 +341,97 @@ impl MetadataLookupClient {
         } else {
             None
         };
+
+        let s2_cooldown_remaining = if want_s2 {
+            self.s2_cooldown_until
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .and_then(|until| {
+                    let now = Instant::now();
+                    (now < until).then(|| until.duration_since(now).as_secs().max(1))
+                })
+        } else {
+            None
+        };
+
         let s2_res = if want_s2 {
-            Some(
-                paper_search::search_semantic_scholar_works(
-                    &self.http,
-                    trimmed,
-                    per_source,
-                    req.s2_api_key.as_deref(),
+            if let Some(remaining_secs) = s2_cooldown_remaining {
+                warnings.push(paper_search::format_s2_rate_limit_warning(
+                    remaining_secs,
+                    has_s2_key,
+                ));
+                None
+            } else {
+                Some(
+                    paper_search::search_semantic_scholar_works(
+                        &self.http,
+                        trimmed,
+                        req.year_from,
+                        req.year_to,
+                        page,
+                        per_source,
+                        req.s2_api_key.as_deref(),
+                    )
+                    .await,
                 )
-                .await,
-            )
+            }
         } else {
             None
         };
+
         let cr_res = if want_cr {
-            Some(paper_search::search_crossref_works(&self.http, trimmed, per_source).await)
+            Some(paper_search::search_crossref_works(&self.http, trimmed, page, per_source).await)
         } else {
             None
         };
         let ax_res = if want_ax {
-            Some(paper_search::search_arxiv_works(&self.http, trimmed, per_source).await)
+            Some(paper_search::search_arxiv_works(&self.http, trimmed, page, per_source).await)
         } else {
             None
         };
 
         for (name, res) in [
             ("OpenAlex", oa_res),
-            ("Semantic Scholar", s2_res),
             ("Crossref", cr_res),
             ("arXiv", ax_res),
         ] {
             if let Some(outcome) = res {
                 match outcome {
-                    Ok(items) => lists.push(items),
+                    Ok(source_page) => {
+                        if let Some(t) = source_page.total {
+                            total_estimate = Some(total_estimate.map_or(t, |cur| cur.max(t)));
+                        }
+                        any_has_more |= source_page.has_more;
+                        lists.push(source_page.items);
+                    }
                     Err(err) => warnings.push(format!("{name}: {err}")),
                 }
+            }
+        }
+
+        if let Some(outcome) = s2_res {
+            match outcome {
+                Ok(paper_search::SemanticScholarOutcome::Ok(source_page)) => {
+                    if let Ok(mut guard) = self.s2_cooldown_until.lock() {
+                        *guard = None;
+                    }
+                    if let Some(t) = source_page.total {
+                        total_estimate = Some(total_estimate.map_or(t, |cur| cur.max(t)));
+                    }
+                    any_has_more |= source_page.has_more;
+                    lists.push(source_page.items);
+                }
+                Ok(paper_search::SemanticScholarOutcome::RateLimited { retry_after_secs }) => {
+                    if let Ok(mut guard) = self.s2_cooldown_until.lock() {
+                        *guard = Some(Instant::now() + Duration::from_secs(retry_after_secs));
+                    }
+                    warnings.push(paper_search::format_s2_rate_limit_warning(
+                        retry_after_secs,
+                        has_s2_key,
+                    ));
+                }
+                Err(err) => warnings.push(format!("Semantic Scholar: {err}")),
             }
         }
 
@@ -373,12 +442,17 @@ impl MetadataLookupClient {
             req.oa_only,
             limit,
         );
+        let has_more = any_has_more || results.len() >= limit;
         let response = paper_search::PaperSearchResponse {
             query: trimmed.to_string(),
             results,
             sources_queried: sources,
             warnings,
             cached: false,
+            page,
+            per_page: limit,
+            total_estimate,
+            has_more,
         };
 
         if let Ok(mut guard) = self.search_cache.lock() {

@@ -8,6 +8,10 @@ pub const DEFAULT_DESKTOP_BRIDGE_ORIGIN: &str = "http://127.0.0.1:23119";
 pub const WORD_ADDIN_HTML: &str = include_str!("assets/word-addin/index.html");
 pub const WORD_ADDIN_CSS: &str = include_str!("assets/word-addin/taskpane.css");
 pub const WORD_ADDIN_JS: &str = include_str!("assets/word-addin/taskpane.js");
+pub const WORD_ADDIN_LOGO_SVG: &str = include_str!("assets/word-addin/logo.svg");
+pub const WORD_ADDIN_ICON_32: &[u8] = include_bytes!("assets/word-addin/icon-32.png");
+pub const WORD_ADDIN_ICON_64: &[u8] = include_bytes!("assets/word-addin/icon-64.png");
+pub const WORD_ADDIN_ICON_128: &[u8] = include_bytes!("assets/word-addin/icon-128.png");
 
 pub const LIBREOFFICE_MANIFEST_XML: &str =
     include_str!("assets/libreoffice/META-INF/manifest.xml");
@@ -16,6 +20,7 @@ pub const LIBREOFFICE_DESCRIPTION_XML: &str =
 pub const LIBREOFFICE_ADDONS_XCU: &str = include_str!("assets/libreoffice/Addons.xcu");
 pub const LIBREOFFICE_WRITER_PY: &str =
     include_str!("assets/libreoffice/python/sitasia_writer.py");
+pub const LIBREOFFICE_ICON_PNG: &[u8] = include_bytes!("assets/libreoffice/icon.png");
 
 pub const GOOGLE_DOCS_APPSSCRIPT_JSON: &str =
     include_str!("assets/google-docs/appsscript.json");
@@ -83,7 +88,7 @@ fn xml_escape(input: &str) -> String {
     out
 }
 
-fn normalize_office_version(version: &str) -> String {
+pub fn normalize_office_version(version: &str) -> String {
     let clean = version.trim().trim_start_matches('v');
     let mut parts: Vec<String> = clean
         .split('.')
@@ -103,9 +108,37 @@ fn normalize_office_version(version: &str) -> String {
     parts.join(".")
 }
 
+/// Render the Word Add-in taskpane HTML with a version meta tag and cache-busting asset URLs.
+pub fn render_word_addin_html(version: &str) -> String {
+    let safe_version: String = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let v = if safe_version.is_empty() {
+        "0.0.0"
+    } else {
+        safe_version.as_str()
+    };
+    let meta_tag = format!(r#"    <meta name="sitasia-version" content="{v}" />"#);
+    let with_meta = WORD_ADDIN_HTML.replace("</head>", &format!("{meta_tag}\n  </head>"));
+    with_meta
+        .replace(r#"href="./taskpane.css""#, &format!(r#"href="./taskpane.css?v={v}""#))
+        .replace(r#"src="./taskpane.js""#, &format!(r#"src="./taskpane.js?v={v}""#))
+}
+
 /// Render a Microsoft Word TaskPaneApp `manifest.xml` pointing to `source_location_url`.
 pub fn render_word_manifest_xml(source_location_url: &str, version: &str) -> String {
-    let escaped_url = xml_escape(source_location_url.trim());
+    let trimmed_url = source_location_url.trim();
+    let escaped_url = xml_escape(trimmed_url);
+    let icon_base = trimmed_url
+        .split("/index.html")
+        .next()
+        .unwrap_or(trimmed_url)
+        .trim_end_matches('/');
+    let escaped_icon_64 = xml_escape(&format!("{icon_base}/icon-64.png"));
+    let escaped_icon_128 = xml_escape(&format!("{icon_base}/icon-128.png"));
     let office_version = normalize_office_version(version);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -119,6 +152,8 @@ pub fn render_word_manifest_xml(source_location_url: &str, version: &str) -> Str
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Sitasia Cite" />
   <Description DefaultValue="Insert scientific citations and bibliographies from Sitasia Desktop (127.0.0.1:23119) or Sitasia Self-Hosted Server." />
+  <IconUrl DefaultValue="{escaped_icon_64}" />
+  <HighResolutionIconUrl DefaultValue="{escaped_icon_128}" />
   <Hosts>
     <Host Name="Document" />
   </Hosts>
@@ -221,6 +256,7 @@ pub fn build_libreoffice_oxt_bytes() -> Vec<u8> {
         ("META-INF/manifest.xml", LIBREOFFICE_MANIFEST_XML.as_bytes()),
         ("description.xml", LIBREOFFICE_DESCRIPTION_XML.as_bytes()),
         ("Addons.xcu", LIBREOFFICE_ADDONS_XCU.as_bytes()),
+        ("icon.png", LIBREOFFICE_ICON_PNG),
         ("python/sitasia_writer.py", LIBREOFFICE_WRITER_PY.as_bytes()),
     ])
 }

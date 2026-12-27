@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 DEFAULT_BRIDGE_URL = "http://127.0.0.1:23119"
 DEFAULT_STYLE = "apa"
 PROP_CITED_IDS = "SitasiaCitedIds"
+PROP_CLUSTERS = "SitasiaCitationClusters"
 PROP_STYLE = "SitasiaStyle"
 
 
@@ -47,12 +48,35 @@ def bridge_list_styles(base_url: str = DEFAULT_BRIDGE_URL) -> List[Dict[str, Any
     return data if isinstance(data, list) else []
 
 
+def bridge_list_workspaces(base_url: str = DEFAULT_BRIDGE_URL) -> List[Dict[str, Any]]:
+    data = _http_json(base_url, "/workspaces")
+    return data if isinstance(data, list) else []
+
+
+def bridge_list_collections(
+    workspace_id: Optional[str] = None,
+    base_url: str = DEFAULT_BRIDGE_URL,
+) -> List[Dict[str, Any]]:
+    path = "/collections"
+    if workspace_id:
+        path += "?" + urllib.parse.urlencode({"workspace_id": workspace_id})
+    data = _http_json(base_url, path)
+    return data if isinstance(data, list) else []
+
+
 def bridge_search(
     query: str,
     limit: int = 25,
     base_url: str = DEFAULT_BRIDGE_URL,
+    workspace_id: Optional[str] = None,
+    collection_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    params = urllib.parse.urlencode({"q": query.strip(), "limit": str(limit)})
+    params_dict: Dict[str, str] = {"q": query.strip(), "limit": str(limit)}
+    if workspace_id:
+        params_dict["workspace_id"] = workspace_id
+    if collection_id:
+        params_dict["collection_id"] = collection_id
+    params = urllib.parse.urlencode(params_dict)
     data = _http_json(base_url, f"/cite/search?{params}")
     if isinstance(data, dict) and isinstance(data.get("hits"), list):
         return [hit.get("item", hit) for hit in data["hits"]]
@@ -62,21 +86,28 @@ def bridge_search(
 
 
 def bridge_format(
-    item_ids: List[str],
+    item_ids: Optional[List[str]] = None,
     style: str = DEFAULT_STYLE,
     mode: str = "in-text",
     base_url: str = DEFAULT_BRIDGE_URL,
+    clusters: Optional[List[List[Dict[str, Any]]]] = None,
+    locale: Optional[str] = None,
 ) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "item_ids": item_ids or [],
+        "style": style,
+        "mode": mode,
+        "format": "plain",
+    }
+    if clusters is not None:
+        payload["clusters"] = clusters
+    if locale:
+        payload["locale"] = locale
     return _http_json(
         base_url,
         "/cite/format",
         method="POST",
-        payload={
-            "item_ids": item_ids,
-            "style": style,
-            "mode": mode,
-            "format": "plain",
-        },
+        payload=payload,
     )
 
 
@@ -154,6 +185,28 @@ try:
         def _save_cited_ids(self, doc: Any, ids: List[str]) -> None:
             self._set_doc_prop(doc, PROP_CITED_IDS, json.dumps(ids))
 
+        def _load_clusters(self, doc: Any) -> List[List[Dict[str, Any]]]:
+            raw = self._get_doc_prop(doc, PROP_CLUSTERS, "")
+            if raw:
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+            legacy = self._load_cited_ids(doc)
+            return [[{"item_id": cid}] for cid in legacy]
+
+        def _save_clusters(self, doc: Any, clusters: List[List[Dict[str, Any]]]) -> None:
+            self._set_doc_prop(doc, PROP_CLUSTERS, json.dumps(clusters))
+            unique: List[str] = []
+            for cluster in clusters:
+                for entry in cluster:
+                    cid = str(entry.get("item_id", ""))
+                    if cid and cid not in unique:
+                        unique.append(cid)
+            self._save_cited_ids(doc, unique)
+
         def _create_dialog(self, title: str, width: int, height: int) -> Any:
             smgr = self.ctx.ServiceManager
             model = smgr.createInstanceWithContext(
@@ -189,8 +242,10 @@ try:
             dialog_model.insertByName(name, ctrl)
             return ctrl
 
-        def _prompt_pick_list(self, title: str, prompt: str, labels: List[str]) -> Optional[int]:
-            dialog = self._create_dialog(title, 280, 180)
+        def _prompt_pick_list(
+            self, title: str, prompt: str, labels: List[str], multi: bool = False
+        ) -> List[int]:
+            dialog = self._create_dialog(title, 300, 190)
             model = dialog.getModel()
             self._add_control(
                 model,
@@ -198,7 +253,7 @@ try:
                 "lbl",
                 10,
                 8,
-                260,
+                280,
                 14,
                 Label=prompt,
             )
@@ -208,9 +263,10 @@ try:
                 "lst",
                 10,
                 24,
-                260,
-                118,
+                280,
+                128,
                 Dropdown=False,
+                MultiSelection=multi,
                 StringItemList=tuple(labels),
             )
             if labels:
@@ -219,8 +275,8 @@ try:
                 model,
                 "com.sun.star.awt.UnoControlButtonModel",
                 "ok",
-                156,
-                150,
+                176,
+                160,
                 54,
                 18,
                 Label="OK",
@@ -230,8 +286,8 @@ try:
                 model,
                 "com.sun.star.awt.UnoControlButtonModel",
                 "cancel",
-                216,
-                150,
+                236,
+                160,
                 54,
                 18,
                 Label="Cancel",
@@ -242,8 +298,8 @@ try:
             selected = lst.SelectedItems
             dialog.dispose()
             if result == 1 and selected:
-                return int(selected[0])
-            return None
+                return [int(i) for i in selected]
+            return []
 
         def _prompt_text(self, title: str, prompt: str, default: str = "") -> Optional[str]:
             dialog = self._create_dialog(title, 240, 86)
@@ -297,42 +353,78 @@ try:
             return value if result == 1 else None
 
         def _insert_citation(self, doc: Any) -> None:
+            workspaces = bridge_list_workspaces()
+            selected_wid: Optional[str] = None
+            if len(workspaces) > 1:
+                ws_labels = [
+                    ("[Group] " if w.get("type") == "group" else "") + str(w.get("name", ""))
+                    for w in workspaces
+                ]
+                ws_picks = self._prompt_pick_list(
+                    "Sitasia — Library / Group",
+                    "Select library or group:",
+                    ws_labels,
+                )
+                if not ws_picks:
+                    return
+                selected_wid = str(workspaces[ws_picks[0]]["id"])
+            elif workspaces:
+                selected_wid = str(workspaces[0]["id"])
+
+            collections = bridge_list_collections(selected_wid) if selected_wid else []
+            selected_cid: Optional[str] = None
+            if collections:
+                col_labels = ["All Collections"] + [str(c.get("name", "")) for c in collections]
+                col_picks = self._prompt_pick_list(
+                    "Sitasia — Collection Filter",
+                    "Filter by collection:",
+                    col_labels,
+                )
+                if not col_picks:
+                    return
+                if col_picks[0] > 0:
+                    selected_cid = str(collections[col_picks[0] - 1]["id"])
+
             query = self._prompt_text("Sitasia — Insert Citation", "Search title, author, or DOI:")
             if query is None:
                 return
-            items = bridge_search(query)
+            items = bridge_search(query, workspace_id=selected_wid, collection_id=selected_cid)
             if not items:
                 self._message("Sitasia", "No matching references found in Sitasia Desktop.")
                 return
             labels = [format_reference_label(item) for item in items]
-            idx = self._prompt_pick_list("Sitasia — Select Reference", "Choose a reference to cite:", labels)
-            if idx is None:
+            picks = self._prompt_pick_list(
+                "Sitasia — Select Reference(s)",
+                "Select one or more references (Ctrl/Cmd+click):",
+                labels,
+                multi=True,
+            )
+            if not picks:
                 return
 
-            chosen = items[idx]
-            item_id = str(chosen["id"])
+            new_cluster = [{"item_id": str(items[i]["id"])} for i in picks]
+            clusters = self._load_clusters(doc)
+            clusters.append(new_cluster)
+
             style = self._get_doc_prop(doc, PROP_STYLE, DEFAULT_STYLE)
-            formatted = bridge_format([item_id], style=style, mode="in-text")
-            in_text = (formatted.get("in_text") or [""])[0]
+            formatted = bridge_format(style=style, mode="in-text", clusters=clusters)
+            in_text_list = formatted.get("in_text") or []
+            in_text = str(in_text_list[-1]) if in_text_list else ""
             if not in_text:
                 self._message("Sitasia", "Bridge returned an empty citation.")
                 return
 
             view_cursor = doc.CurrentController.getViewCursor()
             doc.Text.insertString(view_cursor, in_text, False)
-
-            cited = self._load_cited_ids(doc)
-            if item_id not in cited:
-                cited.append(item_id)
-                self._save_cited_ids(doc, cited)
+            self._save_clusters(doc, clusters)
 
         def _insert_bibliography(self, doc: Any) -> None:
-            cited = self._load_cited_ids(doc)
-            if not cited:
+            clusters = self._load_clusters(doc)
+            if not clusters:
                 self._message("Sitasia", "No Sitasia citations have been inserted in this document yet.")
                 return
             style = self._get_doc_prop(doc, PROP_STYLE, DEFAULT_STYLE)
-            formatted = bridge_format(cited, style=style, mode="bibliography")
+            formatted = bridge_format(style=style, mode="bibliography", clusters=clusters)
             entries = formatted.get("bibliography") or []
             if not entries:
                 self._message("Sitasia", "No bibliography entries returned.")
@@ -348,12 +440,12 @@ try:
                 self._message("Sitasia", "Could not fetch citation styles from Sitasia Desktop.")
                 return
             labels = [f"{s.get('name', s.get('id'))} ({s.get('id')})" for s in styles]
-            idx = self._prompt_pick_list("Sitasia — Citation Style", "Select CSL style for this document:", labels)
-            if idx is None:
+            picks = self._prompt_pick_list("Sitasia — Citation Style", "Select CSL style for this document:", labels)
+            if not picks:
                 return
-            style_id = str(styles[idx]["id"])
+            style_id = str(styles[picks[0]]["id"])
             self._set_doc_prop(doc, PROP_STYLE, style_id)
-            self._message("Sitasia", f"Citation style set to {styles[idx].get('name', style_id)}.")
+            self._message("Sitasia", f"Citation style set to {styles[picks[0]].get('name', style_id)}.")
 
         def trigger(self, args: str) -> None:
             doc = self._active_doc()

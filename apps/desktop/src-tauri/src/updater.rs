@@ -6,6 +6,8 @@ use serde_json::Value;
 
 pub const GITHUB_RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/yudhaislamisulistya/sitasia/releases/latest";
+pub const GITHUB_RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/yudhaislamisulistya/sitasia/releases?per_page=1";
 pub const ALLOWED_DOWNLOAD_PREFIX: &str =
     "https://github.com/yudhaislamisulistya/sitasia/releases/download/";
 
@@ -149,17 +151,45 @@ pub async fn check_github_updates() -> Result<UpdateInfo, String> {
     let resp = client
         .get(GITHUB_RELEASES_LATEST_URL)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
         .send()
         .await
         .map_err(|e| format!("Failed contacting GitHub Releases: {e}"))?;
 
-    if !resp.status().is_success() {
-        return Err(format!("GitHub Releases returned HTTP {}", resp.status()));
-    }
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("Failed reading GitHub release response: {e}"))?;
+    let body = if resp.status().is_success() {
+        resp.text()
+            .await
+            .map_err(|e| format!("Failed reading GitHub release response: {e}"))?
+    } else {
+        let latest_status = resp.status();
+        let fallback = client
+            .get(GITHUB_RELEASES_LIST_URL)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send()
+            .await
+            .map_err(|e| {
+                format!("GitHub Releases returned HTTP {latest_status} and fallback failed: {e}")
+            })?;
+        if !fallback.status().is_success() {
+            return Err(format!(
+                "GitHub Releases returned HTTP {latest_status} (fallback HTTP {})",
+                fallback.status()
+            ));
+        }
+        let list_body = fallback
+            .text()
+            .await
+            .map_err(|e| format!("Failed reading GitHub releases list: {e}"))?;
+        let arr: Vec<Value> = serde_json::from_str(&list_body)
+            .map_err(|e| format!("Invalid GitHub releases list JSON: {e}"))?;
+        let first = arr
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No published GitHub releases found yet".to_string())?;
+        serde_json::to_string(&first)
+            .map_err(|e| format!("Failed serializing GitHub release entry: {e}"))?
+    };
 
     parse_github_release_json(&body, current, std::env::consts::OS, std::env::consts::ARCH)
 }

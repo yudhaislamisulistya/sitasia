@@ -304,6 +304,14 @@ export class TauriApiClient implements SitasiaApiClient {
     });
   }
 
+  renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment> {
+    return tauriInvoke<Attachment>('rename_attachment', {
+      workspace_id: wid,
+      id,
+      file_name: fileName
+    });
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return tauriInvoke<void>('delete_attachment', { workspace_id: wid, id });
   }

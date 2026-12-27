@@ -7,7 +7,10 @@ var PROP_SERVER_URL = 'SITASIA_SERVER_URL';
 var PROP_API_KEY = 'SITASIA_API_KEY';
 var PROP_WORKSPACE_ID = 'SITASIA_WORKSPACE_ID';
 var PROP_STYLE = 'SITASIA_STYLE';
+var PROP_LOCALE = 'SITASIA_LOCALE';
+var PROP_BIB_HEADING = 'SITASIA_BIB_HEADING';
 var PROP_CITED_IDS = 'SITASIA_CITED_IDS';
+var PROP_CLUSTERS = 'SITASIA_CITATION_CLUSTERS';
 
 function onOpen() {
   DocumentApp.getUi()
@@ -20,7 +23,7 @@ function onOpen() {
 function showSitasiaSidebar() {
   var html = HtmlService.createHtmlOutputFromFile('Sidebar')
     .setTitle('Sitasia Cite')
-    .setWidth(320);
+    .setWidth(330);
   DocumentApp.getUi().showSidebar(html);
 }
 
@@ -30,11 +33,13 @@ function getConfig() {
     serverUrl: props.getProperty(PROP_SERVER_URL) || '',
     apiKey: props.getProperty(PROP_API_KEY) || '',
     workspaceId: props.getProperty(PROP_WORKSPACE_ID) || '',
-    style: props.getProperty(PROP_STYLE) || 'apa'
+    style: props.getProperty(PROP_STYLE) || 'apa',
+    locale: props.getProperty(PROP_LOCALE) || '',
+    bibHeading: props.getProperty(PROP_BIB_HEADING) || 'References'
   };
 }
 
-function saveConfig(serverUrl, apiKey, workspaceId, style) {
+function saveConfig(serverUrl, apiKey, workspaceId, style, locale, bibHeading) {
   var cleanUrl = String(serverUrl || '').trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(cleanUrl)) {
     throw new Error('Server URL must start with https:// or http://');
@@ -44,16 +49,26 @@ function saveConfig(serverUrl, apiKey, workspaceId, style) {
   props.setProperty(PROP_API_KEY, String(apiKey || '').trim());
   props.setProperty(PROP_WORKSPACE_ID, String(workspaceId || '').trim());
   props.setProperty(PROP_STYLE, String(style || 'apa').trim());
+  props.setProperty(PROP_LOCALE, String(locale || '').trim());
+  props.setProperty(PROP_BIB_HEADING, String(bibHeading || 'References').trim() || 'References');
+  return getConfig();
+}
+
+function saveCitationSettings(style, locale, bibHeading) {
+  var props = PropertiesService.getUserProperties();
+  props.setProperty(PROP_STYLE, String(style || 'apa').trim());
+  props.setProperty(PROP_LOCALE, String(locale || '').trim());
+  props.setProperty(PROP_BIB_HEADING, String(bibHeading || 'References').trim() || 'References');
   return getConfig();
 }
 
 function sitasiaFetch_(path, method, body) {
   var cfg = getConfig();
   if (!cfg.serverUrl) {
-    throw new Error('Configure your Sitasia Server URL in Settings first.');
+    throw new Error('Configure your Sitasia Server URL in Server Settings first.');
   }
   if (!cfg.apiKey) {
-    throw new Error('Configure your Sitasia API key (sit_*) in Settings first.');
+    throw new Error('Configure your Sitasia API key (sit_*) in Server Settings first.');
   }
 
   var options = {
@@ -83,12 +98,17 @@ function listWorkspaces() {
   return sitasiaFetch_('/workspaces', 'get');
 }
 
+function listCollections(workspaceId) {
+  if (!workspaceId) return [];
+  return sitasiaFetch_('/workspaces/' + encodeURIComponent(workspaceId) + '/collections', 'get');
+}
+
 function listStyles(workspaceId) {
   var q = workspaceId ? '?workspace_id=' + encodeURIComponent(workspaceId) : '';
   return sitasiaFetch_('/citations/styles' + q, 'get');
 }
 
-function searchLibrary(query, workspaceId) {
+function searchLibrary(query, workspaceId, collectionId) {
   var cfg = getConfig();
   var wid = workspaceId || cfg.workspaceId;
   if (!wid) {
@@ -97,12 +117,52 @@ function searchLibrary(query, workspaceId) {
     wid = workspaces[0].id;
   }
   var q = encodeURIComponent(String(query || '').trim());
+  var colParam = collectionId ? '&collection_id=' + encodeURIComponent(collectionId) : '';
   if (!q) {
-    var items = sitasiaFetch_('/workspaces/' + encodeURIComponent(wid) + '/items?is_trashed=false&limit=25', 'get');
-    return items.map(function (item) { return { item: item }; });
+    var items = sitasiaFetch_(
+      '/workspaces/' + encodeURIComponent(wid) + '/items?is_trashed=false&limit=50' + colParam,
+      'get'
+    );
+    return items.map(function (item) {
+      return { item: item };
+    });
   }
-  var res = sitasiaFetch_('/workspaces/' + encodeURIComponent(wid) + '/search?q=' + q + '&limit=25', 'get');
+  var res = sitasiaFetch_(
+    '/workspaces/' + encodeURIComponent(wid) + '/search?q=' + q + '&limit=50' + colParam,
+    'get'
+  );
   return Array.isArray(res.hits) ? res.hits : [];
+}
+
+function getClusters_() {
+  var docProps = PropertiesService.getDocumentProperties();
+  var raw = docProps.getProperty(PROP_CLUSTERS);
+  if (raw) {
+    try {
+      var parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (err) {
+      // fall through to legacy IDs
+    }
+  }
+  var legacy = getCitedIds();
+  return legacy.map(function (id) {
+    return [{ item_id: id }];
+  });
+}
+
+function saveClusters_(clusters) {
+  var docProps = PropertiesService.getDocumentProperties();
+  docProps.setProperty(PROP_CLUSTERS, JSON.stringify(clusters));
+  var unique = [];
+  clusters.forEach(function (cluster) {
+    (cluster || []).forEach(function (entry) {
+      var id = typeof entry === 'string' ? entry : entry.item_id;
+      if (id && unique.indexOf(id) === -1) unique.push(id);
+    });
+  });
+  docProps.setProperty(PROP_CITED_IDS, JSON.stringify(unique));
+  return unique;
 }
 
 function getCitedIds() {
@@ -117,21 +177,39 @@ function getCitedIds() {
 
 function clearCitedIds() {
   PropertiesService.getDocumentProperties().setProperty(PROP_CITED_IDS, '[]');
+  PropertiesService.getDocumentProperties().setProperty(PROP_CLUSTERS, '[]');
   return [];
 }
 
-function insertCitationAtCursor(itemId, style, workspaceId) {
+function insertCitationAtCursor(itemIdsOrId, style, workspaceId, locale) {
+  var itemIds = Array.isArray(itemIdsOrId) ? itemIdsOrId : [itemIdsOrId];
+  itemIds = itemIds.filter(function (id) { return Boolean(id); });
+  if (!itemIds.length) {
+    throw new Error('Select at least one paper to cite.');
+  }
+
   var cfg = getConfig();
   var wid = workspaceId || cfg.workspaceId;
   var activeStyle = style || cfg.style || 'apa';
+  var activeLocale = locale !== undefined ? locale : cfg.locale;
+
+  var clusters = getClusters_();
+  clusters.push(
+    itemIds.map(function (id) {
+      return { item_id: id };
+    })
+  );
+
   var res = sitasiaFetch_('/citations/format', 'post', {
     workspace_id: wid || undefined,
-    item_ids: [itemId],
+    clusters: clusters,
     style: activeStyle,
+    locale: activeLocale || undefined,
     mode: 'in-text',
     format: 'plain'
   });
-  var inText = (res.in_text && res.in_text[0]) || (res.bibliography && res.bibliography[0]) || '';
+  var inTextList = Array.isArray(res.in_text) ? res.in_text : [];
+  var inText = inTextList[inTextList.length - 1] || '';
   if (!inText) {
     throw new Error('Server returned an empty citation.');
   }
@@ -144,26 +222,26 @@ function insertCitationAtCursor(itemId, style, workspaceId) {
     doc.getBody().appendParagraph(inText);
   }
 
-  var cited = getCitedIds();
-  if (cited.indexOf(itemId) === -1) {
-    cited.push(itemId);
-    PropertiesService.getDocumentProperties().setProperty(PROP_CITED_IDS, JSON.stringify(cited));
-  }
-  return { inserted: inText, citedIds: cited };
+  var cited = saveClusters_(clusters);
+  return { inserted: inText, citedIds: cited, clusterCount: clusters.length };
 }
 
-function insertBibliography(style, workspaceId) {
-  var cited = getCitedIds();
-  if (!cited.length) {
+function insertBibliography(style, workspaceId, locale, bibHeading) {
+  var clusters = getClusters_();
+  if (!clusters.length) {
     throw new Error('No Sitasia citations have been inserted in this document yet.');
   }
   var cfg = getConfig();
   var wid = workspaceId || cfg.workspaceId;
   var activeStyle = style || cfg.style || 'apa';
+  var activeLocale = locale !== undefined ? locale : cfg.locale;
+  var heading = String(bibHeading || cfg.bibHeading || 'References').trim() || 'References';
+
   var res = sitasiaFetch_('/citations/format', 'post', {
     workspace_id: wid || undefined,
-    item_ids: cited,
+    clusters: clusters,
     style: activeStyle,
+    locale: activeLocale || undefined,
     mode: 'bibliography',
     format: 'plain'
   });
@@ -173,7 +251,7 @@ function insertBibliography(style, workspaceId) {
   }
 
   var body = DocumentApp.getActiveDocument().getBody();
-  body.appendParagraph('References').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+  body.appendParagraph(heading).setHeading(DocumentApp.ParagraphHeading.HEADING2);
   entries.forEach(function (entry) {
     body.appendParagraph(String(entry));
   });

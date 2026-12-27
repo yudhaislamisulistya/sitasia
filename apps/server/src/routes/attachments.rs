@@ -5,7 +5,7 @@ use axum::routing::{delete, get, head, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sitasia_core::models::{
     format_pdf_filename, Attachment, Author, WorkspaceRole, DEFAULT_PDF_FILENAME_TEMPLATE,
@@ -300,6 +300,10 @@ pub struct UploadAttachmentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub year_hint: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venue_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grobid_tei_xml: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_source: Option<String>,
@@ -415,6 +419,8 @@ async fn upload_attachment(
     let mut detected_arxiv_id = None;
     let mut title_hint = None;
     let mut author_hint = None;
+    let mut year_hint = None;
+    let mut venue_hint = None;
     let mut grobid_tei_xml = None;
 
     if is_pdf {
@@ -430,6 +436,8 @@ async fn upload_attachment(
             detected_arxiv_id = extraction.detected_arxiv_id;
             title_hint = extraction.title_hint;
             author_hint = extraction.author_hint;
+            year_hint = extraction.year_hint;
+            venue_hint = extraction.venue_hint;
         }
 
         if let Some(grobid_url) = &state.config.grobid_url {
@@ -508,6 +516,8 @@ async fn upload_attachment(
             detected_arxiv_id,
             title_hint,
             author_hint,
+            year_hint,
+            venue_hint,
             grobid_tei_xml,
             oa_source: None,
             oa_url: None,
@@ -670,6 +680,8 @@ async fn fetch_open_access_pdf(
             detected_arxiv_id,
             title_hint: None,
             author_hint: None,
+            year_hint: None,
+            venue_hint: None,
             grobid_tei_xml: None,
             oa_source: Some(candidate.source),
             oa_url: Some(candidate.url),
@@ -790,6 +802,102 @@ async fn delete_attachment(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+struct RenameAttachmentRequest {
+    file_name: String,
+}
+
+async fn rename_attachment(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((wid, id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<RenameAttachmentRequest>,
+) -> ApiResult<Json<Attachment>> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Editor).await?;
+
+    let raw = body.file_name.trim();
+    if raw.is_empty() {
+        return Err(ApiError::bad_request("file_name cannot be empty"));
+    }
+    let clean_name = sanitize_file_name(raw);
+
+    let now = Utc::now();
+    let mut tx = state.pool.begin().await?;
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            Uuid,
+            Uuid,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<i32>,
+            i32,
+            Option<i64>,
+            DateTime<Utc>,
+            DateTime<Utc>,
+            Option<DateTime<Utc>>,
+        ),
+    >(
+        r#"
+        UPDATE attachments
+        SET file_name = $1, updated_at = $2, version = version + 1
+        WHERE id = $3 AND workspace_id = $4 AND deleted_at IS NULL
+        RETURNING id, workspace_id, item_id, file_name, mime_type, file_size, sha256_hash,
+                  storage_key, extracted_text, page_count, version, revision, created_at,
+                  updated_at, deleted_at
+        "#,
+    )
+    .bind(&clean_name)
+    .bind(now)
+    .bind(id)
+    .bind(wid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Attachment not found"))?;
+
+    let mut attachment = Attachment {
+        id: row.0,
+        workspace_id: row.1,
+        item_id: row.2,
+        file_name: row.3,
+        mime_type: row.4,
+        file_size: row.5,
+        sha256_hash: row.6,
+        storage_key: row.7,
+        extracted_text: row.8,
+        page_count: row.9,
+        version: row.10,
+        revision: row.11,
+        created_at: row.12,
+        updated_at: row.13,
+        deleted_at: row.14,
+    };
+
+    let rev = append_sync_log(
+        &mut tx,
+        wid,
+        "attachment",
+        attachment.id,
+        "upsert",
+        serde_json::to_value(&attachment).unwrap_or_default(),
+    )
+    .await?;
+    sqlx::query("UPDATE attachments SET revision = $1 WHERE id = $2")
+        .bind(rev)
+        .bind(attachment.id)
+        .execute(&mut *tx)
+        .await?;
+    attachment.revision = Some(rev);
+
+    tx.commit().await?;
+    Ok(Json(attachment))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/blobs/{sha256}", head(head_blob))
@@ -807,6 +915,6 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/workspaces/{wid}/attachments/{id}",
-            delete(delete_attachment),
+            delete(delete_attachment).patch(rename_attachment),
         )
 }

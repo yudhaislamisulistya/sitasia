@@ -462,6 +462,20 @@ pub async fn upload_attachment(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn rename_attachment(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    file_name: String,
+) -> Result<Attachment, String> {
+    state
+        .db
+        .rename_attachment(workspace_id, id, file_name)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn delete_attachment(
     state: State<'_, DesktopState>,
     workspace_id: Uuid,

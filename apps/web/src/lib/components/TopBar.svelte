@@ -16,9 +16,11 @@
     Settings,
     Sun,
     Table2,
+    Wifi,
+    WifiOff,
     X
   } from 'lucide-svelte';
-  import { app } from '$lib/stores/app.svelte';
+  import { app, LANGUAGE_OPTIONS } from '$lib/stores/app.svelte';
 
   let workspaceMenuOpen = $state(false);
   let helpMenuOpen = $state(false);
@@ -195,7 +197,7 @@
         onclick={() => (app.activeTabId = 'library')}
       >
         <BookOpen class="h-3.5 w-3.5" />
-        Library
+        {app.t('nav.library')}
       </button>
 
       <button
@@ -206,7 +208,7 @@
         onclick={() => (app.activeTabId = 'discover')}
       >
         <Compass class="h-3.5 w-3.5" />
-        Discover
+        {app.t('nav.discover')}
       </button>
 
       <button
@@ -217,7 +219,7 @@
         onclick={() => (app.activeTabId = 'slr')}
       >
         <Table2 class="h-3.5 w-3.5" />
-        SLR Matrix
+        {app.t('nav.slr')}
       </button>
 
       {#each app.openTabs as tab (tab.id)}
@@ -257,9 +259,28 @@
       aria-label="Open command palette"
     >
       <Command class="h-3 w-3" />
-      <span>Commands</span>
+      <span>{app.t('nav.commands')}</span>
       <kbd class="ml-1 rounded bg-[var(--bg-subtle)] px-1 font-mono text-[10px]">⌘K</kbd>
     </button>
+
+    <span
+      role="status"
+      aria-live="polite"
+      title={app.isOnline
+        ? 'Online — Crossref, OpenAlex, OA PDF, updates, and sync are available'
+        : 'Offline — local library, search, and PDF reading remain available; online API lookups are paused'}
+      class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold transition-colors {app.isOnline
+        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+        : 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'}"
+    >
+      {#if app.isOnline}
+        <Wifi class="h-3 w-3 shrink-0" />
+        <span class="hidden sm:inline">{app.t('status.online')}</span>
+      {:else}
+        <WifiOff class="h-3 w-3 shrink-0" />
+        <span class="hidden sm:inline">{app.t('status.offline')}</span>
+      {/if}
+    </span>
 
     <button
       type="button"
@@ -274,12 +295,12 @@
       {/if}
     </button>
 
-    {#if app.isTauri && app.availableUpdate?.update_available}
+    {#if app.availableUpdate?.update_available}
       <button
         type="button"
         class="hidden items-center gap-1 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] hover:bg-[var(--accent)]/15 sm:flex"
-        onclick={() => (app.settingsOpen = true)}
-        title="A new Sitasia Desktop release is available"
+        onclick={() => app.openSettings('general')}
+        title="A new Sitasia release is available"
       >
         Update v{app.availableUpdate.latest_version}
       </button>
@@ -289,8 +310,8 @@
       <button
         type="button"
         aria-label="Sync with server"
-        title="Sync with self-hosted server"
-        disabled={app.syncing}
+        title={app.isOnline ? 'Sync with self-hosted server' : 'Offline — sync paused'}
+        disabled={app.syncing || !app.isOnline}
         class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
         onclick={() => app.triggerSync()}
       >
@@ -308,7 +329,7 @@
         onclick={() => (helpMenuOpen = !helpMenuOpen)}
       >
         <HelpCircle class="h-4 w-4" />
-        <span class="hidden sm:inline">Help</span>
+        <span class="hidden sm:inline">{app.t('nav.help')}</span>
       </button>
 
       {#if helpMenuOpen}
@@ -319,6 +340,23 @@
           onclick={() => (helpMenuOpen = false)}
         ></button>
         <div class="absolute right-0 top-9 z-40 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg text-xs">
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5">
+            <span class="text-[var(--text-secondary)]">{app.t('nav.language')}</span>
+            <div class="flex items-center gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-0.5">
+              {#each LANGUAGE_OPTIONS as opt (opt.value)}
+                <button
+                  type="button"
+                  onclick={() => app.setLanguage(opt.value)}
+                  class="rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors {app.language === opt.value
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+                >
+                  {opt.short}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="my-1 border-t border-[var(--border)]"></div>
           <button
             type="button"
             class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -328,7 +366,19 @@
             }}
           >
             <Info class="h-3.5 w-3.5 text-[var(--accent)]" />
-            About Sitasia
+            {app.t('nav.about')}
+          </button>
+          <button
+            type="button"
+            disabled={app.checkingUpdates}
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            onclick={() => {
+              helpMenuOpen = false;
+              void app.checkForUpdates(false);
+            }}
+          >
+            <RefreshCw class="h-3.5 w-3.5 text-[var(--text-secondary)] {app.checkingUpdates ? 'animate-spin' : ''}" />
+            {app.checkingUpdates ? app.t('settings.checkingUpdates') : app.t('nav.checkUpdates')}
           </button>
           <button
             type="button"
@@ -339,7 +389,7 @@
             }}
           >
             <Puzzle class="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-            Office Plugins &amp; Setup
+            {app.t('nav.plugins')}
           </button>
           <div class="my-1 border-t border-[var(--border)]"></div>
           <a
@@ -349,7 +399,7 @@
             onclick={() => (helpMenuOpen = false)}
             class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            <span>GitHub Repository</span>
+            <span>{app.t('nav.github')}</span>
             <ExternalLink class="h-3 w-3" />
           </a>
           <a
@@ -359,7 +409,7 @@
             onclick={() => (helpMenuOpen = false)}
             class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            <span>Report an Issue</span>
+            <span>{app.t('nav.reportIssue')}</span>
             <ExternalLink class="h-3 w-3" />
           </a>
         </div>

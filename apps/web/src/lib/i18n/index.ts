@@ -1,0 +1,243 @@
+export type Language = 'en' | 'id';
+
+export interface LanguageOption {
+  value: Language;
+  label: string;
+  short: string;
+}
+
+export const LANGUAGE_OPTIONS: LanguageOption[] = [
+  { value: 'en', label: 'English', short: 'EN' },
+  { value: 'id', label: 'Bahasa Indonesia', short: 'ID' }
+];
+
+const EN = {
+  // TopBar & Tabs
+  'nav.library': 'Library',
+  'nav.discover': 'Discover',
+  'nav.slr': 'SLR Matrix',
+  'nav.commands': 'Commands',
+  'nav.help': 'Help',
+  'nav.about': 'About Sitasia',
+  'nav.plugins': 'Office Plugins & Setup',
+  'nav.checkUpdates': 'Check for Updates',
+  'nav.github': 'GitHub Repository',
+  'nav.reportIssue': 'Report an Issue',
+  'nav.settings': 'Settings',
+  'nav.sync': 'Sync with server',
+  'nav.signOut': 'Sign out',
+  'nav.language': 'Language',
+  'status.online': 'Online',
+  'status.offline': 'Offline',
+
+  // Sidebar
+  'sidebar.allPapers': 'All papers',
+  'sidebar.favorites': 'Favorites',
+  'sidebar.unread': 'Unread',
+  'sidebar.myPublications': 'My Publications',
+  'sidebar.duplicates': 'Duplicates',
+  'sidebar.trash': 'Trash',
+  'sidebar.smartCollections': 'Smart Collections',
+  'sidebar.collections': 'Collections',
+  'sidebar.tags': 'Tags',
+  'sidebar.groups': 'Groups',
+  'sidebar.noSavedFilters': 'No saved filters yet.',
+  'sidebar.noCollections': 'No collections yet.',
+  'sidebar.add': 'Add',
+
+  // List & Toolbar
+  'list.allPapers': 'All papers',
+  'list.favorites': 'Favorites',
+  'list.unread': 'Unread',
+  'list.trash': 'Trash',
+  'list.duplicates': 'Duplicate references',
+  'list.collection': 'Collection',
+  'list.tag': 'Tag',
+  'list.smartCollection': 'Smart Collection',
+  'list.addIdentifier': 'Add DOI / ISBN',
+  'list.manual': 'Manual',
+  'list.uploadPdf': 'Upload PDF',
+  'list.importExport': 'Import / Export',
+  'list.cite': 'Cite',
+  'list.emptyTrash': 'Empty Trash',
+  'list.restore': 'Restore',
+  'list.deleteForever': 'Delete forever',
+  'list.searchPlaceholder': 'Search title, author, venue, notes, or PDF text...',
+  'list.filters': 'Filters',
+  'list.semantic': 'Semantic',
+  'list.selectAll': 'Select all',
+  'list.checked': 'checked',
+  'list.selected': 'selected',
+  'list.clear': 'Clear',
+  'list.read': 'Read',
+  'list.markRead': 'Mark read',
+  'list.star': 'Star',
+  'list.trashAction': 'Trash',
+  'list.resetFilters': 'Reset filters',
+  'list.emptyTitle': 'Your library view is empty',
+  'list.emptySearchTitle': 'No matching references',
+  'list.emptyBody': 'Add a paper by DOI/arXiv/ISBN, import a BibTeX or RIS file, or drop PDFs right here.',
+  'list.emptySearchBody': 'Try another search term or clear your active filter.',
+
+  // Inspector
+  'inspector.info': 'Info',
+  'inspector.notes': 'Notes',
+  'inspector.pdfs': 'PDFs',
+  'inspector.ai': 'AI',
+  'inspector.favorite': 'Favorite',
+  'inspector.favorited': 'Favorited',
+  'inspector.read': 'Read',
+  'inspector.markRead': 'Mark read',
+  'inspector.copyCite': 'Copy cite',
+  'inspector.graph': 'Graph',
+  'inspector.type': 'Type',
+  'inspector.year': 'Year',
+  'inspector.title': 'Title',
+  'inspector.authors': 'Authors',
+  'inspector.saveChanges': 'Save changes',
+  'inspector.attachPdf': 'Attach PDF',
+  'inspector.fetchOaPdf': 'Fetch OA PDF',
+  'inspector.metadataComplete': 'Citation metadata complete',
+  'inspector.metadataIncomplete': 'Complete metadata for cleaner citations',
+
+  // Settings
+  'settings.title': 'Settings',
+  'settings.tabGeneral': 'General',
+  'settings.tabAi': 'AI Assistant',
+  'settings.tabPlugins': 'Plugins',
+  'settings.tabDesktop': 'Desktop & Sync',
+  'settings.tabApiKeys': 'API Keys',
+  'settings.tabMembers': 'Members',
+  'settings.appearance': 'Appearance',
+  'settings.lightMode': 'Light mode',
+  'settings.darkMode': 'Dark mode',
+  'settings.language': 'Language',
+  'settings.defaultStyle': 'Default Citation Style',
+  'settings.colorTheme': 'Color Theme',
+  'settings.colorThemeDesc': 'Default palette matches the Sitasia V4 logo. Switch anytime for light and dark modes.',
+  'settings.namingTitle': 'Citation Key & PDF Naming',
+  'settings.updatesTitle': 'App Updates',
+  'settings.checkUpdates': 'Check for Updates',
+  'settings.checkingUpdates': 'Checking…'
+} as const;
+
+export type TranslationKey = keyof typeof EN;
+
+const ID: Record<TranslationKey, string> = {
+  // TopBar & Tabs
+  'nav.library': 'Pustaka',
+  'nav.discover': 'Jelajah Paper',
+  'nav.slr': 'Matriks SLR',
+  'nav.commands': 'Perintah',
+  'nav.help': 'Bantuan',
+  'nav.about': 'Tentang Sitasia',
+  'nav.plugins': 'Plugin Office & Pengaturan',
+  'nav.checkUpdates': 'Cek Pembaruan',
+  'nav.github': 'Repositori GitHub',
+  'nav.reportIssue': 'Laporkan Masalah',
+  'nav.settings': 'Pengaturan',
+  'nav.sync': 'Sinkronisasi dengan server',
+  'nav.signOut': 'Keluar',
+  'nav.language': 'Bahasa',
+  'status.online': 'Online',
+  'status.offline': 'Offline',
+
+  // Sidebar
+  'sidebar.allPapers': 'Semua paper',
+  'sidebar.favorites': 'Favorit',
+  'sidebar.unread': 'Belum dibaca',
+  'sidebar.myPublications': 'Publikasi Saya',
+  'sidebar.duplicates': 'Duplikat',
+  'sidebar.trash': 'Sampah',
+  'sidebar.smartCollections': 'Koleksi Pintar',
+  'sidebar.collections': 'Koleksi',
+  'sidebar.tags': 'Tag',
+  'sidebar.groups': 'Grup',
+  'sidebar.noSavedFilters': 'Belum ada filter tersimpan.',
+  'sidebar.noCollections': 'Belum ada koleksi.',
+  'sidebar.add': 'Tambah',
+
+  // List & Toolbar
+  'list.allPapers': 'Semua paper',
+  'list.favorites': 'Favorit',
+  'list.unread': 'Belum dibaca',
+  'list.trash': 'Sampah',
+  'list.duplicates': 'Referensi duplikat',
+  'list.collection': 'Koleksi',
+  'list.tag': 'Tag',
+  'list.smartCollection': 'Koleksi Pintar',
+  'list.addIdentifier': 'Tambah DOI / ISBN',
+  'list.manual': 'Manual',
+  'list.uploadPdf': 'Unggah PDF',
+  'list.importExport': 'Impor / Ekspor',
+  'list.cite': 'Sitasi',
+  'list.emptyTrash': 'Kosongkan Sampah',
+  'list.restore': 'Pulihkan',
+  'list.deleteForever': 'Hapus permanen',
+  'list.searchPlaceholder': 'Cari judul, penulis, jurnal, catatan, atau isi PDF...',
+  'list.filters': 'Filter',
+  'list.semantic': 'Semantik',
+  'list.selectAll': 'Pilih semua',
+  'list.checked': 'dipilih',
+  'list.selected': 'dipilih',
+  'list.clear': 'Bersihkan',
+  'list.read': 'Baca',
+  'list.markRead': 'Tandai dibaca',
+  'list.star': 'Bintang',
+  'list.trashAction': 'Sampah',
+  'list.resetFilters': 'Reset filter',
+  'list.emptyTitle': 'Tampilan pustaka masih kosong',
+  'list.emptySearchTitle': 'Tidak ada referensi yang cocok',
+  'list.emptyBody': 'Tambahkan paper lewat DOI/arXiv/ISBN, impor BibTeX atau RIS, atau seret PDF ke sini.',
+  'list.emptySearchBody': 'Coba kata kunci lain atau hapus filter aktif.',
+
+  // Inspector
+  'inspector.info': 'Info',
+  'inspector.notes': 'Catatan',
+  'inspector.pdfs': 'PDF',
+  'inspector.ai': 'AI',
+  'inspector.favorite': 'Favorit',
+  'inspector.favorited': 'Difavoritkan',
+  'inspector.read': 'Dibaca',
+  'inspector.markRead': 'Tandai dibaca',
+  'inspector.copyCite': 'Salin sitasi',
+  'inspector.graph': 'Graf',
+  'inspector.type': 'Tipe',
+  'inspector.year': 'Tahun',
+  'inspector.title': 'Judul',
+  'inspector.authors': 'Penulis',
+  'inspector.saveChanges': 'Simpan perubahan',
+  'inspector.attachPdf': 'Lampirkan PDF',
+  'inspector.fetchOaPdf': 'Ambil PDF OA',
+  'inspector.metadataComplete': 'Metadata sitasi sudah lengkap',
+  'inspector.metadataIncomplete': 'Lengkapi metadata agar sitasi lebih rapi',
+
+  // Settings
+  'settings.title': 'Pengaturan',
+  'settings.tabGeneral': 'Umum',
+  'settings.tabAi': 'Asisten AI',
+  'settings.tabPlugins': 'Plugin',
+  'settings.tabDesktop': 'Desktop & Sinkron',
+  'settings.tabApiKeys': 'Kunci API',
+  'settings.tabMembers': 'Anggota',
+  'settings.appearance': 'Tampilan',
+  'settings.lightMode': 'Mode terang',
+  'settings.darkMode': 'Mode gelap',
+  'settings.language': 'Bahasa',
+  'settings.defaultStyle': 'Gaya Sitasi Bawaan',
+  'settings.colorTheme': 'Tema Warna',
+  'settings.colorThemeDesc': 'Palet bawaan mengikuti logo Sitasia V4. Ganti kapan saja untuk mode terang dan gelap.',
+  'settings.namingTitle': 'Penamaan Citation Key & PDF',
+  'settings.updatesTitle': 'Pembaruan Aplikasi',
+  'settings.checkUpdates': 'Cek Pembaruan',
+  'settings.checkingUpdates': 'Memeriksa…'
+};
+
+const DICTS: Record<Language, Record<TranslationKey, string>> = {
+  en: EN,
+  id: ID
+};
+
+export function translate(lang: Language, key: TranslationKey): string {
+  return DICTS[lang]?.[key] ?? EN[key] ?? key;
+}

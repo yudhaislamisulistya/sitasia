@@ -22,6 +22,8 @@
           if (saved === 'dark' || (!saved && prefersDark)) {
             document.documentElement.classList.add('dark');
           }
+          const colorTheme = localStorage.getItem('sitasia.colorTheme') || 'sitasia';
+          document.documentElement.dataset.colorTheme = colorTheme;
         } catch {
           // ignore storage errors
         }

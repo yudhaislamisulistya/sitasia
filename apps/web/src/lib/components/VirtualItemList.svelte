@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { get } from 'svelte/store';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import {
     ArrowDown,
@@ -11,6 +13,7 @@
     Loader2,
     Plus,
     Quote,
+    RotateCcw,
     Search,
     SlidersHorizontal,
     Sparkles,
@@ -21,7 +24,7 @@
     X
   } from 'lucide-svelte';
   import SearchableSelect from './SearchableSelect.svelte';
-  import type { ItemType, SlrDecision } from '$lib/api/types';
+  import type { Item, ItemType, SlrDecision } from '$lib/api/types';
   import { app, type SortField } from '$lib/stores/app.svelte';
   import {
     formatAddedDateTime,
@@ -45,6 +48,7 @@
   let dragDepth = $state(0);
   let filtersOpen = $state(false);
   let bulkBusy = $state(false);
+  let emptyingTrash = $state(false);
   const isDragging = $derived(dragDepth > 0);
   const targetGroupOptions = $derived(
     app.workspaces
@@ -54,40 +58,78 @@
 
   const items = $derived(app.filteredItems);
 
+  const ROW_HEIGHT_PX = 94;
+  const estimateSize = () => ROW_HEIGHT_PX;
+
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: 0,
     getScrollElement: () => scrollEl,
-    estimateSize: () => 94,
-    overscan: 8
+    estimateSize,
+    overscan: 4
   });
 
+  let lastVirtualCount = -1;
+  let lastScrollEl: HTMLDivElement | null = null;
+
   $effect(() => {
-    $virtualizer.setOptions({
-      count: items.length,
-      getScrollElement: () => scrollEl,
-      estimateSize: () => 94,
-      overscan: 8
+    const count = items.length;
+    const el = scrollEl;
+    if (count === lastVirtualCount && el === lastScrollEl) return;
+    lastVirtualCount = count;
+    lastScrollEl = el;
+    untrack(() => {
+      get(virtualizer).setOptions({
+        count,
+        getScrollElement: () => el,
+        estimateSize,
+        overscan: 4
+      });
     });
   });
+
+  interface RowDisplayMeta {
+    authorsShort: string;
+    typeLabel: string;
+    addedLabel: string;
+    sintaQuartile: string | null;
+    isRetracted: boolean;
+  }
+
+  const rowMetaCache = new WeakMap<Item, RowDisplayMeta>();
+
+  function getRowMeta(item: Item): RowDisplayMeta {
+    const cached = rowMetaCache.get(item);
+    if (cached) return cached;
+    const slr = getItemSlr(item);
+    const meta: RowDisplayMeta = {
+      authorsShort: formatAuthorsShort(item.authors),
+      typeLabel: formatItemType(item.item_type),
+      addedLabel: formatAddedDateTime(item.created_at),
+      sintaQuartile: slr.sinta_quartile?.trim() || null,
+      isRetracted: item.extra_json?.retracted === true
+    };
+    rowMetaCache.set(item, meta);
+    return meta;
+  }
 
   const viewTitle = $derived.by(() => {
     switch (app.view) {
       case 'favorites':
-        return 'Favorites';
+        return app.t('list.favorites');
       case 'unread':
-        return 'Unread';
+        return app.t('list.unread');
       case 'trash':
-        return 'Trash';
+        return app.t('list.trash');
       case 'duplicates':
-        return 'Duplicate references';
+        return app.t('list.duplicates');
       case 'collection':
-        return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? 'Collection';
+        return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? app.t('list.collection');
       case 'tag':
-        return app.tags.find((t) => t.id === app.activeTagId)?.name ?? 'Tag';
+        return app.tags.find((t) => t.id === app.activeTagId)?.name ?? app.t('list.tag');
       case 'smart':
-        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? 'Smart Collection';
+        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? app.t('list.smartCollection');
       default:
-        return 'All papers';
+        return app.t('list.allPapers');
     }
   });
 
@@ -104,6 +146,7 @@
   );
 
   const checkedSet = $derived(new Set(app.checkedIds));
+  const selectedSet = $derived(new Set(app.selectedIds));
   const allVisibleChecked = $derived(
     items.length > 0 && items.every((item) => checkedSet.has(item.id))
   );
@@ -112,8 +155,33 @@
   );
 
   function rowIsSelected(id: string): boolean {
-    return app.selectedItemId === id || app.selectedIds.includes(id);
+    return app.selectedItemId === id || selectedSet.has(id);
   }
+
+  const visibleVirtualRows = $derived.by(() => {
+    const rows = $virtualizer.getVirtualItems();
+    const out: {
+      virtualRow: (typeof rows)[number];
+      item: Item;
+      meta: RowDisplayMeta;
+      isChecked: boolean;
+      isSelected: boolean;
+      hasPdf: boolean;
+    }[] = [];
+    for (const virtualRow of rows) {
+      const item = items[virtualRow.index];
+      if (!item) continue;
+      out.push({
+        virtualRow,
+        item,
+        meta: getRowMeta(item),
+        isChecked: checkedSet.has(item.id),
+        isSelected: rowIsSelected(item.id),
+        hasPdf: app.pdfItemIds.has(item.id)
+      });
+    }
+    return out;
+  });
 
   function rowMatchedSources(id: string): string[] {
     return app.searchSourcesById[id] ?? [];
@@ -165,7 +233,10 @@
   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
     <div class="flex min-w-0 items-center gap-2">
       <h1 class="truncate text-sm font-semibold text-[var(--text-primary)]">{viewTitle}</h1>
-      <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--text-muted)]">
+        {#if app.dataLoading}
+          <Loader2 class="h-3 w-3 animate-spin text-[var(--accent)]" />
+        {/if}
         {app.view === 'duplicates' ? app.duplicateCandidates.length : items.length}
       </span>
     </div>
@@ -177,7 +248,7 @@
         onclick={() => (app.addIdentifierOpen = true)}
       >
         <Sparkles class="h-3.5 w-3.5" />
-        <span>Add DOI / ISBN</span>
+        <span>{app.t('list.addIdentifier')}</span>
       </button>
 
       <button
@@ -186,7 +257,7 @@
         onclick={() => (app.newItemOpen = true)}
       >
         <Plus class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Manual</span>
+        <span class="hidden sm:inline">{app.t('list.manual')}</span>
       </button>
 
       <input
@@ -209,7 +280,7 @@
         title="Upload PDF files and auto-extract article metadata"
       >
         <FileUp class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Upload PDF</span>
+        <span class="hidden sm:inline">{app.t('list.uploadPdf')}</span>
       </button>
 
       <button
@@ -218,7 +289,7 @@
         onclick={() => (app.importExportOpen = true)}
       >
         <Upload class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Import / Export</span>
+        <span class="hidden sm:inline">{app.t('list.importExport')}</span>
       </button>
 
       <button
@@ -228,8 +299,35 @@
         onclick={() => (app.citationModalOpen = true)}
       >
         <Quote class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Cite</span>
+        <span class="hidden sm:inline">{app.t('list.cite')}</span>
       </button>
+
+      {#if app.view === 'trash' && app.trashItems.length > 0}
+        <button
+          type="button"
+          disabled={emptyingTrash || bulkBusy}
+          class="flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-red-500/20 disabled:opacity-55"
+          onclick={async () => {
+            const count = app.trashItems.length;
+            if (!window.confirm(`Permanently delete all ${count} paper(s) in Trash? This cannot be undone.`)) {
+              return;
+            }
+            emptyingTrash = true;
+            try {
+              await app.emptyTrash();
+            } finally {
+              emptyingTrash = false;
+            }
+          }}
+        >
+          {#if emptyingTrash}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {:else}
+            <Trash2 class="h-3.5 w-3.5" />
+          {/if}
+          <span>{app.t('list.emptyTrash')}</span>
+        </button>
+      {/if}
     </div>
   </div>
 
@@ -268,14 +366,18 @@
   {#if app.view !== 'duplicates'}
     <div class="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-canvas)]/60 px-3.5 py-2">
       <div class="relative flex-1">
-        <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+        {#if app.searching || app.semanticSearching}
+          <Loader2 class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[var(--accent)]" />
+        {:else}
+          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+        {/if}
         <label for="library-search" class="sr-only">Search references, notes, and PDFs</label>
         <input
           id="library-search"
           type="search"
           value={app.searchQuery}
           oninput={(e) => app.setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-          placeholder="Search title, author, venue, notes, or PDF text..."
+          placeholder={app.t('list.searchPlaceholder')}
           class="box-border h-[30px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
         />
         {#if app.searchQuery}
@@ -300,7 +402,7 @@
             : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
         >
           <SlidersHorizontal class="h-3 w-3" />
-          <span class="hidden sm:inline">Filters</span>
+          <span class="hidden sm:inline">{app.t('list.filters')}</span>
           {#if app.activeFilterCount > 0}
             <span class="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold leading-tight text-white">
               {app.activeFilterCount}
@@ -317,7 +419,7 @@
             : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
         >
           <Sparkles class="h-3 w-3" />
-          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : 'Semantic'}</span>
+          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : app.t('list.semantic')}</span>
         </button>
 
         <SearchableSelect
@@ -496,114 +598,157 @@
   {#if app.checkedIds.length > 0 && app.view !== 'duplicates'}
     <div class="flex flex-wrap items-center gap-2 border-b border-[var(--accent)]/30 bg-[var(--accent-soft)]/70 px-3.5 py-2 text-[11px]">
       <span class="font-semibold text-[var(--accent-text)]">
-        {app.checkedIds.length} selected
+        {app.checkedIds.length} {app.t('list.selected')}
       </span>
 
-      <div class="flex flex-wrap items-center gap-1.5">
-        <SearchableSelect
-          ariaLabel="Add selected papers to collection"
-          size="sm"
-          value=""
-          disabled={bulkBusy || app.collections.length === 0}
-          placeholder={app.collections.length === 0 ? 'No collections' : 'Add to collection…'}
-          options={app.collections.map((c) => ({ value: c.id, label: c.name }))}
-          searchPlaceholder="Search collection…"
-          class="w-[152px]"
-          onchange={async (cid) => {
-            if (!cid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToCollection([...app.checkedIds], cid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
+      {#if app.view !== 'trash'}
+        <div class="flex flex-wrap items-center gap-1.5">
+          <SearchableSelect
+            ariaLabel="Add selected papers to collection"
+            size="sm"
+            value=""
+            disabled={bulkBusy || app.collections.length === 0}
+            placeholder={app.collections.length === 0 ? 'No collections' : 'Add to collection…'}
+            options={app.collections.map((c) => ({ value: c.id, label: c.name }))}
+            searchPlaceholder="Search collection…"
+            class="w-[152px]"
+            onchange={async (cid) => {
+              if (!cid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToCollection([...app.checkedIds], cid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
 
-        <SearchableSelect
-          ariaLabel="Add selected papers to group"
-          size="sm"
-          value=""
-          disabled={bulkBusy || targetGroupOptions.length === 0}
-          placeholder={targetGroupOptions.length === 0 ? 'No groups yet' : 'Add to group…'}
-          options={targetGroupOptions}
-          searchPlaceholder="Search group…"
-          class="w-[144px]"
-          onchange={async (gid) => {
-            if (!gid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToGroup([...app.checkedIds], gid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
+          <SearchableSelect
+            ariaLabel="Add selected papers to group"
+            size="sm"
+            value=""
+            disabled={bulkBusy || targetGroupOptions.length === 0}
+            placeholder={targetGroupOptions.length === 0 ? 'No groups yet' : 'Add to group…'}
+            options={targetGroupOptions}
+            searchPlaceholder="Search group…"
+            class="w-[144px]"
+            onchange={async (gid) => {
+              if (!gid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToGroup([...app.checkedIds], gid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
 
-        <SearchableSelect
-          ariaLabel="Add tags to selected papers"
-          size="sm"
-          value=""
-          disabled={bulkBusy || app.tags.length === 0}
-          placeholder={app.tags.length === 0 ? 'No tags' : 'Add to tags…'}
-          options={app.tags.map((t) => ({ value: t.id, label: t.name, color: t.color_hex }))}
-          searchPlaceholder="Search tag…"
-          class="w-[132px]"
-          onchange={async (tid) => {
-            if (!tid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToTag([...app.checkedIds], tid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
-      </div>
+          <SearchableSelect
+            ariaLabel="Add tags to selected papers"
+            size="sm"
+            value=""
+            disabled={bulkBusy || app.tags.length === 0}
+            placeholder={app.tags.length === 0 ? 'No tags' : 'Add to tags…'}
+            options={app.tags.map((t) => ({ value: t.id, label: t.name, color: t.color_hex }))}
+            searchPlaceholder="Search tag…"
+            class="w-[132px]"
+            onchange={async (tid) => {
+              if (!tid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToTag([...app.checkedIds], tid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
+        </div>
+      {/if}
 
       <div class="ml-auto flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={() => (app.citationModalOpen = true)}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Quote class="h-3 w-3" />
-          Cite
-        </button>
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={async () => {
-            bulkBusy = true;
-            try {
-              await app.bulkUpdateItems([...app.checkedIds], { is_read: true });
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Check class="h-3 w-3" />
-          Mark read
-        </button>
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={async () => {
-            bulkBusy = true;
-            try {
-              await app.bulkUpdateItems([...app.checkedIds], { is_favorite: true });
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Star class="h-3 w-3" />
-          Star
-        </button>
-        {#if app.view !== 'trash'}
+        {#if app.view === 'trash'}
+          <button
+            type="button"
+            disabled={bulkBusy || emptyingTrash}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_trashed: false });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <RotateCcw class="h-3 w-3" />
+            {app.t('list.restore')}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy || emptyingTrash}
+            onclick={async () => {
+              const count = app.checkedIds.length;
+              if (!window.confirm(`Permanently delete ${count} selected paper(s)? This cannot be undone.`)) {
+                return;
+              }
+              bulkBusy = true;
+              try {
+                await app.bulkDeletePermanently([...app.checkedIds]);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-red-500/45 bg-red-500/10 px-2 font-medium text-[var(--danger)] hover:bg-red-500/20 disabled:opacity-50"
+          >
+            {#if bulkBusy}
+              <Loader2 class="h-3 w-3 animate-spin" />
+            {:else}
+              <Trash2 class="h-3 w-3" />
+            {/if}
+            {app.t('list.deleteForever')}
+          </button>
+        {:else}
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={() => (app.citationModalOpen = true)}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Quote class="h-3 w-3" />
+            Cite
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_read: true });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Check class="h-3 w-3" />
+            Mark read
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_favorite: true });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Star class="h-3 w-3" />
+            Star
+          </button>
           <button
             type="button"
             disabled={bulkBusy}
@@ -692,6 +837,23 @@
         </div>
       {/if}
     </div>
+  {:else if app.dataLoading && items.length === 0}
+    <div class="flex-1 overflow-hidden" role="status" aria-label="Loading references">
+      {#each [0, 1, 2, 3, 4, 5, 6, 7] as idx (idx)}
+        <div class="flex h-[94px] items-center gap-3 border-b border-[var(--border)] px-4">
+          <div class="sitasia-shimmer h-4 w-4 shrink-0 rounded"></div>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="sitasia-shimmer h-3.5 w-4/5 rounded"></div>
+            <div class="sitasia-shimmer h-3 w-2/5 rounded"></div>
+            <div class="flex gap-2">
+              <div class="sitasia-shimmer h-4 w-16 rounded"></div>
+              <div class="sitasia-shimmer h-4 w-28 rounded"></div>
+            </div>
+          </div>
+          <div class="sitasia-shimmer h-7 w-14 shrink-0 rounded-md"></div>
+        </div>
+      {/each}
+    </div>
   {:else if items.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">
       <div class="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
@@ -736,7 +898,7 @@
             onchange={() => app.toggleCheckAll(items.map((i) => i.id))}
             class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
           />
-          <span>Select all ({items.length})</span>
+          <span>{app.t('list.selectAll')} ({items.length})</span>
         </label>
         {#if app.checkedIds.length > 0}
           <span class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-[var(--accent-text)]">
@@ -753,20 +915,19 @@
       </div>
     </div>
 
-    <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto">
+    <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto" style="contain: layout style;">
       <div
         class="relative w-full"
         style={`height: ${$virtualizer.getTotalSize()}px;`}
       >
-        {#each $virtualizer.getVirtualItems() as virtualRow (items[virtualRow.index]?.id ?? virtualRow.index)}
-          {#if items[virtualRow.index]}
+        {#each visibleVirtualRows as { virtualRow, item, meta, isChecked, isSelected, hasPdf } (item.id)}
             <div
-              class="absolute left-0 top-0 w-full border-b border-[var(--border)] transition-colors {checkedSet.has(items[virtualRow.index].id)
+              class="absolute left-0 top-0 w-full border-b border-[var(--border)] {isChecked
                 ? 'bg-[var(--accent-soft)]/55 ring-1 ring-inset ring-[var(--accent)]/25'
-                : rowIsSelected(items[virtualRow.index].id)
+                : isSelected
                   ? 'bg-[var(--bg-selected)]'
                   : 'hover:bg-[var(--bg-hover)]'}"
-              style={`height: ${virtualRow.size}px; transform: translateY(${virtualRow.start}px);`}
+              style={`height: ${virtualRow.size}px; transform: translate3d(0, ${virtualRow.start}px, 0); contain: layout style paint;`}
             >
               <div class="flex h-full w-full items-center gap-2 px-3 py-1.5">
                 <div class="flex shrink-0 items-center gap-1.5">
@@ -778,69 +939,59 @@
                   </span>
                   <input
                     type="checkbox"
-                    aria-label={`Select ${items[virtualRow.index].title}`}
-                    checked={checkedSet.has(items[virtualRow.index].id)}
-                    onchange={() => app.toggleChecked(items[virtualRow.index].id)}
+                    aria-label={`Select ${item.title}`}
+                    checked={isChecked}
+                    onchange={() => app.toggleChecked(item.id)}
                     class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
                   />
                   <button
                     type="button"
-                    aria-label={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    title={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    class="flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] {items[virtualRow.index].is_favorite
+                    aria-label={item.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    title={item.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    class="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] {item.is_favorite
                       ? 'text-amber-500'
                       : 'text-[var(--text-muted)] hover:text-amber-500'}"
                     onclick={(e) => {
                       e.stopPropagation();
-                      const current = items[virtualRow.index];
-                      void app.updateItem(current.id, { is_favorite: !current.is_favorite });
+                      void app.updateItem(item.id, { is_favorite: !item.is_favorite });
                     }}
                   >
-                    <Star class="h-3.5 w-3.5 {items[virtualRow.index].is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
+                    <Star class="h-3.5 w-3.5 {item.is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
                   </button>
                 </div>
 
                 <button
                   type="button"
                   class="flex min-w-0 flex-1 flex-col justify-center py-0.5 text-left"
-                  onclick={(e) => app.selectItem(items[virtualRow.index].id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
+                  onclick={(e) => app.selectItem(item.id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
                 >
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="flex min-w-0 items-center gap-2">
-                      {#if !items[virtualRow.index].is_read}
-                        <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
-                      {/if}
-                      <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
-                        {items[virtualRow.index].title}
-                      </span>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-1.5">
-                      {#if items[virtualRow.index].year}
-                        <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
-                          {items[virtualRow.index].year}
-                        </span>
-                      {/if}
-                    </div>
+                  <div class="flex min-w-0 items-center gap-2">
+                    {#if !item.is_read}
+                      <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
+                    {/if}
+                    <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
+                      {item.title}
+                    </span>
                   </div>
 
                   <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                    <span class="truncate">{formatAuthorsShort(items[virtualRow.index].authors)}</span>
-                    {#if items[virtualRow.index].venue}
+                    <span class="truncate">{meta.authorsShort}</span>
+                    {#if item.venue}
                       <span class="text-[var(--border-strong)]" aria-hidden="true">|</span>
-                      <span class="truncate italic text-[var(--text-muted)]">{items[virtualRow.index].venue}</span>
+                      <span class="truncate italic text-[var(--text-muted)]">{item.venue}</span>
                     {/if}
                   </div>
 
                   <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                      {formatItemType(items[virtualRow.index].item_type)}
+                      {meta.typeLabel}
                     </span>
-                    {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    {#if meta.sintaQuartile}
                       <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        {getItemSlr(items[virtualRow.index]).sinta_quartile}
+                        {meta.sintaQuartile}
                       </span>
                     {/if}
-                    {#if items[virtualRow.index].extra_json?.retracted === true}
+                    {#if meta.isRetracted}
                       <span
                         class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
                         title="This publication has been flagged as retracted"
@@ -848,14 +999,14 @@
                         Retracted
                       </span>
                     {/if}
-                    <span class="inline-flex items-center gap-1 tabular-nums text-[10px] text-[var(--text-muted)]" title={`Added at ${items[virtualRow.index].created_at}`}>
+                    <span class="inline-flex items-center gap-1 tabular-nums text-[10px] text-[var(--text-muted)]" title={`Added at ${item.created_at}`}>
                       <Clock class="h-2.5 w-2.5 shrink-0" />
-                      {formatAddedDateTime(items[virtualRow.index].created_at)}
+                      {meta.addedLabel}
                     </span>
                     <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                      {items[virtualRow.index].citation_key}
+                      {item.citation_key}
                     </span>
-                    {#each rowMatchedSources(items[virtualRow.index].id) as source (source)}
+                    {#each rowMatchedSources(item.id) as source (source)}
                       <span class="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
                         match: {source}
                       </span>
@@ -863,29 +1014,38 @@
                   </div>
                 </button>
 
-                {#if app.pdfItemIds.has(items[virtualRow.index].id)}
-                  <button
-                    type="button"
-                    disabled={app.openingPdfItemId === items[virtualRow.index].id}
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      void app.openPrimaryPdfForItem(items[virtualRow.index].id);
-                    }}
-                    title="Read attached PDF"
-                    aria-label={`Read PDF for ${items[virtualRow.index].title}`}
-                    class="box-border flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                <div class="flex shrink-0 items-center gap-2 pl-1">
+                  <span
+                    class="w-11 text-right tabular-nums text-[11.5px] font-medium text-[var(--text-secondary)]"
+                    title={item.year ? `Published ${item.year}` : 'No year'}
                   >
-                    {#if app.openingPdfItemId === items[virtualRow.index].id}
-                      <Loader2 class="h-3 w-3 animate-spin" />
-                    {:else}
-                      <BookOpen class="h-3 w-3" />
+                    {item.year ?? '—'}
+                  </span>
+                  <div class="flex w-[68px] shrink-0 justify-end">
+                    {#if hasPdf}
+                      <button
+                        type="button"
+                        disabled={app.openingPdfItemId === item.id}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          void app.openPrimaryPdfForItem(item.id);
+                        }}
+                        title="Read attached PDF"
+                        aria-label={`Read PDF for ${item.title}`}
+                        class="box-border flex h-[30px] w-full items-center justify-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                      >
+                        {#if app.openingPdfItemId === item.id}
+                          <Loader2 class="h-3 w-3 animate-spin" />
+                        {:else}
+                          <BookOpen class="h-3 w-3" />
+                        {/if}
+                        <span>{app.t('list.read')}</span>
+                      </button>
                     {/if}
-                    <span>Read</span>
-                  </button>
-                {/if}
+                  </div>
+                </div>
               </div>
             </div>
-          {/if}
         {/each}
       </div>
     </div>

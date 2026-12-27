@@ -37,7 +37,7 @@
             <div class="flex items-center gap-2">
               <h3 class="text-base font-semibold text-[var(--text-primary)]">Sitasia</h3>
               <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-text)]">
-                v0.3.0
+                v0.4.0
               </span>
             </div>
             <p class="mt-0.5 text-[11px] text-[var(--text-muted)]">

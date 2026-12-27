@@ -26,7 +26,7 @@
     WorkspaceRole
   } from '$lib/api/types';
   import SearchableSelect from './SearchableSelect.svelte';
-  import { app } from '$lib/stores/app.svelte';
+  import { app, COLOR_THEME_OPTIONS, LANGUAGE_OPTIONS, type ColorTheme, type Language } from '$lib/stores/app.svelte';
   import {
     CITATION_KEY_PRESETS,
     copyToClipboard,
@@ -532,7 +532,7 @@
       <div class="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
         <div class="flex items-center gap-2">
           <Sliders class="h-4 w-4 text-[var(--accent)]" />
-          <h2 class="text-sm font-semibold text-[var(--text-primary)]">Settings</h2>
+          <h2 class="text-sm font-semibold text-[var(--text-primary)]">{app.t('settings.title')}</h2>
         </div>
         <button type="button" aria-label="Close" class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]" onclick={close}>
           <X class="h-4 w-4" />
@@ -549,7 +549,7 @@
             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (activeTab = 'general')}
         >
-          General &amp; CSL
+          {app.t('settings.tabGeneral')} &amp; CSL
         </button>
 
         <button
@@ -561,7 +561,7 @@
             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (activeTab = 'ai')}
         >
-          AI Assistant
+          {app.t('settings.tabAi')}
         </button>
 
         <button
@@ -576,7 +576,7 @@
             void loadPluginData();
           }}
         >
-          Plugins
+          {app.t('settings.tabPlugins')}
         </button>
 
         {#if app.isTauri}
@@ -589,7 +589,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'desktop')}
           >
-            Desktop &amp; Sync
+            {app.t('settings.tabDesktop')}
           </button>
         {:else}
           <button
@@ -601,7 +601,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'api-keys')}
           >
-            API Keys
+            {app.t('settings.tabApiKeys')}
           </button>
           <button
             type="button"
@@ -612,7 +612,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'members')}
           >
-            Members
+            {app.t('settings.tabMembers')}
           </button>
         {/if}
       </div>
@@ -622,33 +622,124 @@
           <div class="space-y-5">
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
-                <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">Appearance</label>
+                <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.appearance')}</label>
                 <SearchableSelect
                   id="cfg-theme"
                   ariaLabel="Appearance theme"
                   value={app.theme}
                   options={[
-                    { value: 'light', label: 'Light mode' },
-                    { value: 'dark', label: 'Dark mode' }
+                    { value: 'light', label: app.t('settings.lightMode') },
+                    { value: 'dark', label: app.t('settings.darkMode') }
                   ]}
                   searchPlaceholder="Search theme…"
                   onchange={(v) => app.setTheme(v as 'light' | 'dark')}
                 />
               </div>
               <div>
-                <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">Default Citation Style</label>
+                <label for="cfg-lang" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.language')}</label>
                 <SearchableSelect
-                  id="cfg-style"
-                  ariaLabel="Default citation style"
-                  value={app.defaultCitationStyle}
-                  options={app.citationStyles.map((s) => ({
-                    value: s.id,
-                    label: `${s.name}${s.custom ? ' (custom)' : ''}`
-                  }))}
-                  searchPlaceholder="Search citation style…"
-                  onchange={(v) => app.setDefaultCitationStyle(v)}
+                  id="cfg-lang"
+                  ariaLabel="Interface language"
+                  value={app.language}
+                  options={LANGUAGE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  searchPlaceholder="Search language…"
+                  onchange={(v) => app.setLanguage(v as Language)}
                 />
               </div>
+            </div>
+
+            <div>
+              <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.defaultStyle')}</label>
+              <SearchableSelect
+                id="cfg-style"
+                ariaLabel="Default citation style"
+                value={app.defaultCitationStyle}
+                options={app.citationStyles.map((s) => ({
+                  value: s.id,
+                  label: `${s.name}${s.custom ? ' (custom)' : ''}`
+                }))}
+                searchPlaceholder="Search citation style…"
+                onchange={(v) => app.setDefaultCitationStyle(v)}
+              />
+            </div>
+
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-2.5">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">{app.t('settings.colorTheme')}</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  {app.t('settings.colorThemeDesc')}
+                </p>
+              </div>
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {#each COLOR_THEME_OPTIONS as preset (preset.id)}
+                  <button
+                    type="button"
+                    onclick={() => app.setColorTheme(preset.id as ColorTheme)}
+                    class="flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors {app.colorTheme === preset.id
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'}"
+                  >
+                    <span class="relative flex h-6 w-6 shrink-0 overflow-hidden rounded-full ring-1 ring-black/10 dark:ring-white/15">
+                      <span
+                        class="h-full w-1/2"
+                        style={`background-color: ${app.theme === 'dark' ? preset.swatchDark : preset.swatch};`}
+                      ></span>
+                      <span
+                        class="h-full w-1/2"
+                        style={`background-color: ${preset.secondary};`}
+                      ></span>
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate font-medium text-[var(--text-primary)]">{preset.label}</span>
+                      <span class="block truncate text-[10px] text-[var(--text-muted)]">{preset.description}</span>
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <!-- App Updates (Desktop & Web realtime GitHub Releases check) -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">{app.t('settings.updatesTitle')}</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.4.0'}</code>
+                    {#if app.availableUpdate?.update_available}
+                      · <strong class="text-[var(--accent)]">v{app.availableUpdate.latest_version} available</strong>
+                    {:else if app.availableUpdate}
+                      · Up to date
+                    {/if}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={app.checkingUpdates || !app.isOnline}
+                  title={app.isOnline ? 'Check GitHub Releases in realtime' : 'Offline — update check unavailable'}
+                  class="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                  onclick={() => app.checkForUpdates(false)}
+                >
+                  <RefreshCw class="h-3.5 w-3.5 {app.checkingUpdates ? 'animate-spin' : ''}" />
+                  {app.checkingUpdates ? app.t('settings.checkingUpdates') : app.t('settings.checkUpdates')}
+                </button>
+              </div>
+              {#if app.availableUpdate?.update_available}
+                <div class="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
+                  {#if app.availableUpdate.release_notes}
+                    <p class="whitespace-pre-line text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {app.availableUpdate.release_notes}
+                    </p>
+                  {/if}
+                  <a
+                    href={app.availableUpdate.download_url || app.availableUpdate.release_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    Download {app.availableUpdate.asset_name || `v${app.availableUpdate.latest_version}`}
+                  </a>
+                </div>
+              {/if}
             </div>
 
             <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-3">
@@ -1200,49 +1291,6 @@
 
         {:else if activeTab === 'desktop' && app.isTauri}
           <div class="space-y-5">
-            <!-- App Updates -->
-            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 class="font-semibold text-[var(--text-primary)]">App Updates</h3>
-                  <p class="mt-0.5 text-[var(--text-muted)]">
-                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.3.0'}</code>
-                    {#if app.availableUpdate?.update_available}
-                      · <strong class="text-[var(--accent)]">v{app.availableUpdate.latest_version} available</strong>
-                    {:else if app.availableUpdate}
-                      · Up to date
-                    {/if}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={app.checkingUpdates}
-                  class="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-                  onclick={() => app.checkForUpdates(false)}
-                >
-                  <RefreshCw class="h-3.5 w-3.5 {app.checkingUpdates ? 'animate-spin' : ''}" />
-                  {app.checkingUpdates ? 'Checking...' : 'Check for updates'}
-                </button>
-              </div>
-              {#if app.availableUpdate?.update_available}
-                <div class="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
-                  {#if app.availableUpdate.release_notes}
-                    <p class="whitespace-pre-line text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                      {app.availableUpdate.release_notes}
-                    </p>
-                  {/if}
-                  <a
-                    href={app.availableUpdate.download_url || app.availableUpdate.release_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
-                  >
-                    Download {app.availableUpdate.asset_name || `v${app.availableUpdate.latest_version}`}
-                  </a>
-                </div>
-              {/if}
-            </div>
-
             <!-- Watch Folder -->
             <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
               <div class="mb-2 flex items-center gap-2">

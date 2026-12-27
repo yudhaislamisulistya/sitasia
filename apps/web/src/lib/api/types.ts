@@ -111,6 +111,7 @@ export interface Item {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  has_pdf?: boolean;
 }
 
 export interface UpdateItemInput {
@@ -214,6 +215,8 @@ export interface UploadAttachmentResponse {
   detected_arxiv_id?: string;
   title_hint?: string | null;
   author_hint?: string | null;
+  year_hint?: number | null;
+  venue_hint?: string | null;
   grobid_tei_xml?: string;
   oa_source?: string;
   oa_url?: string;
@@ -567,6 +570,7 @@ export interface PaperSearchQuery {
   year_from?: number | null;
   year_to?: number | null;
   oa_only?: boolean;
+  page?: number;
   limit?: number;
   refresh?: boolean;
   s2_api_key?: string;
@@ -595,6 +599,10 @@ export interface PaperSearchResponse {
   sources_queried: string[];
   warnings: string[];
   cached: boolean;
+  page?: number;
+  per_page?: number;
+  total_estimate?: number | null;
+  has_more?: boolean;
 }
 
 export interface AuthorProfileSummary {

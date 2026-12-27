@@ -1241,6 +1241,12 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     );
     assert!(manifest.contains("<Version>0.2.0.0</Version>"));
     assert!(manifest.contains(
+        r#"<IconUrl DefaultValue="https://sitasia.example.com/word-addin/icon-64.png" />"#
+    ));
+    assert!(manifest.contains(
+        r#"<HighResolutionIconUrl DefaultValue="https://sitasia.example.com/word-addin/icon-128.png" />"#
+    ));
+    assert!(manifest.contains(
         r#"<SourceLocation DefaultValue="https://sitasia.example.com/word-addin/index.html?a=1&amp;b=2" />"#
     ));
 
@@ -1253,12 +1259,13 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     let eocd_pos = oxt.len() - 22;
     assert_eq!(&oxt[eocd_pos..eocd_pos + 4], b"PK\x05\x06");
     let total_entries = u16::from_le_bytes([oxt[eocd_pos + 10], oxt[eocd_pos + 11]]);
-    assert_eq!(total_entries, 4);
+    assert_eq!(total_entries, 5);
     let oxt_lossy = String::from_utf8_lossy(&oxt);
     for entry in [
         "META-INF/manifest.xml",
         "description.xml",
         "Addons.xcu",
+        "icon.png",
         "python/sitasia_writer.py",
     ] {
         assert!(oxt_lossy.contains(entry), "missing entry {entry} in .oxt");
@@ -1312,7 +1319,7 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     let py_result = std::process::Command::new("python3")
         .args([
             "-c",
-            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'python/sitasia_writer.py'], names",
+            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'icon.png', 'python/sitasia_writer.py'], names",
         ])
         .arg(&tmp_path)
         .output();
@@ -1559,4 +1566,393 @@ fn author_profile_openalex_orcid_and_sinta_parsers() {
     assert_eq!(sinta.affiliation.as_deref(), Some("Universitas Contoh"));
     assert_eq!(sinta.sinta_score_overall.as_deref(), Some("412"));
     assert_eq!(sinta.sinta_score_3yr.as_deref(), Some("185"));
+}
+
+#[test]
+fn builtin_styles_catalog_and_multi_paper_document_clusters() {
+    use sitasia_core::citation::{format_citation_clusters, CitationClusterEntry};
+
+    let styles = list_builtin_styles();
+    assert!(
+        styles.len() >= 75,
+        "expected >= 75 built-in CSL styles, got {}",
+        styles.len()
+    );
+    let ids: Vec<&str> = styles.iter().map(|(id, _)| *id).collect();
+    for expected in [
+        "apa",
+        "ieee",
+        "vancouver",
+        "chicago",
+        "harvard",
+        "mla",
+        "indonesia-author-date",
+        "indonesia-ieee",
+        "association-for-computing-machinery",
+        "springer-lecture-notes-in-computer-science",
+        "nature",
+        "elsevier-harvard",
+        "american-medical-association",
+    ] {
+        assert!(ids.contains(&expected), "missing built-in style {expected}");
+    }
+
+    let papers = vec![
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "First Study".to_string(),
+            authors: vec![Author::person("Alpha", Some("A.".to_string()))],
+            year: Some(2021),
+            venue: Some("Journal One".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Second Study".to_string(),
+            authors: vec![Author::person("Beta", Some("B.".to_string()))],
+            year: Some(2022),
+            venue: Some("Journal Two".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Third Study".to_string(),
+            authors: vec![Author::person("Gamma", Some("C.".to_string()))],
+            year: Some(2023),
+            venue: Some("Journal Three".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Fourth Study".to_string(),
+            authors: vec![Author::person("Delta", Some("D.".to_string()))],
+            year: Some(2024),
+            venue: Some("Journal Four".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    let clusters = vec![
+        vec![CitationClusterEntry {
+            index: 0,
+            ..Default::default()
+        }],
+        vec![
+            CitationClusterEntry {
+                index: 1,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 2,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 3,
+                ..Default::default()
+            },
+        ],
+        vec![
+            CitationClusterEntry {
+                index: 0,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 2,
+                ..Default::default()
+            },
+        ],
+    ];
+
+    let ieee = format_citation_clusters(
+        &papers,
+        &clusters,
+        &StyleSource::BuiltIn("ieee".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("ieee cluster format");
+    assert_eq!(ieee.in_text.len(), 3);
+    assert_eq!(ieee.in_text[0], "[1]");
+    assert!(
+        ieee.in_text[1].contains('2') && ieee.in_text[1].contains('4'),
+        "expected multi-paper IEEE cluster [2]-[4], got {}",
+        ieee.in_text[1]
+    );
+    assert!(
+        !ieee.in_text[1].contains('1'),
+        "cluster 1 must not reuse [1], got {}",
+        ieee.in_text[1]
+    );
+    assert!(
+        ieee.in_text[2].contains('1') && ieee.in_text[2].contains('3'),
+        "expected reused IEEE numbers [1], [3], got {}",
+        ieee.in_text[2]
+    );
+    assert_eq!(ieee.bibliography.len(), 4);
+
+    let apa = format_citation_clusters(
+        &papers,
+        &clusters,
+        &StyleSource::BuiltIn("apa".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("apa cluster format");
+    assert_eq!(apa.in_text.len(), 3);
+    assert!(
+        apa.in_text[1].contains("Beta")
+            && apa.in_text[1].contains("Gamma")
+            && apa.in_text[1].contains("Delta")
+            && apa.in_text[1].contains("; "),
+        "expected combined APA citation, got {}",
+        apa.in_text[1]
+    );
+
+    let opts_res = format_citation_clusters(
+        &papers,
+        &[vec![CitationClusterEntry {
+            index: 0,
+            locator: Some("42".to_string()),
+            prefix: Some("see".to_string()),
+            suffix: Some("emphasis added".to_string()),
+            suppress_author: true,
+        }]],
+        &StyleSource::BuiltIn("apa".to_string()),
+        CitationFormat::Plain,
+        Some("id-ID"),
+    )
+    .expect("apa locator/affix/suppress/locale");
+    assert_eq!(opts_res.in_text.len(), 1);
+    assert!(
+        opts_res.in_text[0].contains("see ")
+            && opts_res.in_text[0].contains("42")
+            && opts_res.in_text[0].contains("emphasis added")
+            && !opts_res.in_text[0].contains("Alpha"),
+        "unexpected formatted citation with options: {}",
+        opts_res.in_text[0]
+    );
+}
+
+#[test]
+fn pdf_garbage_title_filter_and_first_page_heuristics() {
+    use sitasia_core::pdf::{
+        extract_first_page_title_hint, extract_year_hint, is_garbage_pdf_title,
+    };
+
+    for bad in [
+        "",
+        "abc",
+        "Untitled",
+        "document",
+        "Microsoft Word - paper.docx",
+        "1-s2.0-S0957417423001234-main.pdf",
+        "s41586-021-03819-2",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "a1b2c3d4e5f6789012345",
+        "https://example.com/paper.pdf",
+    ] {
+        assert!(is_garbage_pdf_title(bad), "expected garbage title for {bad:?}");
+    }
+    assert!(!is_garbage_pdf_title("Attention Is All You Need"));
+    assert!(!is_garbage_pdf_title("Deep Learning for Scientific Citation Analysis"));
+
+    let sample_page = "\
+ELSEVIER\n\
+Journal homepage: www.elsevier.com/locate/eswa\n\
+Available online 12 March 2024\n\
+ORIGINAL ARTICLE\n\
+Adaptive Neural Ranking for Offline Reference Managers\n\
+Yudha Islami Sulistya, Jane Doe\n\
+© 2024 Elsevier Ltd. All rights reserved.\n";
+    assert_eq!(
+        extract_first_page_title_hint(sample_page).as_deref(),
+        Some("Adaptive Neural Ranking for Offline Reference Managers")
+    );
+    assert_eq!(extract_year_hint(sample_page), Some(2024));
+}
+
+#[test]
+fn pdf_extracts_xmp_metadata_and_link_annotation_doi() {
+    use sitasia_core::pdf::extract_pdf_bytes;
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![50.into(), 700.into()]),
+            Operation::new("Tj", vec![Object::string_literal("Plain body without DOI text")]),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+
+    let annot_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![50.into(), 700.into(), 200.into(), 720.into()],
+        "A" => dictionary! {
+            "S" => "URI",
+            "URI" => Object::string_literal("https://doi.org/10.1145/3534678.3539999"),
+        },
+    });
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Contents" => content_id,
+        "Resources" => resources_id,
+        "Annots" => vec![annot_id.into()],
+    });
+    let pages = dictionary! {
+        "Type" => "Pages",
+        "Kids" => vec![page_id.into()],
+        "Count" => 1,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+
+    let xmp_xml = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Self-Hosted Citation Engines at Scale</rdf:li></rdf:Alt></dc:title>
+      <dc:creator><rdf:Seq><rdf:li>Yudha Sulistya</rdf:li><rdf:li>Budi Santoso</rdf:li></rdf:Seq></dc:creator>
+      <prism:publicationName>Journal of Open Science Systems</prism:publicationName>
+      <prism:coverDate>2025-06-15</prism:coverDate>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>"#;
+    let xmp_id = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        xmp_xml.as_bytes().to_vec(),
+    ));
+    let info_id = doc.add_object(dictionary! {
+        "Title" => Object::String(b"1-s2.0-S0000000025000012-main.pdf".to_vec(), StringFormat::Literal),
+    });
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Metadata" => xmp_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).unwrap();
+
+    let extracted = extract_pdf_bytes(&pdf_bytes).expect("extract pdf");
+    assert_eq!(
+        extracted.detected_doi.as_deref(),
+        Some("10.1145/3534678.3539999")
+    );
+    assert_eq!(
+        extracted.title_hint.as_deref(),
+        Some("Self-Hosted Citation Engines at Scale")
+    );
+    assert_eq!(
+        extracted.author_hint.as_deref(),
+        Some("Yudha Sulistya; Budi Santoso")
+    );
+    assert_eq!(
+        extracted.venue_hint.as_deref(),
+        Some("Journal of Open Science Systems")
+    );
+    assert_eq!(extracted.year_hint, Some(2025));
+}
+
+#[test]
+fn paper_search_pagination_urls_parsers_and_s2_warning() {
+    use sitasia_core::lookup::paper_search::{
+        build_arxiv_search_url, build_crossref_search_url, build_openalex_search_url,
+        build_semantic_scholar_search_url, format_s2_rate_limit_warning,
+        parse_arxiv_search_page, parse_crossref_works_search_page, parse_openalex_search_page,
+        parse_semantic_scholar_search_page,
+    };
+
+    // URL builders for page 1 and page 3
+    let oa_p1 = build_openalex_search_url("Machine learning", Some(2020), Some(2025), 1, 10);
+    assert!(oa_p1.contains("per-page=10&page=1"));
+    assert!(oa_p1.contains("publication_year%3A%3E%3D2020"));
+    let oa_p3 = build_openalex_search_url("Machine learning", None, None, 3, 15);
+    assert!(oa_p3.contains("per-page=15&page=3"));
+
+    // S2 caps limit at 10 without key and 15 with key, and offsets properly
+    let s2_nokey = build_semantic_scholar_search_url("Machine learning", Some(2020), Some(2024), 3, 25, false);
+    assert!(s2_nokey.contains("offset=20&limit=10"));
+    assert!(s2_nokey.contains("&year=2020-2024"));
+    let s2_key = build_semantic_scholar_search_url("Machine learning", Some(2020), None, 2, 25, true);
+    assert!(s2_key.contains("offset=15&limit=15"));
+    assert!(s2_key.contains("&year=2020-"));
+
+    let cr_p3 = build_crossref_search_url("Machine learning", 3, 10);
+    assert!(cr_p3.contains("rows=10&offset=20"));
+    let ax_p3 = build_arxiv_search_url("Machine learning", 3, 10);
+    assert!(ax_p3.contains("start=20&max_results=10"));
+
+    // Page-aware parsers read total & has_more accurately
+    let oa_page = parse_openalex_search_page(
+        r#"{"meta":{"count":42},"results":[{"id":"W1","title":"Paper A","publication_year":2024}]}"#,
+        1,
+        10,
+    )
+    .expect("openalex page");
+    assert_eq!(oa_page.total, Some(42));
+    assert!(oa_page.has_more);
+    assert_eq!(oa_page.items.len(), 1);
+
+    let s2_page = parse_semantic_scholar_search_page(
+        r#"{"total":100,"offset":10,"next":20,"data":[{"paperId":"p1","title":"Paper B","year":2023}]}"#,
+        10,
+    )
+    .expect("s2 page");
+    assert_eq!(s2_page.total, Some(100));
+    assert!(s2_page.has_more);
+    assert_eq!(s2_page.items.len(), 1);
+
+    let cr_page = parse_crossref_works_search_page(
+        r#"{"message":{"total-results":5,"items":[{"type":"journal-article","title":["Paper C"],"issued":{"date-parts":[[2022]]}}]}}"#,
+        10,
+        10,
+    )
+    .expect("crossref page");
+    assert_eq!(cr_page.total, Some(5));
+    assert!(!cr_page.has_more);
+
+    let ax_page = parse_arxiv_search_page(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+            <opensearch:totalResults>25</opensearch:totalResults>
+            <entry>
+                <id>http://arxiv.org/abs/2401.00001v1</id>
+                <published>2024-01-01T00:00:00Z</published>
+                <title>Paper D</title>
+                <summary>Summary</summary>
+                <author><name>Jane Doe</name></author>
+            </entry>
+        </feed>"#,
+        0,
+        10,
+    )
+    .expect("arxiv page");
+    assert_eq!(ax_page.total, Some(25));
+    assert!(ax_page.has_more);
+    assert_eq!(ax_page.items.len(), 1);
+
+    // Rate limit warning omits raw URLs and guides user based on API key presence
+    let warn_no_key = format_s2_rate_limit_warning(20, false);
+    assert!(!warn_no_key.contains("https://"));
+    assert!(warn_no_key.contains("API key"));
+    assert!(warn_no_key.contains("20s"));
+
+    let warn_with_key = format_s2_rate_limit_warning(15, true);
+    assert!(!warn_with_key.contains("https://"));
+    assert!(warn_with_key.contains("15s"));
+    assert!(!warn_with_key.contains("add a Semantic Scholar API key"));
 }

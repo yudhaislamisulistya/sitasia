@@ -23,8 +23,20 @@
         background: var(--bg);
         padding: 12px;
       }
-      h1 { margin: 0 0 2px; font-size: 14px; }
-      .sub { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
+      .brand { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
+      .brand-logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: #f0f6f6;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      h1 { margin: 0; font-size: 14px; line-height: 1.2; }
+      .sub { margin: 1px 0 0; font-size: 10.5px; color: var(--muted); }
       label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin: 8px 0 3px; }
       input, select {
         width: 100%;
@@ -43,7 +55,12 @@
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
       }
+      .btn:disabled { opacity: 0.55; cursor: not-allowed; }
       .btn-primary { background: var(--accent); color: #fff; }
       .btn-secondary { background: var(--surface); border-color: var(--border); color: var(--text); }
       .card {
@@ -54,6 +71,7 @@
         margin-bottom: 10px;
       }
       .row { display: flex; gap: 6px; }
+      .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
       .list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
       .item {
         width: 100%;
@@ -62,53 +80,122 @@
         border: 1px solid var(--border);
         border-radius: 6px;
         background: var(--surface);
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
         cursor: pointer;
       }
       .item.selected { border-color: var(--accent); background: var(--accent-soft); }
-      .status { margin-top: 6px; font-size: 11px; color: var(--accent); }
+      .item input[type='checkbox'] { width: auto; margin-top: 2px; accent-color: var(--accent); }
+      .status { margin-top: 7px; font-size: 11px; color: var(--accent); }
       .status.err { color: var(--danger); }
       .hidden { display: none; }
+      .spinner {
+        width: 11px;
+        height: 11px;
+        border-radius: 999px;
+        border: 2px solid currentColor;
+        border-top-color: transparent;
+        animation: sitasia-spin 0.7s linear infinite;
+        display: inline-block;
+      }
+      .skel {
+        height: 36px;
+        border-radius: 6px;
+        background: linear-gradient(90deg, #e7eeee 25%, #f4f8f8 50%, #e7eeee 75%);
+        background-size: 200% 100%;
+        animation: sitasia-shimmer 1.2s ease-in-out infinite;
+      }
+      @keyframes sitasia-spin { to { transform: rotate(360deg); } }
+      @keyframes sitasia-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+      @media (prefers-reduced-motion: reduce) { .spinner, .skel { animation: none; } }
     </style>
   </head>
   <body>
-    <h1>Sitasia Cite</h1>
-    <p class="sub">Google Docs Add-on (Self-Hosted Server API)</p>
+    <div class="brand">
+      <span class="brand-logo" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="24" height="24">
+          <path d="M 88 20 H 48 C 31.4 20 18 33.4 18 50 C 18 66.6 31.4 80 48 80 H 59 V 59 H 48 C 43 59 39 55 39 50 C 39 45 43 41 48 41 H 88 C 93.8 41 98.5 36.3 98.5 30.5 C 98.5 24.7 93.8 20 88 20 Z" fill="#0E5A5F"/>
+          <path d="M 40 108 H 80 C 96.6 108 110 94.6 110 78 C 110 61.4 96.6 48 80 48 H 69 V 69 H 80 C 85 69 89 73 89 78 C 89 83 85 87 80 87 H 40 C 34.2 87 29.5 91.7 29.5 97.5 C 29.5 103.3 34.2 108 40 108 Z" fill="#D94E28"/>
+          <circle cx="107" cy="30.5" r="8.5" fill="#F2B705"/>
+        </svg>
+      </span>
+      <div>
+        <h1>Sitasia Cite</h1>
+        <p class="sub">Google Docs Add-on (Self-Hosted Server API)</p>
+      </div>
+    </div>
 
     <div class="card">
-      <button type="button" class="btn btn-secondary" style="margin-top:0" onclick="toggleSettings()">Server Settings</button>
+      <div class="row-2">
+        <button type="button" class="btn btn-secondary" style="margin-top:0" onclick="toggleBox('settings-box')">Server Settings</button>
+        <button type="button" class="btn btn-secondary" style="margin-top:0" onclick="toggleBox('cite-settings-box')">Citation Settings</button>
+      </div>
       <div id="settings-box" class="hidden">
         <label for="server-url">Sitasia Server URL</label>
         <input id="server-url" type="url" placeholder="https://sitasia.example.com" />
         <label for="api-key">API Key (sit_*)</label>
         <input id="api-key" type="password" placeholder="sit_..." />
-        <button type="button" class="btn btn-primary" onclick="saveSettings()">Save &amp; Connect</button>
+        <button type="button" id="save-conn-btn" class="btn btn-primary" onclick="saveSettings()">Save &amp; Connect</button>
+      </div>
+      <div id="cite-settings-box" class="hidden">
+        <label for="style-filter">Search Citation Style</label>
+        <input id="style-filter" type="search" placeholder="APA, IEEE, ACM, Nature, SINTA..." oninput="renderStyles()" />
+        <label for="style-select">Citation Style (<span id="style-count">4</span>)</label>
+        <select id="style-select">
+          <option value="apa">APA 7th Edition</option>
+          <option value="ieee">IEEE</option>
+          <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
+          <option value="indonesia-ieee">Indonesia Numerik (IEEE / SINTA)</option>
+        </select>
+        <label for="locale-select">Language / Locale</label>
+        <select id="locale-select">
+          <option value="">Auto (Style default)</option>
+          <option value="en-US">English (US)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="id-ID">Bahasa Indonesia</option>
+        </select>
+        <label for="bib-heading">Bibliography Heading</label>
+        <input id="bib-heading" type="text" value="References" />
+        <button type="button" class="btn btn-primary" onclick="saveCitePrefs()">Save Citation Settings</button>
       </div>
     </div>
 
     <div class="card">
-      <label for="workspace-select">Workspace</label>
-      <select id="workspace-select" onchange="loadStyles()"></select>
-      <label for="style-select">Citation Style</label>
-      <select id="style-select">
-        <option value="apa">APA 7th Edition</option>
-        <option value="ieee">IEEE</option>
-        <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
-        <option value="indonesia-ieee">Indonesia Numerik (IEEE / SINTA)</option>
-      </select>
+      <div class="row-2">
+        <div>
+          <label for="workspace-select" style="margin-top:0">Library / Group</label>
+          <select id="workspace-select" onchange="onWorkspaceChange()"></select>
+        </div>
+        <div>
+          <label for="collection-select" style="margin-top:0">Collection</label>
+          <select id="collection-select" onchange="doSearch()">
+            <option value="">All Collections</option>
+          </select>
+        </div>
+      </div>
+
       <label for="search-input">Search Library</label>
       <div class="row">
         <input id="search-input" type="search" placeholder="Title, author, DOI..." />
-        <button type="button" class="btn btn-primary" style="width:auto;margin-top:0" onclick="doSearch()">Find</button>
+        <button type="button" id="find-btn" class="btn btn-primary" style="width:auto;margin-top:0" onclick="doSearch()">Find</button>
       </div>
       <ul id="results" class="list"></ul>
       <button type="button" id="insert-btn" class="btn btn-primary" disabled onclick="insertCite()">Insert Citation</button>
-      <button type="button" class="btn btn-secondary" onclick="insertBib()">Insert Bibliography (<span id="cited-count">0</span>)</button>
+      <button type="button" id="bib-btn" class="btn btn-secondary" onclick="insertBib()">Insert Bibliography (<span id="cited-count">0</span>)</button>
       <button type="button" class="btn btn-secondary" onclick="clearCited()">Clear Document Citation List</button>
       <div id="status" class="status"></div>
     </div>
 
     <script>
-      var selectedId = null;
+      var selectedIds = [];
+      var allStyles = [
+        { id: 'apa', name: 'APA 7th Edition' },
+        { id: 'ieee', name: 'IEEE' },
+        { id: 'indonesia-author-date', name: 'Indonesia Author-Date (dkk.)' },
+        { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / SINTA)' }
+      ];
+      var activeStyle = 'apa';
 
       function setStatus(msg, isErr) {
         var el = document.getElementById('status');
@@ -116,19 +203,75 @@
         el.className = isErr ? 'status err' : 'status';
       }
 
-      function toggleSettings() {
-        document.getElementById('settings-box').classList.toggle('hidden');
+      function setBtnBusy(id, busy, label) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        if (busy) {
+          if (!btn.dataset.orig) btn.dataset.orig = btn.textContent;
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner"></span><span>' + (label || btn.dataset.orig) + '</span>';
+        } else {
+          if (btn.dataset.orig) {
+            btn.textContent = btn.dataset.orig;
+            delete btn.dataset.orig;
+          }
+          btn.disabled = id === 'insert-btn' ? selectedIds.length === 0 : false;
+        }
+      }
+
+      function showSkeletons() {
+        var ul = document.getElementById('results');
+        ul.innerHTML = '';
+        for (var i = 0; i < 4; i++) {
+          var li = document.createElement('li');
+          li.className = 'skel';
+          ul.appendChild(li);
+        }
+      }
+
+      function toggleBox(id) {
+        document.getElementById(id).classList.toggle('hidden');
       }
 
       function renderCitedCount(ids) {
         document.getElementById('cited-count').textContent = String((ids || []).length);
       }
 
+      function syncInsertBtn() {
+        var btn = document.getElementById('insert-btn');
+        btn.disabled = selectedIds.length === 0;
+        btn.textContent = selectedIds.length > 1
+          ? 'Insert Citation (' + selectedIds.length + ' papers)'
+          : selectedIds.length === 1
+            ? 'Insert Citation (1 paper)'
+            : 'Insert Citation';
+      }
+
+      function renderStyles() {
+        var q = (document.getElementById('style-filter').value || '').trim().toLowerCase();
+        var filtered = allStyles.filter(function (s) {
+          return !q || (s.name || '').toLowerCase().indexOf(q) !== -1 || (s.id || '').toLowerCase().indexOf(q) !== -1;
+        });
+        document.getElementById('style-count').textContent = filtered.length + '/' + allStyles.length;
+        var sel = document.getElementById('style-select');
+        sel.innerHTML = '';
+        filtered.forEach(function (s) {
+          var opt = document.createElement('option');
+          opt.value = s.id;
+          opt.textContent = s.name;
+          if (s.id === activeStyle) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      }
+
       function init() {
         google.script.run.withSuccessHandler(function (cfg) {
           document.getElementById('server-url').value = cfg.serverUrl || '';
           document.getElementById('api-key').value = cfg.apiKey || '';
-          if (cfg.style) document.getElementById('style-select').value = cfg.style;
+          if (cfg.style) activeStyle = cfg.style;
+          document.getElementById('locale-select').value = cfg.locale || '';
+          document.getElementById('bib-heading').value = cfg.bibHeading || 'References';
+          renderStyles();
           if (cfg.serverUrl && cfg.apiKey) {
             refreshMeta(cfg.workspaceId);
           } else {
@@ -142,19 +285,37 @@
         var url = document.getElementById('server-url').value.trim();
         var key = document.getElementById('api-key').value.trim();
         var wid = document.getElementById('workspace-select').value;
-        var style = document.getElementById('style-select').value;
+        var style = document.getElementById('style-select').value || activeStyle;
+        var locale = document.getElementById('locale-select').value;
+        var heading = document.getElementById('bib-heading').value.trim() || 'References';
+        setBtnBusy('save-conn-btn', true, 'Connecting...');
         setStatus('Connecting...', false);
         google.script.run
           .withSuccessHandler(function () {
+            setBtnBusy('save-conn-btn', false);
             setStatus('Connected to Sitasia Server.', false);
             document.getElementById('settings-box').classList.add('hidden');
             refreshMeta(wid);
           })
-          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
-          .saveConfig(url, key, wid, style);
+          .withFailureHandler(function (e) {
+            setBtnBusy('save-conn-btn', false);
+            setStatus(e.message || String(e), true);
+          })
+          .saveConfig(url, key, wid, style, locale, heading);
+      }
+
+      function saveCitePrefs() {
+        activeStyle = document.getElementById('style-select').value || activeStyle;
+        var locale = document.getElementById('locale-select').value;
+        var heading = document.getElementById('bib-heading').value.trim() || 'References';
+        google.script.run.withSuccessHandler(function () {
+          setStatus('Saved citation settings (' + activeStyle + ').', false);
+          document.getElementById('cite-settings-box').classList.add('hidden');
+        }).saveCitationSettings(activeStyle, locale, heading);
       }
 
       function refreshMeta(preferredWid) {
+        showSkeletons();
         google.script.run
           .withSuccessHandler(function (workspaces) {
             var sel = document.getElementById('workspace-select');
@@ -162,86 +323,122 @@
             (workspaces || []).forEach(function (w) {
               var opt = document.createElement('option');
               opt.value = w.id;
-              opt.textContent = w.name;
+              opt.textContent = (w.type === 'group' ? '[Group] ' : '') + w.name;
               if (w.id === preferredWid) opt.selected = true;
               sel.appendChild(opt);
             });
-            loadStyles();
-            doSearch();
+            onWorkspaceChange();
           })
           .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
           .listWorkspaces();
       }
 
-      function loadStyles() {
+      function onWorkspaceChange() {
         var wid = document.getElementById('workspace-select').value;
-        google.script.run.withSuccessHandler(function (styles) {
-          if (!styles || !styles.length) return;
-          var sel = document.getElementById('style-select');
-          var prev = sel.value;
-          sel.innerHTML = '';
-          styles.forEach(function (s) {
+        loadStyles(wid);
+        google.script.run.withSuccessHandler(function (cols) {
+          var sel = document.getElementById('collection-select');
+          sel.innerHTML = '<option value="">All Collections</option>';
+          (cols || []).forEach(function (c) {
             var opt = document.createElement('option');
-            opt.value = s.id;
-            opt.textContent = s.name;
-            if (s.id === prev) opt.selected = true;
+            opt.value = c.id;
+            opt.textContent = c.name;
             sel.appendChild(opt);
           });
+          doSearch();
+        }).listCollections(wid);
+      }
+
+      function loadStyles(wid) {
+        google.script.run.withSuccessHandler(function (styles) {
+          if (!styles || !styles.length) return;
+          allStyles = styles;
+          renderStyles();
         }).listStyles(wid);
       }
 
       function doSearch() {
         var q = document.getElementById('search-input').value;
         var wid = document.getElementById('workspace-select').value;
+        var cid = document.getElementById('collection-select').value;
+        setBtnBusy('find-btn', true, '...');
+        showSkeletons();
         setStatus('Searching...', false);
         google.script.run
           .withSuccessHandler(function (hits) {
+            setBtnBusy('find-btn', false);
             var ul = document.getElementById('results');
             ul.innerHTML = '';
-            selectedId = null;
-            document.getElementById('insert-btn').disabled = true;
             (hits || []).forEach(function (hit) {
               var item = hit.item || hit;
               var li = document.createElement('li');
-              var btn = document.createElement('button');
-              btn.type = 'button';
-              btn.className = 'item';
-              btn.textContent = item.title + (item.year ? ' (' + item.year + ')' : '');
-              btn.onclick = function () {
-                selectedId = item.id;
-                Array.prototype.forEach.call(ul.querySelectorAll('.item'), function (n) { n.classList.remove('selected'); });
-                btn.classList.add('selected');
-                document.getElementById('insert-btn').disabled = false;
+              var lbl = document.createElement('label');
+              lbl.className = 'item' + (selectedIds.indexOf(item.id) !== -1 ? ' selected' : '');
+              var cb = document.createElement('input');
+              cb.type = 'checkbox';
+              cb.checked = selectedIds.indexOf(item.id) !== -1;
+              cb.onchange = function () {
+                var idx = selectedIds.indexOf(item.id);
+                if (cb.checked && idx === -1) selectedIds.push(item.id);
+                if (!cb.checked && idx !== -1) selectedIds.splice(idx, 1);
+                lbl.classList.toggle('selected', cb.checked);
+                syncInsertBtn();
               };
-              li.appendChild(btn);
+              var txt = document.createElement('span');
+              txt.textContent = item.title + (item.year ? ' (' + item.year + ')' : '');
+              lbl.appendChild(cb);
+              lbl.appendChild(txt);
+              li.appendChild(lbl);
               ul.appendChild(li);
             });
+            syncInsertBtn();
             setStatus((hits || []).length + ' references found.', false);
           })
-          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
-          .searchLibrary(q, wid);
+          .withFailureHandler(function (e) {
+            setBtnBusy('find-btn', false);
+            setStatus(e.message || String(e), true);
+          })
+          .searchLibrary(q, wid, cid);
       }
 
       function insertCite() {
-        if (!selectedId) return;
-        var style = document.getElementById('style-select').value;
+        if (!selectedIds.length) return;
+        var style = document.getElementById('style-select').value || activeStyle;
         var wid = document.getElementById('workspace-select').value;
+        var locale = document.getElementById('locale-select').value;
+        setBtnBusy('insert-btn', true, 'Inserting...');
         google.script.run
           .withSuccessHandler(function (res) {
+            selectedIds = [];
+            setBtnBusy('insert-btn', false);
+            syncInsertBtn();
             renderCitedCount(res.citedIds);
             setStatus('Inserted: ' + res.inserted, false);
+            doSearch();
           })
-          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
-          .insertCitationAtCursor(selectedId, style, wid);
+          .withFailureHandler(function (e) {
+            setBtnBusy('insert-btn', false);
+            setStatus(e.message || String(e), true);
+          })
+          .insertCitationAtCursor(selectedIds, style, wid, locale);
       }
 
       function insertBib() {
-        var style = document.getElementById('style-select').value;
+        var style = document.getElementById('style-select').value || activeStyle;
         var wid = document.getElementById('workspace-select').value;
+        var locale = document.getElementById('locale-select').value;
+        var heading = document.getElementById('bib-heading').value.trim() || 'References';
+        setBtnBusy('bib-btn', true, 'Building...');
         google.script.run
-          .withSuccessHandler(function (n) { setStatus('Inserted bibliography (' + n + ' entries).', false); })
-          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
-          .insertBibliography(style, wid);
+          .withSuccessHandler(function (n) {
+            setBtnBusy('bib-btn', false);
+            setStatus('Inserted bibliography (' + n + ' entries).', false);
+          })
+          .withFailureHandler(function (e) {
+            setBtnBusy('bib-btn', false);
+            setStatus(e.message || String(e), true);
+          })
+          .insertBibliography(style, wid, locale, heading);
       }
 
       function clearCited() {

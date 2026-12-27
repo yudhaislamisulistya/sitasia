@@ -146,8 +146,9 @@
     }
   });
 
-  const notePreviewHtml = $derived(
-    renderMarkdownWithLatex(noteContent, {
+  const notePreviewHtml = $derived.by(() => {
+    if (tab !== 'notes') return '';
+    return renderMarkdownWithLatex(noteContent, {
       resolveWikilink: (key) => {
         const lower = key.toLowerCase();
         const found = app.items.find((i) => i.citation_key.toLowerCase() === lower);
@@ -155,14 +156,14 @@
           ? { label: found.citation_key, exists: true }
           : { label: key, exists: false };
       }
-    })
-  );
+    });
+  });
 
-  const outgoingWikilinks = $derived(extractWikilinks(noteContent));
+  const outgoingWikilinks = $derived(tab === 'notes' ? extractWikilinks(noteContent) : []);
 
   const backlinks = $derived.by(() => {
     const current = item;
-    if (!current) return [];
+    if (tab !== 'notes' || !current) return [];
     const targetKey = current.citation_key.toLowerCase();
     return app.workspaceNotes
       .filter((n) => n.item_id !== current.id)
@@ -378,6 +379,7 @@
 
   async function handleCheckPublisherMetadata() {
     if (!item || checkingPublisherMeta) return;
+    if (!app.requireOnline('publisher metadata lookup')) return;
     checkingPublisherMeta = true;
     try {
       let draft: ItemDraft | null = null;
@@ -497,6 +499,7 @@
 
   async function handleFetchOaPdf() {
     if (!item || !app.activeWorkspaceId || fetchingOa) return;
+    if (!app.requireOnline('Open Access PDF download')) return;
     fetchingOa = true;
     try {
       const res = await app.api.fetchOpenAccessPdf(app.activeWorkspaceId, item.id);
@@ -522,6 +525,7 @@
 
   async function handleCheckRetraction() {
     if (!item || !app.activeWorkspaceId || !item.doi || checkingRetraction) return;
+    if (!app.requireOnline('retraction check')) return;
     checkingRetraction = true;
     try {
       const res = await app.api.checkItemRetraction(app.activeWorkspaceId, item.id);
@@ -646,7 +650,7 @@
 
 <aside
   aria-label="Reference inspector"
-  class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:translate-x-0 xl:w-[410px] {app.mobileInspectorOpen
+  class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:transform-none xl:w-[410px] {app.mobileInspectorOpen
     ? 'translate-x-0 shadow-xl'
     : 'translate-x-full'}"
 >
@@ -673,9 +677,14 @@
   {:else}
     <!-- Header quick actions -->
     <div class="border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3">
-      <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
-        {item.title}
-      </h2>
+      <div class="flex items-start justify-between gap-2">
+        <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
+          {item.title}
+        </h2>
+        {#if app.inspectorLoading}
+          <Loader2 class="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" aria-label="Loading item details" />
+        {/if}
+      </div>
 
       {#if isRetracted}
         <div
@@ -712,7 +721,7 @@
           onclick={() => app.updateItem(item.id, { is_favorite: !item.is_favorite })}
         >
           <Star class="h-3 w-3 {item.is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
-          {item.is_favorite ? 'Favorited' : 'Favorite'}
+          {item.is_favorite ? app.t('inspector.favorited') : app.t('inspector.favorite')}
         </button>
 
         <button
@@ -723,7 +732,7 @@
           onclick={() => app.updateItem(item.id, { is_read: !item.is_read })}
         >
           <Check class="h-3 w-3" />
-          {item.is_read ? 'Read' : 'Mark read'}
+          {item.is_read ? app.t('inspector.read') : app.t('inspector.markRead')}
         </button>
 
         <button
@@ -733,23 +742,27 @@
           title="Quick Copy Citation (Ctrl/Cmd+Shift+C)"
         >
           <Copy class="h-3 w-3" />
-          Copy cite
+          {app.t('inspector.copyCite')}
         </button>
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
-          onclick={() => app.openCitationGraph()}
-          title="Explore OpenAlex citation graph & journal metrics"
+          disabled={!app.isOnline}
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] disabled:opacity-50"
+          onclick={() => {
+            if (!app.requireOnline('citation graph')) return;
+            app.openCitationGraph();
+          }}
+          title={app.isOnline ? 'Explore OpenAlex citation graph & journal metrics' : 'Offline — citation graph requires internet'}
         >
           <Network class="h-3 w-3" />
-          Graph
+          {app.t('inspector.graph')}
         </button>
 
         {#if item.doi}
           <button
             type="button"
-            disabled={checkingRetraction}
+            disabled={checkingRetraction || !app.isOnline}
             class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
             onclick={handleCheckRetraction}
             title="Check Crossref and OpenAlex for retraction notices"
@@ -801,7 +814,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'info')}
         >
-          Info
+          {app.t('inspector.info')}
         </button>
         <button
           type="button"
@@ -810,7 +823,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'notes')}
         >
-          Notes ({app.selectedNotes.length})
+          {app.t('inspector.notes')} ({app.selectedNotes.length})
         </button>
         <button
           type="button"
@@ -819,7 +832,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'pdfs')}
         >
-          PDFs ({app.selectedAttachments.length})
+          {app.t('inspector.pdfs')} ({app.selectedAttachments.length})
         </button>
         <button
           type="button"
@@ -829,7 +842,7 @@
           onclick={() => (tab = 'ai')}
         >
           <Sparkles class="h-3 w-3 text-[var(--accent)]" />
-          AI
+          {app.t('inspector.ai')}
         </button>
       </div>
     </div>
@@ -844,7 +857,7 @@
             : 'border-amber-500/35 bg-amber-500/8'}">
             <div class="flex items-center justify-between gap-2">
               <span class="font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}">
-                {completeness.complete ? 'Citation metadata complete' : 'Complete metadata for cleaner citations'}
+                {completeness.complete ? app.t('inspector.metadataComplete') : app.t('inspector.metadataIncomplete')}
               </span>
               <span class="tabular-nums text-[11px] font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}">
                 {completeness.score}%
@@ -899,7 +912,8 @@
                 {/if}
                 <button
                   type="button"
-                  disabled={checkingPublisherMeta}
+                  disabled={checkingPublisherMeta || !app.isOnline}
+                  title={app.isOnline ? 'Check Crossref publisher metadata' : 'Offline — publisher lookup unavailable'}
                   onclick={handleCheckPublisherMetadata}
                   class="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
                 >
@@ -916,18 +930,18 @@
 
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
+              <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.type')}</label>
               <SearchableSelect
                 id="ins-type"
                 ariaLabel="Reference type"
-                value={formType}
+                bind:value={formType}
                 options={ITEM_TYPE_OPTIONS}
                 searchPlaceholder="Search reference type…"
                 onchange={(v) => (formType = v as ItemType)}
               />
             </div>
             <div>
-              <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
+              <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.year')}</label>
               <input
                 id="ins-year"
                 type="number"
@@ -939,7 +953,7 @@
           </div>
 
           <div>
-            <label for="ins-title" class="mb-1 block font-medium text-[var(--text-secondary)]">Title</label>
+            <label for="ins-title" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.title')}</label>
             <textarea
               id="ins-title"
               rows="2"
@@ -949,7 +963,7 @@
           </div>
 
           <div>
-            <label for="ins-new-author" class="mb-1 block font-medium text-[var(--text-secondary)]">Authors</label>
+            <label for="ins-new-author" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.authors')}</label>
             <div class="mb-1.5 flex flex-wrap gap-1">
               {#each formAuthors as author, idx (`${author.family}-${idx}`)}
                 <span class="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-primary)]">
@@ -1208,7 +1222,12 @@
             {/if}
           </div>
 
-          {#if app.selectedNotes.length === 0}
+          {#if app.inspectorLoading && app.selectedNotes.length === 0}
+            <div class="space-y-2" role="status" aria-label="Loading notes">
+              <div class="sitasia-shimmer h-8 w-full rounded-md"></div>
+              <div class="sitasia-shimmer h-28 w-full rounded-lg"></div>
+            </div>
+          {:else if app.selectedNotes.length === 0}
             <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
               No notes yet. Supports Markdown, code blocks, and LaTeX math ($E = mc^2$).
             </p>
@@ -1349,10 +1368,10 @@
                 {#if item.doi || item.arxiv_id}
                   <button
                     type="button"
-                    disabled={fetchingOa}
+                    disabled={fetchingOa || !app.isOnline}
                     class="flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15 disabled:opacity-60"
                     onclick={handleFetchOaPdf}
-                    title="Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall"
+                    title={app.isOnline ? 'Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall' : 'Offline — OA PDF download unavailable'}
                   >
                     {#if fetchingOa}
                       <Loader2 class="h-3 w-3 animate-spin" />
@@ -1374,7 +1393,12 @@
               </div>
             </div>
 
-            {#if app.selectedAttachments.length === 0}
+            {#if app.inspectorLoading && app.selectedAttachments.length === 0}
+              <div class="space-y-2" role="status" aria-label="Loading attachments">
+                <div class="sitasia-shimmer h-14 w-full rounded-lg"></div>
+                <div class="sitasia-shimmer h-14 w-full rounded-lg"></div>
+              </div>
+            {:else if app.selectedAttachments.length === 0}
               <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
                 No PDFs attached to this reference yet.
               </p>
@@ -1447,7 +1471,10 @@
             </div>
 
             {#if citeLoading}
-              <p class="text-xs text-[var(--text-muted)]">Formatting citation...</p>
+              <div class="space-y-2.5" role="status" aria-label="Formatting citation">
+                <div class="sitasia-shimmer h-16 w-full rounded-lg"></div>
+                <div class="sitasia-shimmer h-20 w-full rounded-lg"></div>
+              </div>
             {:else}
               <div class="space-y-2.5">
                 <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">

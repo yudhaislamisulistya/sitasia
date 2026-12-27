@@ -35,6 +35,7 @@ import type {
   SemanticSearchResponse,
   StructuredPaperSummary,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
@@ -464,6 +465,13 @@ export class HttpApiClient implements SitasiaApiClient {
     );
   }
 
+  renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment> {
+    return this.requestJson<Attachment>(`/workspaces/${wid}/attachments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ file_name: fileName })
+    });
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/attachments/${id}`, { method: 'DELETE' });
   }
@@ -758,6 +766,72 @@ export class HttpApiClient implements SitasiaApiClient {
   // Office Plugins & Hosted Downloads
   getGoogleDocsBundle(): Promise<GoogleDocsBundle> {
     return this.requestJson<GoogleDocsBundle>('/plugins/google-docs');
+  }
+
+  async checkForUpdates(): Promise<UpdateInfo> {
+    try {
+      const resp = await fetch(`${this.baseUrl}/updates/check`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' }
+      });
+      if (resp.ok) {
+        return (await resp.json()) as UpdateInfo;
+      }
+    } catch {
+      // fall through to direct GitHub Releases check
+    }
+
+    const currentVersion = '0.4.0';
+    const parseSemver = (raw: string): [number, number, number] | null => {
+      const clean = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0] ?? '';
+      const parts = clean.split('.').map((p) => Number.parseInt(p, 10));
+      if (parts.length < 3 || parts.slice(0, 3).some((n) => Number.isNaN(n))) return null;
+      return [parts[0], parts[1], parts[2]];
+    };
+    const isNewer = (cur: string, lat: string): boolean => {
+      const a = parseSemver(cur);
+      const b = parseSemver(lat);
+      if (!a || !b) return false;
+      return b[0] > a[0] || (b[0] === a[0] && (b[1] > a[1] || (b[1] === a[1] && b[2] > a[2])));
+    };
+
+    const headers = { Accept: 'application/vnd.github+json' };
+    let releaseResp = await fetch(
+      'https://api.github.com/repos/yudhaislamisulistya/sitasia/releases/latest',
+      { headers, cache: 'no-store' }
+    );
+    let release: Record<string, unknown> | null = null;
+    if (releaseResp.ok) {
+      release = (await releaseResp.json()) as Record<string, unknown>;
+    } else {
+      const listResp = await fetch(
+        'https://api.github.com/repos/yudhaislamisulistya/sitasia/releases?per_page=1',
+        { headers, cache: 'no-store' }
+      );
+      if (!listResp.ok) {
+        throw new Error(`GitHub Releases returned HTTP ${releaseResp.status} (fallback HTTP ${listResp.status})`);
+      }
+      const list = (await listResp.json()) as Record<string, unknown>[];
+      release = list[0] ?? null;
+    }
+
+    if (!release || typeof release.tag_name !== 'string') {
+      throw new Error('No published GitHub releases found yet');
+    }
+    const latestVersion = release.tag_name.trim().replace(/^[vV]/, '');
+    const body = typeof release.body === 'string' ? release.body.trim() : '';
+    return {
+      current_version: currentVersion,
+      latest_version: latestVersion,
+      update_available: isNewer(currentVersion, latestVersion),
+      release_url:
+        typeof release.html_url === 'string' && release.html_url.startsWith('https://github.com/')
+          ? release.html_url
+          : 'https://github.com/yudhaislamisulistya/sitasia/releases',
+      release_notes: body ? (body.length > 500 ? `${body.slice(0, 499)}…` : body) : undefined,
+      published_at: typeof release.published_at === 'string' ? release.published_at : undefined
+    };
   }
 
   getWordManifestDownloadUrl(origin?: string | null): string {
