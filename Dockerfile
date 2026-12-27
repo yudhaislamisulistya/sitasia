@@ -3,7 +3,7 @@
 # Stage 1: Build shared Svelte 5 frontend (apps/web)
 FROM node:20-alpine AS web-builder
 WORKDIR /web
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY apps/web/package.json ./apps/web/package.json
 COPY apps/desktop/package.json ./apps/desktop/package.json
