@@ -643,9 +643,14 @@ async fn export_items(
             "application/json; charset=utf-8",
             "sitasia-library.json",
         ),
+        "endnotexml" | "endnote-xml" | "endnote" | "xml" => (
+            ReferenceFormat::EndNoteXml,
+            "application/xml; charset=utf-8",
+            "sitasia-library.xml",
+        ),
         other => {
             return Err(ApiError::bad_request(format!(
-                "Unsupported export format '{other}' (expected bibtex, ris, or csljson)"
+                "Unsupported export format '{other}' (expected bibtex, ris, csljson, or endnotexml)"
             )))
         }
     };

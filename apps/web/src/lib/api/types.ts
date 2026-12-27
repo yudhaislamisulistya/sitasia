@@ -139,7 +139,7 @@ export interface UpdateItemInput {
   is_trashed?: boolean;
 }
 
-export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson';
+export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson' | 'endnotexml';
 
 export interface ImportResult {
   imported: number;

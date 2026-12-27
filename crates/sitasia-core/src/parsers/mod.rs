@@ -1,5 +1,6 @@
 pub mod bibtex;
 pub mod csl_json;
+pub mod endnote_xml;
 pub mod ris;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use crate::models::ItemDraft;
 
 pub use bibtex::{export_bibtex, parse_bibtex};
 pub use csl_json::{export_csl_json, item_draft_to_csl_json, parse_csl_json};
+pub use endnote_xml::{export_endnote_xml, parse_endnote_xml};
 pub use ris::{export_ris, parse_ris};
 
 /// Supported bibliographic import/export formats.
@@ -20,6 +22,8 @@ pub enum ReferenceFormat {
     Ris,
     #[serde(alias = "csl-json", alias = "json")]
     CslJson,
+    #[serde(alias = "endnote", alias = "endnote-xml", alias = "xml")]
+    EndNoteXml,
 }
 
 /// Parse bibliographic references in the specified format.
@@ -28,6 +32,7 @@ pub fn parse_references(format: ReferenceFormat, input: &str) -> CoreResult<Vec<
         ReferenceFormat::BibTeX => parse_bibtex(input),
         ReferenceFormat::Ris => parse_ris(input),
         ReferenceFormat::CslJson => parse_csl_json(input),
+        ReferenceFormat::EndNoteXml => parse_endnote_xml(input),
     }
 }
 
@@ -37,5 +42,6 @@ pub fn export_references(format: ReferenceFormat, items: &[ItemDraft]) -> CoreRe
         ReferenceFormat::BibTeX => Ok(export_bibtex(items)),
         ReferenceFormat::Ris => Ok(export_ris(items)),
         ReferenceFormat::CslJson => export_csl_json(items),
+        ReferenceFormat::EndNoteXml => Ok(export_endnote_xml(items)),
     }
 }

@@ -23,6 +23,7 @@
     if (!file) return;
     if (file.name.toLowerCase().endsWith('.ris')) format = 'ris';
     else if (file.name.toLowerCase().endsWith('.json')) format = 'csljson';
+    else if (file.name.toLowerCase().endsWith('.xml')) format = 'endnotexml';
     else format = 'bibtex';
     content = await file.text();
     input.value = '';
@@ -61,13 +62,22 @@
       const out = await app.api.exportItems(wid, format, app.activeCollectionId ?? undefined);
       exportOutput = out;
       if (download) {
-        const ext = format === 'bibtex' ? 'bib' : format === 'ris' ? 'ris' : 'json';
+        const ext =
+          format === 'bibtex'
+            ? 'bib'
+            : format === 'ris'
+              ? 'ris'
+              : format === 'endnotexml'
+                ? 'xml'
+                : 'json';
         const mime =
           format === 'bibtex'
             ? 'application/x-bibtex'
             : format === 'ris'
               ? 'application/x-research-info-systems'
-              : 'application/json';
+              : format === 'endnotexml'
+                ? 'application/xml'
+                : 'application/json';
         downloadTextFile(`sitasia-library.${ext}`, out, mime);
         app.notify(`Downloaded sitasia-library.${ext}`, 'success');
       }
@@ -122,6 +132,7 @@
           <option value="bibtex">BibTeX (.bib)</option>
           <option value="ris">RIS (.ris)</option>
           <option value="csljson">CSL-JSON (.json)</option>
+          <option value="endnotexml">EndNote XML (.xml)</option>
         </select>
       </div>
 
@@ -132,7 +143,7 @@
             <input
               bind:this={fileInputEl}
               type="file"
-              accept=".bib,.ris,.json,text/plain"
+              accept=".bib,.ris,.json,.xml,text/plain,application/xml"
               class="hidden"
               onchange={handleFileSelect}
             />
@@ -155,7 +166,9 @@
               ? '@article{key2025, title={...}, author={...}, year={2025}}'
               : format === 'ris'
                 ? 'TY  - JOUR\nTI  - ...\nER  - '
-                : '[{"type": "article-journal", "title": "..."}]'}
+                : format === 'endnotexml'
+                  ? '<xml><records><record><titles><title>...</title></titles></record></records></xml>'
+                  : '[{"type": "article-journal", "title": "..."}]'}
             class="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           ></textarea>
           {#if error}

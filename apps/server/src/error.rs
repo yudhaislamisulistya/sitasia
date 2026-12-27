@@ -124,6 +124,7 @@ impl From<sitasia_core::CoreError> for ApiError {
             sitasia_core::CoreError::BibTeXParse(m)
             | sitasia_core::CoreError::RisParse(m)
             | sitasia_core::CoreError::CslJsonParse(m)
+            | sitasia_core::CoreError::EndNoteXmlParse(m)
             | sitasia_core::CoreError::CitationStyleParse(m)
             | sitasia_core::CoreError::InvalidIdentifier(m) => Self::BadRequest(m),
             sitasia_core::CoreError::CitationStyleNotFound(m) => Self::NotFound(m),

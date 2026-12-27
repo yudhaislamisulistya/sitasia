@@ -16,6 +16,7 @@ use sitasia_core::models::{
 };
 use sitasia_core::parsers::bibtex::{export_bibtex, parse_bibtex};
 use sitasia_core::parsers::csl_json::{export_csl_json, parse_csl_json};
+use sitasia_core::parsers::endnote_xml::{export_endnote_xml, parse_endnote_xml};
 use sitasia_core::parsers::ris::{export_ris, parse_ris};
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes, sha256_reader};
@@ -683,4 +684,76 @@ fn duplicate_detection_and_merge() {
         ),
         "vaswani2017attention"
     );
+}
+
+#[test]
+fn endnote_xml_parse_export_roundtrip() {
+    let sample = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <ref-type name="Journal Article">17</ref-type>
+      <contributors>
+        <authors>
+          <author>LeCun, Yann</author>
+          <author>Yoshua Bengio</author>
+        </authors>
+      </contributors>
+      <titles>
+        <title>Deep learning &amp; neural nets</title>
+        <secondary-title>Nature</secondary-title>
+      </titles>
+      <dates>
+        <year>2015</year>
+      </dates>
+      <volume>521</volume>
+      <number>7553</number>
+      <pages>436-444</pages>
+      <electronic-resource-num>https://doi.org/10.1038/nature14539</electronic-resource-num>
+      <abstract>Multi-layer representation learning.</abstract>
+      <keywords>
+        <keyword>deep learning</keyword>
+        <keyword>neural networks</keyword>
+      </keywords>
+      <urls>
+        <related-urls>
+          <url>https://www.nature.com/articles/nature14539</url>
+        </related-urls>
+      </urls>
+      <language>en</language>
+    </record>
+  </records>
+</xml>"#;
+
+    let parsed = parse_endnote_xml(sample).expect("parse endnote xml");
+    assert_eq!(parsed.len(), 1);
+    let item = &parsed[0];
+    assert_eq!(item.item_type, ItemType::ArticleJournal);
+    assert_eq!(item.title, "Deep learning & neural nets");
+    assert_eq!(item.venue.as_deref(), Some("Nature"));
+    assert_eq!(item.year, Some(2015));
+    assert_eq!(item.volume.as_deref(), Some("521"));
+    assert_eq!(item.issue.as_deref(), Some("7553"));
+    assert_eq!(item.pages.as_deref(), Some("436-444"));
+    assert_eq!(item.doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(item.authors.len(), 2);
+    assert_eq!(item.language.as_deref(), Some("en"));
+    assert_eq!(item.extra_json["keywords"][0], "deep learning");
+
+    // Round-trip through generic dispatch
+    let exported = export_references(ReferenceFormat::EndNoteXml, &parsed).expect("export xml");
+    assert!(exported.contains("<secondary-title>Nature</secondary-title>"));
+    let reparsed = parse_references(ReferenceFormat::EndNoteXml, &exported).expect("reparse xml");
+    assert_eq!(reparsed.len(), 1);
+    assert_eq!(reparsed[0].title, item.title);
+    assert_eq!(reparsed[0].doi, item.doi);
+    assert_eq!(reparsed[0].year, item.year);
+
+    // Reject DOCTYPE / ENTITY payloads
+    assert!(parse_endnote_xml("<!DOCTYPE foo><xml></xml>").is_err());
+    assert!(parse_endnote_xml("<!ENTITY xxe 'bad'><xml></xml>").is_err());
+
+    // Direct helper export sanity
+    let direct = export_endnote_xml(&reparsed);
+    assert!(direct.starts_with("<?xml version=\"1.0\""));
 }
