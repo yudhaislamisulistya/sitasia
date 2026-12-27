@@ -41,6 +41,15 @@ print("ok")
   assert.match(wordHtml, /selected-tray/);
   assert.match(wordHtml, /tab-citation-settings/);
   assert.match(wordHtml, /style-search-input/);
+  assert.doesNotMatch(wordHtml, /clear-cited-btn/);
+  assert.match(wordHtml, /confirm-modal/);
+  assert.match(wordHtml, /active-cite-banner/);
+
+  const wordJs = readFileSync(resolve(root, 'extensions/word-addin/taskpane.js'), 'utf8');
+  assert.match(wordJs, /DocumentSelectionChanged/);
+  assert.match(wordJs, /Cited #/);
+  assert.match(wordJs, /Uncited/);
+  assert.match(wordJs, /expanded_with_prose/);
 
   const wordCss = readFileSync(resolve(root, 'extensions/word-addin/taskpane.css'), 'utf8');
   assert.match(wordCss, /sitasia-spin/);
@@ -48,7 +57,7 @@ print("ok")
 
   const loDesc = readFileSync(resolve(root, 'extensions/libreoffice-writer/description.xml'), 'utf8');
   assert.match(loDesc, /org\.sitasia\.writer/);
-  assert.match(loDesc, /0\.4\.0/);
+  assert.match(loDesc, /0\.4\.1/);
   assert.match(loDesc, /icon\.png/);
 });
 

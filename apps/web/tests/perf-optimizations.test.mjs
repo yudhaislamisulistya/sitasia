@@ -79,3 +79,15 @@ test('SlrMatrixView avoids per-row SearchableSelect mounts and native selects', 
   assert.doesNotMatch(tbody, /<SearchableSelect\b/);
   assert.match(src, /data-slr-cell-picker/);
 });
+
+test('Sidebar and Inspector reset Tailwind v4 translate property on desktop', () => {
+  const sidebar = readFileSync(resolve(webDir, 'src/lib/components/Sidebar.svelte'), 'utf8');
+  assert.match(sidebar, /lg:translate-none/);
+  assert.match(sidebar, /max-lg:-translate-x-full/);
+  assert.doesNotMatch(sidebar, /'-translate-x-full'/);
+
+  const inspector = readFileSync(resolve(webDir, 'src/lib/components/Inspector.svelte'), 'utf8');
+  assert.match(inspector, /lg:translate-none/);
+  assert.match(inspector, /max-lg:translate-x-full/);
+  assert.doesNotMatch(inspector, /'translate-x-full'/);
+});

@@ -130,16 +130,59 @@ fn extract_arxiv_id(entry: &Entry) -> Option<String> {
     None
 }
 
-/// Rewrite duplicate citation keys in raw BibTeX/BibLaTeX text so every entry can be parsed
-/// without `biblatex` failing on `DuplicateKey` errors.
+const EMPTY_KEY_SENTINEL_PREFIX: &str = "__sitasia_empty_key_";
+
+fn advance_bibtex_entry_body(bytes: &[u8], mut i: usize, open: u8) -> usize {
+    let len = bytes.len();
+    let mut brace_depth: usize = if open == b'{' { 1 } else { 0 };
+    let mut paren_depth: usize = if open == b'(' { 1 } else { 0 };
+    let mut in_quotes = false;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\\' && i + 1 < len {
+            i += 2;
+            continue;
+        }
+        if b == b'"' && brace_depth == (if open == b'{' { 1 } else { 0 }) {
+            in_quotes = !in_quotes;
+        } else if !in_quotes {
+            if b == b'{' {
+                brace_depth += 1;
+            } else if b == b'}' && brace_depth > 0 {
+                brace_depth -= 1;
+                if open == b'{' && brace_depth == 0 {
+                    return i + 1;
+                }
+            } else if open == b'(' {
+                if b == b'(' {
+                    paren_depth += 1;
+                } else if b == b')' && paren_depth > 0 {
+                    paren_depth -= 1;
+                    if paren_depth == 0 && brace_depth == 0 {
+                        return i + 1;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    i
+}
+
+/// Rewrite duplicate, empty, or missing citation keys in raw BibTeX/BibLaTeX text so every entry
+/// (including Mendeley exports with `@article{,`) can be parsed without `biblatex` failing on
+/// `DuplicateKey` errors.
 ///
 /// Respects `{...}` and `(...)` entry delimiters and ignores `@` inside quoted/nested values.
 pub fn deduplicate_bibtex_keys(input: &str) -> String {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-    let mut out = String::with_capacity(len + 32);
+    let mut out = String::with_capacity(len + 64);
     let mut used_lower: HashSet<String> = HashSet::new();
+    let mut empty_counter: usize = 0;
 
     while i < len {
         if bytes[i] == b'@' {
@@ -162,64 +205,50 @@ pub fn deduplicate_bibtex_keys(input: &str) -> String {
                 let is_special = matches!(lower_type.as_str(), "comment" | "preamble" | "string");
 
                 if !is_special {
-                    // Locate entry citation key up to the first comma (or entry close).
+                    // Locate entry citation key up to the first comma, '=', or entry close.
+                    // Allowing whitespace/newlines handles Mendeley exports like `@article{\n  ,`.
                     let key_start = k + 1;
                     let mut p = key_start;
-                    while p < len && bytes[p] != b',' && bytes[p] != close && bytes[p] != b'\n' && bytes[p] != b'\r' {
+                    while p < len && bytes[p] != b',' && bytes[p] != b'=' && bytes[p] != close {
                         p += 1;
                     }
                     if p < len && bytes[p] == b',' {
                         let raw_key = &input[key_start..p];
                         let trimmed_key = raw_key.trim();
-                        if !trimmed_key.is_empty() {
-                            let lead_ws = raw_key.len() - raw_key.trim_start().len();
-                            let trail_ws = raw_key.len() - raw_key.trim_end().len();
-                            let unique_key = disambiguate_citation_key(trimmed_key, &mut used_lower);
-                            out.push_str(&input[entry_start..key_start]);
+                        let unique_key = if trimmed_key.is_empty() {
+                            empty_counter += 1;
+                            let synth = format!("{EMPTY_KEY_SENTINEL_PREFIX}{empty_counter}");
+                            disambiguate_citation_key(&synth, &mut used_lower)
+                        } else {
+                            disambiguate_citation_key(trimmed_key, &mut used_lower)
+                        };
+                        let lead_ws = raw_key.len() - raw_key.trim_start().len();
+                        let trail_ws = raw_key.len() - raw_key.trim_end().len();
+                        out.push_str(&input[entry_start..key_start]);
+                        if trimmed_key.is_empty() {
+                            out.push_str(&unique_key);
+                        } else {
                             out.push_str(&raw_key[..lead_ws]);
                             out.push_str(&unique_key);
                             out.push_str(&raw_key[raw_key.len() - trail_ws..]);
-                            out.push(',');
-                            i = p + 1;
-                            // Advance through the remainder of the entry without misreading `@` inside values.
-                            let mut brace_depth: usize = if open == b'{' { 1 } else { 0 };
-                            let mut paren_depth: usize = if open == b'(' { 1 } else { 0 };
-                            let mut in_quotes = false;
-                            let body_start = i;
-                            while i < len {
-                                let b = bytes[i];
-                                if b == b'\\' && i + 1 < len {
-                                    i += 2;
-                                    continue;
-                                }
-                                if b == b'"' && brace_depth == (if open == b'{' { 1 } else { 0 }) {
-                                    in_quotes = !in_quotes;
-                                } else if !in_quotes {
-                                    if b == b'{' {
-                                        brace_depth += 1;
-                                    } else if b == b'}' && brace_depth > 0 {
-                                        brace_depth -= 1;
-                                        if open == b'{' && brace_depth == 0 {
-                                            i += 1;
-                                            break;
-                                        }
-                                    } else if open == b'(' {
-                                        if b == b'(' {
-                                            paren_depth += 1;
-                                        } else if b == b')' && paren_depth > 0 {
-                                            paren_depth -= 1;
-                                            if paren_depth == 0 && brace_depth == 0 {
-                                                i += 1;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                                i += 1;
-                            }
-                            out.push_str(&input[body_start..i]);
-                            continue;
                         }
+                        out.push(',');
+                        let body_start = p + 1;
+                        i = advance_bibtex_entry_body(bytes, body_start, open);
+                        out.push_str(&input[body_start..i]);
+                        continue;
+                    } else if p < len && bytes[p] == b'=' {
+                        // Missing key AND comma: fields started directly after `{` (e.g. `@misc{\n title = {...}`).
+                        empty_counter += 1;
+                        let synth = format!("{EMPTY_KEY_SENTINEL_PREFIX}{empty_counter}");
+                        let unique_key = disambiguate_citation_key(&synth, &mut used_lower);
+                        out.push_str(&input[entry_start..key_start]);
+                        out.push_str(&unique_key);
+                        out.push(',');
+                        let body_start = key_start;
+                        i = advance_bibtex_entry_body(bytes, body_start, open);
+                        out.push_str(&input[body_start..i]);
+                        continue;
                     }
                 }
             }
@@ -245,6 +274,7 @@ pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
         .map_err(|e| CoreError::BibTeXParse(e.to_string()))?;
 
     let mut drafts = Vec::with_capacity(bibliography.len());
+    let mut batch_used_keys: HashSet<String> = HashSet::new();
     for entry in bibliography.iter() {
         let item_type = map_biblatex_entry_type(&entry.entry_type);
         let title = entry
@@ -339,9 +369,17 @@ pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
             }
         }
 
+        let trimmed_key = entry.key.trim();
+        let citation_key = if trimmed_key.is_empty() || trimmed_key.starts_with(EMPTY_KEY_SENTINEL_PREFIX) {
+            let base = generate_citation_key(&authors, year, &title);
+            Some(disambiguate_citation_key(&base, &mut batch_used_keys))
+        } else {
+            Some(disambiguate_citation_key(trimmed_key, &mut batch_used_keys))
+        };
+
         drafts.push(ItemDraft {
             item_type,
-            citation_key: (!entry.key.trim().is_empty()).then(|| entry.key.trim().to_string()),
+            citation_key,
             title,
             abstract_text,
             authors,

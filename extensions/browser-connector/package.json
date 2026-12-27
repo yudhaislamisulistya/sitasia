@@ -1,6 +1,6 @@
 {
   "name": "@sitasia/browser-connector",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Sitasia Browser Connector (Manifest V3) for Chrome, Edge, and Firefox",

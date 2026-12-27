@@ -144,6 +144,15 @@
           </ul>
         </section>
 
+        <div id="active-cite-banner" class="active-cite-banner hidden" role="status" aria-live="polite">
+          <span class="active-cite-banner-text">
+            Editing citation <strong id="active-cite-label"></strong>
+          </span>
+          <button id="new-citation-instead-btn" type="button" class="link-btn">
+            New citation instead
+          </button>
+        </div>
+
         <section id="selected-tray" class="section tray hidden" aria-label="Selected papers to cite">
           <div class="section-head">
             <h2>Selected to Cite (<span id="selected-count">0</span>)</h2>
@@ -165,7 +174,6 @@
               <button id="refresh-cites-btn" type="button" class="link-btn" title="Sync document order, remove deleted citations, and renumber in-place" disabled>
                 Update References
               </button>
-              <button id="clear-cited-btn" type="button" class="link-btn">Clear</button>
             </div>
           </div>
           <ul id="cited-list" class="list list-compact">
@@ -244,6 +252,17 @@
         </button>
       </div>
     </main>
+
+    <div id="confirm-modal" class="confirm-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="confirm-modal">
+        <h3 id="confirm-modal-title">Remove citation?</h3>
+        <p id="confirm-modal-message">This will update existing citations and bibliography in your document.</p>
+        <div class="confirm-modal-actions">
+          <button id="confirm-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="confirm-ok-btn" type="button" class="btn btn-danger">Remove</button>
+        </div>
+      </div>
+    </div>
 
     <script type="module" src="./taskpane.js"></script>
   </body>
