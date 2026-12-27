@@ -99,9 +99,11 @@
   let inviteEmail = $state('');
   let inviteRole = $state<WorkspaceRole>('editor');
   let membersBusy = $state(false);
+  let newGroupName = $state('');
 
   $effect(() => {
     if (app.settingsOpen) {
+      activeTab = app.settingsTab;
       aiProvider = app.aiConfig.provider;
       aiBaseUrl =
         app.aiConfig.base_url ??
@@ -1344,10 +1346,46 @@
 
         {:else if activeTab === 'members' && !app.isTauri}
           <div class="space-y-4">
-            <div class="flex items-center gap-2 text-[var(--text-muted)]">
-              <Users class="h-4 w-4" />
-              <span>Manage access for <strong class="text-[var(--text-primary)]">{app.activeWorkspace?.name}</strong></span>
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+              <div class="flex items-center gap-2 text-[var(--text-muted)]">
+                <Users class="h-4 w-4 text-[var(--accent)]" />
+                <span>Manage access for <strong class="text-[var(--text-primary)]">{app.activeWorkspace?.name}</strong></span>
+              </div>
+              <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--accent-text)]">
+                {app.activeWorkspace?.type ?? 'personal'}
+              </span>
             </div>
+
+            {#if app.activeWorkspace?.type !== 'group'}
+              <form
+                onsubmit={async (e) => {
+                  e.preventDefault();
+                  const name = newGroupName.trim();
+                  if (!name) return;
+                  await app.createWorkspace(name);
+                  newGroupName = '';
+                  await refreshMembers();
+                }}
+                class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[var(--border)] bg-[var(--bg-canvas)]/60 p-3"
+              >
+                <span class="w-full text-[11px] text-[var(--text-muted)]">
+                  Create a shared <strong>Group Library</strong> to collaborate on papers, PDFs, and notes with teammates.
+                </span>
+                <input
+                  type="text"
+                  required
+                  bind:value={newGroupName}
+                  placeholder="New group name (e.g. Lab Jaringan Komputer)"
+                  class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  class="box-border h-[34px] rounded-md bg-[var(--accent)] px-3 font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Create group
+                </button>
+              </form>
+            {/if}
 
             <form onsubmit={handleInviteMember} class="flex flex-wrap items-center gap-2">
               <input

@@ -40,6 +40,7 @@ export type LibraryView =
 export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
+export type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
 
 export interface ListFilterState {
   itemType: ItemType | '';
@@ -179,6 +180,7 @@ export class SitasiaStore {
   citationModalOpen = $state(false);
   citationGraphOpen = $state(false);
   settingsOpen = $state(false);
+  settingsTab = $state<SettingsTab>('general');
   smartCollectionModalOpen = $state(false);
   editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
@@ -199,6 +201,9 @@ export class SitasiaStore {
   activeWorkspace = $derived(
     this.workspaces.find((w) => w.id === this.activeWorkspaceId) ?? null
   );
+
+  personalWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'personal'));
+  groupWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'group'));
 
   itemsById = $derived.by(() => {
     const map = new Map<string, Item>();
@@ -584,11 +589,16 @@ export class SitasiaStore {
     await this.selectWorkspace(nextId);
   }
 
+  openSettings(tab?: SettingsTab): void {
+    if (tab) this.settingsTab = tab;
+    this.settingsOpen = true;
+  }
+
   async createWorkspace(name: string): Promise<void> {
     const ws = await this.api.createWorkspace(name, 'group');
     this.workspaces = [...this.workspaces, ws];
     await this.selectWorkspace(ws.id);
-    this.notify(`Created workspace "${ws.name}"`, 'success');
+    this.notify(`Created group "${ws.name}"`, 'success');
   }
 
   private smartStorageKey(wid: string): string {

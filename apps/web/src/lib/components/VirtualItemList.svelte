@@ -17,6 +17,7 @@
     Star,
     Trash2,
     Upload,
+    Users,
     X
   } from 'lucide-svelte';
   import SearchableSelect from './SearchableSelect.svelte';
@@ -231,6 +232,37 @@
       </button>
     </div>
   </div>
+
+  <!-- Group Library contextual banner -->
+  {#if app.activeWorkspace?.type === 'group'}
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-canvas)] px-3.5 py-1.5 text-[11px]">
+      <div class="flex items-center gap-1.5 text-[var(--text-secondary)]">
+        <Users class="h-3.5 w-3.5 text-[var(--accent)]" />
+        <span>Group library:</span>
+        <strong class="text-[var(--text-primary)]">{app.activeWorkspace.name}</strong>
+      </div>
+      <div class="flex items-center gap-2">
+        {#if app.personalWorkspaces.length > 0}
+          <button
+            type="button"
+            class="text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+            onclick={() => app.selectWorkspace(app.personalWorkspaces[0].id)}
+          >
+            Back to personal
+          </button>
+        {/if}
+        {#if !app.isTauri}
+          <button
+            type="button"
+            class="rounded border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+            onclick={() => app.openSettings('members')}
+          >
+            Manage members
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
   <!-- Search & Sort bar -->
   {#if app.view !== 'duplicates'}

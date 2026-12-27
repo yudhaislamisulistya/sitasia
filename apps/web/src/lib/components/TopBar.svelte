@@ -16,8 +16,19 @@
   import { app } from '$lib/stores/app.svelte';
 
   let workspaceMenuOpen = $state(false);
+  let workspaceFilter = $state('');
   let creatingWorkspace = $state(false);
   let newWorkspaceName = $state('');
+
+  const filteredPersonalWorkspaces = $derived.by(() => {
+    const q = workspaceFilter.trim().toLowerCase();
+    return app.personalWorkspaces.filter((w) => !q || w.name.toLowerCase().includes(q));
+  });
+
+  const filteredGroupWorkspaces = $derived.by(() => {
+    const q = workspaceFilter.trim().toLowerCase();
+    return app.groupWorkspaces.filter((w) => !q || w.name.toLowerCase().includes(q));
+  });
 
   async function handleCreateWorkspace(event: SubmitEvent) {
     event.preventDefault();
@@ -73,8 +84,19 @@
           }}
         ></button>
         <div class="absolute left-0 top-9 z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg">
-          <div class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Workspaces</div>
-          {#each app.workspaces as ws (ws.id)}
+          {#if app.workspaces.length > 3}
+            <div class="px-1 pb-1.5">
+              <input
+                type="search"
+                bind:value={workspaceFilter}
+                placeholder="Search libraries or groups…"
+                class="box-border h-[30px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          {/if}
+
+          <div class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Personal</div>
+          {#each filteredPersonalWorkspaces as ws (ws.id)}
             <button
               type="button"
               class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
@@ -82,13 +104,36 @@
                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
               onclick={async () => {
                 workspaceMenuOpen = false;
+                workspaceFilter = '';
                 await app.selectWorkspace(ws.id);
               }}
             >
               <span class="truncate">{ws.name}</span>
-              <span class="text-[10px] capitalize text-[var(--text-muted)]">{ws.type}</span>
+              <span class="text-[10px] text-[var(--text-muted)]">personal</span>
             </button>
           {/each}
+
+          <div class="mt-1 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Groups</div>
+          {#if filteredGroupWorkspaces.length === 0}
+            <p class="px-2 py-1 text-[11px] text-[var(--text-muted)]">No groups found.</p>
+          {:else}
+            {#each filteredGroupWorkspaces as ws (ws.id)}
+              <button
+                type="button"
+                class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
+                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                onclick={async () => {
+                  workspaceMenuOpen = false;
+                  workspaceFilter = '';
+                  await app.selectWorkspace(ws.id);
+                }}
+              >
+                <span class="truncate">{ws.name}</span>
+                <span class="text-[10px] text-[var(--text-muted)]">group</span>
+              </button>
+            {/each}
+          {/if}
 
           <div class="my-1 border-t border-[var(--border)]"></div>
           {#if creatingWorkspace}
