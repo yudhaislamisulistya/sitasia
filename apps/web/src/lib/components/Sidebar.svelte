@@ -3,7 +3,9 @@
     BookMarked,
     CircleDot,
     Copy,
+    Filter,
     FolderPlus,
+    Pencil,
     Plus,
     Star,
     Tag as TagIcon,
@@ -158,6 +160,65 @@
           <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.trashItems.length}</span>
         {/if}
       </button>
+    </div>
+
+    <!-- Smart Collections (Dynamic Saved Searches) -->
+    <div class="mt-5">
+      <div class="mb-1 flex items-center justify-between px-2">
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Smart Collections</span>
+        <button
+          type="button"
+          aria-label="Create smart collection"
+          class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => app.openCreateSmartCollection()}
+        >
+          <Plus class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {#if app.smartCollections.length === 0}
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No saved filters yet.</p>
+      {:else}
+        <div class="space-y-0.5">
+          {#each app.smartCollections as sc (sc.id)}
+            <div
+              class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.view === 'smart' && app.activeSmartId === sc.id
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+            >
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                onclick={() => app.setView('smart', sc.id)}
+              >
+                <Filter class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span class="truncate">{sc.name}</span>
+              </button>
+              <div class="flex shrink-0 items-center gap-0.5">
+                <span class="tabular-nums text-[11px] text-[var(--text-muted)] group-hover:hidden">
+                  {app.countSmartCollection(sc)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Edit ${sc.name}`}
+                  class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
+                  onclick={() => app.openEditSmartCollection(sc)}
+                >
+                  <Pencil class="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete ${sc.name}`}
+                  class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] group-hover:block"
+                  onclick={() => app.deleteSmartCollection(sc.id)}
+                >
+                  <Trash2 class="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     <!-- Nested Collections -->

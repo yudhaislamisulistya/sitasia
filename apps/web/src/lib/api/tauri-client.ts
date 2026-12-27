@@ -1,15 +1,20 @@
 import { ApiRequestError, type SitasiaApiClient } from './client';
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
   AnnotationType,
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
+  DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -20,7 +25,12 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
+  StructuredPaperSummary,
+  SyncReport,
+  SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
@@ -109,6 +119,13 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<Item>('update_item', { workspace_id: wid, id, input });
   }
 
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse> {
+    return tauriInvoke<CheckRetractionResponse>('check_item_retraction', {
+      workspace_id: wid,
+      item_id: itemId
+    });
+  }
+
   deleteItem(wid: string, id: string): Promise<void> {
     return tauriInvoke<void>('delete_item', { workspace_id: wid, id });
   }
@@ -149,6 +166,18 @@ export class TauriApiClient implements SitasiaApiClient {
 
   lookupIdentifier(identifier: string): Promise<ItemDraft> {
     return tauriInvoke<ItemDraft>('lookup_identifier', { identifier });
+  }
+
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph> {
+    return tauriInvoke<CitationGraph>('fetch_citation_graph', {
+      doi: input.doi || null,
+      title: input.title || null,
+      max_per_group: input.max_per_group ?? 6
+    });
   }
 
   listCollections(wid: string): Promise<Collection[]> {
@@ -234,6 +263,13 @@ export class TauriApiClient implements SitasiaApiClient {
       file_name: file.name,
       mime_type: file.type || 'application/pdf',
       bytes
+    });
+  }
+
+  fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse> {
+    return tauriInvoke<UploadAttachmentResponse>('fetch_open_access_pdf', {
+      workspace_id: wid,
+      item_id: itemId
     });
   }
 
@@ -344,5 +380,89 @@ export class TauriApiClient implements SitasiaApiClient {
 
   search(wid: string, params: SearchParams): Promise<SearchResponse> {
     return tauriInvoke<SearchResponse>('search_items', { workspace_id: wid, params });
+  }
+
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer> {
+    return tauriInvoke<AiAnswer>('ai_ask_paper', {
+      workspace_id: wid,
+      item_id: itemId,
+      question,
+      config
+    });
+  }
+
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote = false
+  ): Promise<StructuredPaperSummary> {
+    return tauriInvoke<StructuredPaperSummary>('ai_summarize_paper', {
+      workspace_id: wid,
+      item_id: itemId,
+      config,
+      save_as_note: saveAsNote
+    });
+  }
+
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit = 40
+  ): Promise<SemanticSearchResponse> {
+    return tauriInvoke<SemanticSearchResponse>('ai_semantic_search', {
+      workspace_id: wid,
+      query,
+      config: config ?? null,
+      limit
+    });
+  }
+
+  // Desktop Automation & Sync
+  getDesktopSettings(wid: string): Promise<DesktopSettingsSnapshot> {
+    return tauriInvoke<DesktopSettingsSnapshot>('get_desktop_settings', { workspace_id: wid });
+  }
+
+  checkForUpdates(): Promise<UpdateInfo> {
+    return tauriInvoke<UpdateInfo>('check_for_updates');
+  }
+
+  configureWatchFolder(wid: string, folderPath: string | null): Promise<void> {
+    return tauriInvoke<void>('configure_watch_folder', {
+      workspace_id: wid,
+      folder_path: folderPath
+    });
+  }
+
+  configureAutoExportBib(wid: string, outputPath: string | null): Promise<number> {
+    return tauriInvoke<number>('configure_auto_export_bib', {
+      workspace_id: wid,
+      output_path: outputPath
+    });
+  }
+
+  exportObsidianVault(wid: string, vaultDir: string): Promise<number> {
+    return tauriInvoke<number>('export_obsidian_vault', {
+      workspace_id: wid,
+      vault_dir: vaultDir
+    });
+  }
+
+  configureSyncServer(serverUrl: string, token: string): Promise<void> {
+    return tauriInvoke<void>('configure_sync_server', { server_url: serverUrl, token });
+  }
+
+  triggerSyncNow(wid: string): Promise<SyncReport> {
+    return tauriInvoke<SyncReport>('trigger_sync_now', { workspace_id: wid });
+  }
+
+  getSyncStatus(wid: string): Promise<SyncStatus> {
+    return tauriInvoke<SyncStatus>('get_sync_status', { workspace_id: wid });
   }
 }

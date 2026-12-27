@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, FileText, Moon, Plus, Quote, Search, Sparkles, Sun, Upload } from 'lucide-svelte';
+  import { Copy, FileText, Moon, Network, Plus, Quote, Search, Settings, Sparkles, Sun, Table2, Upload } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
   import { formatAuthorsShort } from '$lib/utils/format';
 
@@ -56,10 +56,28 @@
       run: () => app.quickCopyCitation()
     },
     {
+      id: 'citation-graph',
+      label: 'Open citation graph for selected paper',
+      kind: 'action',
+      run: () => app.openCitationGraph()
+    },
+    {
+      id: 'slr-matrix',
+      label: 'Open SLR / PRISMA comparison matrix',
+      kind: 'action',
+      run: () => (app.activeTabId = 'slr')
+    },
+    {
       id: 'duplicates',
       label: 'Inspect duplicate references',
       kind: 'action',
       run: () => app.setView('duplicates')
+    },
+    {
+      id: 'settings',
+      label: 'Open settings (Sync, Watch Folder, API Keys, Members)',
+      kind: 'action',
+      run: () => (app.settingsOpen = true)
     },
     {
       id: 'toggle-theme',
@@ -171,6 +189,12 @@
                   <Quote class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'copy-citation'}
                   <Copy class="h-3.5 w-3.5 shrink-0" />
+                {:else if entry.id === 'citation-graph'}
+                  <Network class="h-3.5 w-3.5 shrink-0" />
+                {:else if entry.id === 'slr-matrix'}
+                  <Table2 class="h-3.5 w-3.5 shrink-0" />
+                {:else if entry.id === 'settings'}
+                  <Settings class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'toggle-theme'}
                   {#if app.theme === 'dark'}
                     <Sun class="h-3.5 w-3.5 shrink-0" />

@@ -13,6 +13,7 @@ use sitasia_server::routes::attachments::{parse_byte_range, validate_attachment_
 use sitasia_server::storage::local_fs::LocalFsBlobStore;
 use sitasia_server::storage::s3::sign_s3_headers;
 use sitasia_server::storage::{validate_sha256_hex, BlobStore};
+use sitasia_server::state::AnnotationEvent;
 use sitasia_server::{build_router, AppState};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
@@ -294,4 +295,31 @@ fn argon2_jwt_and_rate_limiter() {
         let _ = many_limiter.check(&format!("192.0.2.{}", i % 256));
     }
     assert!(many_limiter.check("203.0.113.1").is_ok());
+}
+
+#[test]
+fn annotation_event_broadcast_filters_and_serializes() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<AnnotationEvent>(8);
+    let wid = Uuid::now_v7();
+    let aid = Uuid::now_v7();
+    let actor = Uuid::now_v7();
+    let deleted = Uuid::now_v7();
+
+    tx.send(AnnotationEvent {
+        workspace_id: wid,
+        attachment_id: aid,
+        event_type: "deleted".to_string(),
+        annotation: None,
+        deleted_id: Some(deleted),
+        actor_id: actor,
+    })
+    .expect("broadcast send");
+
+    let ev = rx.try_recv().expect("broadcast recv");
+    assert_eq!(ev.workspace_id, wid);
+    assert_eq!(ev.attachment_id, aid);
+    assert_eq!(ev.event_type, "deleted");
+    let json = serde_json::to_value(&ev).expect("serialize event");
+    assert_eq!(json["deleted_id"], serde_json::json!(deleted.to_string()));
+    assert!(json.get("annotation").is_none());
 }

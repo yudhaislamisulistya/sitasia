@@ -1,12 +1,15 @@
 use axum::extract::{Multipart, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, head};
+use axum::routing::{delete, get, head, post};
 use axum::{Json, Router};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sitasia_core::models::{Attachment, WorkspaceRole};
+use serde_json::Value;
+use sitasia_core::models::{
+    format_pdf_filename, Attachment, Author, WorkspaceRole, DEFAULT_PDF_FILENAME_TEMPLATE,
+};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes};
 use uuid::Uuid;
 
@@ -294,6 +297,10 @@ pub struct UploadAttachmentResponse {
     pub detected_arxiv_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grobid_tei_xml: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oa_url: Option<String>,
 }
 
 async fn try_grobid_header(
@@ -492,6 +499,168 @@ async fn upload_attachment(
             detected_doi,
             detected_arxiv_id,
             grobid_tei_xml,
+            oa_source: None,
+            oa_url: None,
+        }),
+    ))
+}
+
+async fn fetch_open_access_pdf(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((wid, item_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<(StatusCode, Json<UploadAttachmentResponse>)> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Editor).await?;
+
+    let item_meta = sqlx::query_as::<
+        _,
+        (
+            String,
+            Value,
+            Option<i32>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        r#"
+        SELECT title, authors_json, year, venue, doi, arxiv_id
+        FROM items
+        WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+        "#,
+    )
+    .bind(item_id)
+    .bind(wid)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| ApiError::not_found("Item not found"))?;
+
+    let (title, authors_json, year, venue, doi, arxiv_id) = item_meta;
+    let has_doi = doi.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_arxiv = arxiv_id.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !has_doi && !has_arxiv {
+        return Err(ApiError::bad_request(
+            "Reference has no DOI or arXiv ID to look up an Open Access PDF",
+        ));
+    }
+
+    let candidate = state
+        .lookup
+        .find_open_access_pdf(doi.as_deref(), arxiv_id.as_deref())
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "No legal Open Access PDF found via arXiv, OpenAlex, or Unpaywall",
+            )
+        })?;
+
+    let raw_bytes = state
+        .lookup
+        .download_open_access_pdf(&candidate, state.config.max_upload_bytes)
+        .await?;
+
+    let authors: Vec<Author> = serde_json::from_value(authors_json).unwrap_or_default();
+    let formatted_name = format_pdf_filename(
+        DEFAULT_PDF_FILENAME_TEMPLATE,
+        &authors,
+        year,
+        &title,
+        venue.as_deref(),
+    );
+    let resolved_name = sanitize_file_name(&formatted_name);
+    let (normalized_mime, _is_pdf) =
+        validate_attachment_upload(&resolved_name, "application/pdf", &raw_bytes)?;
+
+    let sha256_hash = sha256_bytes(&raw_bytes);
+    let deduplicated = state.blobs.exists(&sha256_hash).await?;
+    let payload_bytes = Bytes::from(raw_bytes);
+    let storage_key = state.blobs.put(&sha256_hash, payload_bytes.clone()).await?;
+
+    let mut extracted_text = None;
+    let mut page_count = None;
+    let mut detected_doi = None;
+    let mut detected_arxiv_id = None;
+    let pdf_for_extract = payload_bytes.clone();
+    if let Ok(Ok(extraction)) =
+        tokio::task::spawn_blocking(move || extract_pdf_bytes(&pdf_for_extract)).await
+    {
+        if !extraction.extracted_text.trim().is_empty() {
+            extracted_text = Some(extraction.extracted_text);
+        }
+        page_count = Some(extraction.page_count as i32);
+        detected_doi = extraction.detected_doi;
+        detected_arxiv_id = extraction.detected_arxiv_id;
+    }
+
+    let now = Utc::now();
+    let mut attachment = Attachment {
+        id: Uuid::now_v7(),
+        workspace_id: wid,
+        item_id,
+        file_name: resolved_name,
+        mime_type: normalized_mime,
+        file_size: payload_bytes.len() as i64,
+        sha256_hash,
+        storage_key,
+        extracted_text,
+        page_count,
+        version: 1,
+        revision: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        r#"
+        INSERT INTO attachments (
+            id, workspace_id, item_id, file_name, mime_type, file_size, sha256_hash,
+            storage_key, extracted_text, page_count, version, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $11)
+        "#,
+    )
+    .bind(attachment.id)
+    .bind(attachment.workspace_id)
+    .bind(attachment.item_id)
+    .bind(&attachment.file_name)
+    .bind(&attachment.mime_type)
+    .bind(attachment.file_size)
+    .bind(&attachment.sha256_hash)
+    .bind(&attachment.storage_key)
+    .bind(&attachment.extracted_text)
+    .bind(attachment.page_count)
+    .bind(attachment.created_at)
+    .execute(&mut *tx)
+    .await?;
+
+    let rev = append_sync_log(
+        &mut tx,
+        wid,
+        "attachment",
+        attachment.id,
+        "upsert",
+        serde_json::to_value(&attachment).unwrap_or_default(),
+    )
+    .await?;
+    sqlx::query("UPDATE attachments SET revision = $1 WHERE id = $2")
+        .bind(rev)
+        .bind(attachment.id)
+        .execute(&mut *tx)
+        .await?;
+    attachment.revision = Some(rev);
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(UploadAttachmentResponse {
+            attachment,
+            deduplicated,
+            detected_doi,
+            detected_arxiv_id,
+            grobid_tei_xml: None,
+            oa_source: Some(candidate.source),
+            oa_url: Some(candidate.url),
         }),
     ))
 }
@@ -615,6 +784,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/workspaces/{wid}/items/{item_id}/attachments",
             get(list_attachments).post(upload_attachment),
+        )
+        .route(
+            "/workspaces/{wid}/items/{item_id}/attachments/fetch-oa",
+            post(fetch_open_access_pdf),
         )
         .route(
             "/workspaces/{wid}/attachments/{id}/file",

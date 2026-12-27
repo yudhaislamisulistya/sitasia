@@ -2,20 +2,39 @@ use std::io::Cursor;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream, StringFormat};
+use sitasia_core::ai::{
+    build_grounded_prompt, chunk_pdf_pages, cosine_similarity, parse_structured_summary_text,
+    rank_relevant_chunks, rank_semantic_candidates_bm25, rank_semantic_candidates_with_embeddings,
+    validate_ai_endpoint_url, AiProvider, SemanticCandidate,
+};
 use sitasia_core::citation::{
     format_citations, list_builtin_styles, CitationFormat, StyleSource,
 };
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateReason};
 use sitasia_core::lookup::arxiv::parse_arxiv_atom;
+use sitasia_core::lookup::citation_graph::{
+    build_citation_graph, parse_openalex_source_metrics, parse_openalex_work_summary,
+    parse_openalex_works_list,
+};
 use sitasia_core::lookup::crossref::parse_crossref_json;
+use sitasia_core::lookup::open_access::{
+    arxiv_pdf_candidate, parse_openalex_oa_json, parse_unpaywall_json, validate_oa_pdf_url,
+};
 use sitasia_core::lookup::openlibrary::parse_openlibrary_json;
 use sitasia_core::lookup::pubmed::parse_pubmed_json;
+use sitasia_core::lookup::retraction::{
+    apply_retraction_to_extra, parse_crossref_retraction_json, parse_openalex_retraction_json,
+};
 use sitasia_core::lookup::{detect_identifier, Identifier};
 use sitasia_core::models::{
-    generate_citation_key, normalize_doi, Author, ItemDraft, ItemType,
+    format_pdf_filename, generate_citation_key, generate_citation_key_with_template,
+    normalize_doi, Annotation, AnnotationType, Author, ItemDraft, ItemType, Note,
+    DEFAULT_CITATION_KEY_TEMPLATE, DEFAULT_PDF_FILENAME_TEMPLATE,
 };
 use sitasia_core::parsers::bibtex::{export_bibtex, parse_bibtex};
 use sitasia_core::parsers::csl_json::{export_csl_json, parse_csl_json};
+use sitasia_core::parsers::endnote_xml::{export_endnote_xml, parse_endnote_xml};
+use sitasia_core::parsers::obsidian::render_obsidian_note_markdown;
 use sitasia_core::parsers::ris::{export_ris, parse_ris};
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes, sha256_reader};
@@ -683,4 +702,514 @@ fn duplicate_detection_and_merge() {
         ),
         "vaswani2017attention"
     );
+}
+
+#[test]
+fn endnote_xml_parse_export_roundtrip() {
+    let sample = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xml>
+  <records>
+    <record>
+      <ref-type name="Journal Article">17</ref-type>
+      <contributors>
+        <authors>
+          <author>LeCun, Yann</author>
+          <author>Yoshua Bengio</author>
+        </authors>
+      </contributors>
+      <titles>
+        <title>Deep learning &amp; neural nets</title>
+        <secondary-title>Nature</secondary-title>
+      </titles>
+      <dates>
+        <year>2015</year>
+      </dates>
+      <volume>521</volume>
+      <number>7553</number>
+      <pages>436-444</pages>
+      <electronic-resource-num>https://doi.org/10.1038/nature14539</electronic-resource-num>
+      <abstract>Multi-layer representation learning.</abstract>
+      <keywords>
+        <keyword>deep learning</keyword>
+        <keyword>neural networks</keyword>
+      </keywords>
+      <urls>
+        <related-urls>
+          <url>https://www.nature.com/articles/nature14539</url>
+        </related-urls>
+      </urls>
+      <language>en</language>
+    </record>
+  </records>
+</xml>"#;
+
+    let parsed = parse_endnote_xml(sample).expect("parse endnote xml");
+    assert_eq!(parsed.len(), 1);
+    let item = &parsed[0];
+    assert_eq!(item.item_type, ItemType::ArticleJournal);
+    assert_eq!(item.title, "Deep learning & neural nets");
+    assert_eq!(item.venue.as_deref(), Some("Nature"));
+    assert_eq!(item.year, Some(2015));
+    assert_eq!(item.volume.as_deref(), Some("521"));
+    assert_eq!(item.issue.as_deref(), Some("7553"));
+    assert_eq!(item.pages.as_deref(), Some("436-444"));
+    assert_eq!(item.doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(item.authors.len(), 2);
+    assert_eq!(item.language.as_deref(), Some("en"));
+    assert_eq!(item.extra_json["keywords"][0], "deep learning");
+
+    // Round-trip through generic dispatch
+    let exported = export_references(ReferenceFormat::EndNoteXml, &parsed).expect("export xml");
+    assert!(exported.contains("<secondary-title>Nature</secondary-title>"));
+    let reparsed = parse_references(ReferenceFormat::EndNoteXml, &exported).expect("reparse xml");
+    assert_eq!(reparsed.len(), 1);
+    assert_eq!(reparsed[0].title, item.title);
+    assert_eq!(reparsed[0].doi, item.doi);
+    assert_eq!(reparsed[0].year, item.year);
+
+    // Reject DOCTYPE / ENTITY payloads
+    assert!(parse_endnote_xml("<!DOCTYPE foo><xml></xml>").is_err());
+    assert!(parse_endnote_xml("<!ENTITY xxe 'bad'><xml></xml>").is_err());
+
+    // Direct helper export sanity
+    let direct = export_endnote_xml(&reparsed);
+    assert!(direct.starts_with("<?xml version=\"1.0\""));
+}
+
+#[test]
+fn custom_citation_key_and_pdf_filename_templates() {
+    let authors = vec![
+        Author::person("Vaswani", Some("Ashish".to_string())),
+        Author::person("Shazeer", Some("Noam".to_string())),
+    ];
+    let title = "Attention Is All You Need";
+    let venue = Some("NeurIPS 2017");
+
+    assert_eq!(
+        generate_citation_key_with_template(
+            DEFAULT_CITATION_KEY_TEMPLATE,
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        generate_citation_key(&authors, Some(2017), title)
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            "[auth]_[year]_[shorttitle:cap]",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "Vaswani_2017_Attention"
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            "[auth:upper]-[year]-[venue]",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "VASWANI-2017-neurips"
+    );
+    assert_eq!(
+        generate_citation_key_with_template("[auth2][year]", &authors, Some(2017), title, venue),
+        "VaswaniShazeer2017"
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            DEFAULT_CITATION_KEY_TEMPLATE,
+            &[],
+            None,
+            "On the of a",
+            None
+        ),
+        "anonnduntitled"
+    );
+
+    assert_eq!(
+        format_pdf_filename(
+            DEFAULT_PDF_FILENAME_TEMPLATE,
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "2017_Vaswani_Attention.pdf"
+    );
+    // Strip path traversal and prevent duplicate .pdf.pdf extension
+    assert_eq!(
+        format_pdf_filename(
+            "../{year}/{author}:{shorttitle}.pdf",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "2017_Vaswani_Attention.pdf"
+    );
+}
+
+#[test]
+fn open_access_pdf_parsers_and_ssrf_guard() {
+    let arxiv = arxiv_pdf_candidate("arXiv:1706.03762").expect("arxiv candidate");
+    assert_eq!(arxiv.url, "https://arxiv.org/pdf/1706.03762.pdf");
+    assert_eq!(arxiv.source, "arxiv");
+
+    let arxiv_url =
+        arxiv_pdf_candidate("https://arxiv.org/abs/2303.08774v2").expect("arxiv abs url");
+    assert_eq!(arxiv_url.url, "https://arxiv.org/pdf/2303.08774v2.pdf");
+
+    let openalex_json = r#"{
+        "best_oa_location": {
+            "pdf_url": "https://arxiv.org/pdf/1706.03762.pdf",
+            "version": "submittedVersion",
+            "license": "cc-by"
+        }
+    }"#;
+    let oa = parse_openalex_oa_json(openalex_json).expect("openalex candidate");
+    assert_eq!(oa.source, "openalex");
+    assert_eq!(oa.url, "https://arxiv.org/pdf/1706.03762.pdf");
+    assert_eq!(oa.license.as_deref(), Some("cc-by"));
+
+    let unpaywall_json = r#"{
+        "best_oa_location": null,
+        "oa_locations": [
+            { "url_for_pdf": "https://europepmc.org/articles/PMC12345?pdf=render", "version": "publishedVersion", "license": "cc-by" }
+        ]
+    }"#;
+    let upw = parse_unpaywall_json(unpaywall_json).expect("unpaywall candidate");
+    assert_eq!(upw.source, "unpaywall");
+    assert_eq!(upw.url, "https://europepmc.org/articles/PMC12345?pdf=render");
+
+    // SSRF guard rejects loopback, link-local, private, and non-HTTP schemes
+    assert!(validate_oa_pdf_url("http://127.0.0.1:8080/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://localhost/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://169.254.169.254/latest").is_err());
+    assert!(validate_oa_pdf_url("http://10.0.0.1/x.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://192.168.1.5/x.pdf").is_err());
+    assert!(validate_oa_pdf_url("http://[::1]/a.pdf").is_err());
+    assert!(validate_oa_pdf_url("file:///etc/passwd").is_err());
+    assert!(validate_oa_pdf_url("https://arxiv.org/pdf/1706.03762.pdf").is_ok());
+}
+
+#[test]
+fn retraction_detection_crossref_and_openalex() {
+    let crossref_relation = r#"{
+        "message": {
+            "title": ["Sample Retracted Study"],
+            "DOI": "10.1000/retracted-1",
+            "relation": {
+                "is-retracted-by": [{ "id-type": "doi", "id": "10.1000/notice-1" }]
+            }
+        }
+    }"#;
+    let status = parse_crossref_retraction_json(crossref_relation).expect("parse crossref relation");
+    assert!(status.retracted);
+    assert_eq!(status.notice_doi.as_deref(), Some("10.1000/notice-1"));
+    assert_eq!(status.source, "crossref");
+
+    let draft = parse_crossref_json(crossref_relation).expect("crossref draft flags retraction");
+    assert_eq!(draft.extra_json["retracted"], serde_json::json!(true));
+    assert_eq!(
+        draft.extra_json["retraction_notice_doi"],
+        serde_json::json!("10.1000/notice-1")
+    );
+
+    let crossref_update = r#"{
+        "message": {
+            "title": ["Another Study"],
+            "update-to": [
+                {
+                    "DOI": "10.1000/notice-2",
+                    "type": "retraction",
+                    "label": "Retraction note",
+                    "updated": { "date-parts": [[2024, 5, 10]] }
+                }
+            ]
+        }
+    }"#;
+    let upd_status = parse_crossref_retraction_json(crossref_update).expect("parse crossref update");
+    assert!(upd_status.retracted);
+    assert_eq!(upd_status.notice_doi.as_deref(), Some("10.1000/notice-2"));
+    assert_eq!(upd_status.reason.as_deref(), Some("Retraction note"));
+    assert_eq!(upd_status.updated_at.as_deref(), Some("2024-05-10"));
+
+    let clean_crossref = r#"{ "message": { "title": ["Valid Paper"], "DOI": "10.1000/ok" } }"#;
+    let mut extra = serde_json::json!({ "retracted": true, "retraction_notice_doi": "10.1000/old" });
+    let clean_status = parse_crossref_retraction_json(clean_crossref).expect("parse clean crossref");
+    assert!(!clean_status.retracted);
+    apply_retraction_to_extra(&mut extra, &clean_status);
+    assert_eq!(extra["retracted"], serde_json::json!(false));
+    assert!(extra.get("retraction_notice_doi").is_none());
+
+    let openalex_retracted = r#"{ "id": "https://openalex.org/W1", "is_retracted": true, "updated_date": "2025-01-01" }"#;
+    let oa_status = parse_openalex_retraction_json(openalex_retracted).expect("parse openalex retracted");
+    assert!(oa_status.retracted);
+    assert_eq!(oa_status.source, "openalex");
+
+    let openalex_clean = r#"{ "id": "https://openalex.org/W2", "is_retracted": false }"#;
+    assert!(!parse_openalex_retraction_json(openalex_clean).expect("parse openalex clean").retracted);
+}
+
+#[test]
+fn openalex_citation_graph_and_journal_metrics_parser() {
+    let seed_json: serde_json::Value = serde_json::from_str(
+        r#"{
+            "id": "https://openalex.org/W2626778328",
+            "doi": "https://doi.org/10.48550/arXiv.1706.03762",
+            "display_name": "Attention Is All You Need",
+            "publication_year": 2017,
+            "cited_by_count": 120000,
+            "authorships": [
+                { "author": { "display_name": "Ashish Vaswani" } },
+                { "author": { "display_name": "Noam Shazeer" } }
+            ],
+            "primary_location": { "source": { "display_name": "NeurIPS" } }
+        }"#,
+    )
+    .expect("seed json");
+    let seed = parse_openalex_work_summary(&seed_json, "seed").expect("parse seed");
+    assert_eq!(seed.id, "W2626778328");
+    assert_eq!(seed.doi.as_deref(), Some("10.48550/arxiv.1706.03762"));
+    assert_eq!(seed.year, Some(2017));
+    assert_eq!(seed.venue.as_deref(), Some("NeurIPS"));
+
+    let list_json = r#"{
+        "results": [
+            {
+                "id": "https://openalex.org/W100",
+                "display_name": "BERT",
+                "publication_year": 2018,
+                "cited_by_count": 90000,
+                "authorships": [{ "author": { "display_name": "Jacob Devlin" } }]
+            },
+            {
+                "id": "https://openalex.org/W2626778328",
+                "display_name": "Duplicate Seed"
+            }
+        ]
+    }"#;
+    let citing = parse_openalex_works_list(list_json, "cited_by").expect("parse citing list");
+    assert_eq!(citing.len(), 2);
+
+    let ref_json: serde_json::Value = serde_json::from_str(
+        r#"{ "id": "https://openalex.org/W50", "display_name": "LSTM", "publication_year": 1997, "cited_by_count": 80000 }"#,
+    )
+    .expect("ref json");
+    let ref_node = parse_openalex_work_summary(&ref_json, "reference").expect("parse ref");
+
+    let rel_json: serde_json::Value = serde_json::from_str(
+        r#"{ "id": "https://openalex.org/W200", "display_name": "GPT", "publication_year": 2018, "cited_by_count": 40000 }"#,
+    )
+    .expect("rel json");
+    let rel_node = parse_openalex_work_summary(&rel_json, "related").expect("parse rel");
+
+    let source_json = r#"{
+        "display_name": "Nature",
+        "issn_l": "0028-0836",
+        "cited_by_count": 5000000,
+        "works_count": 100000,
+        "is_oa": false,
+        "is_in_doaj": false,
+        "country_code": "GB",
+        "summary_stats": { "h_index": 1200, "2yr_mean_citedness": 14.5 }
+    }"#;
+    let metrics = parse_openalex_source_metrics(source_json).expect("parse source metrics");
+    assert_eq!(metrics.estimated_quartile.as_deref(), Some("Q1"));
+    assert_eq!(metrics.h_index, Some(1200));
+
+    let graph = build_citation_graph(seed, vec![ref_node], citing, vec![rel_node], Some(metrics));
+    // Seed deduplicated so total nodes = seed + ref + W100 + rel = 4
+    assert_eq!(graph.nodes.len(), 4);
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W2626778328" && e.target == "W50" && e.kind == "cites"));
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W100" && e.target == "W2626778328" && e.kind == "cites"));
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W2626778328" && e.target == "W200" && e.kind == "related"));
+}
+
+#[test]
+fn obsidian_markdown_export_frontmatter_and_highlights() {
+    let draft = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        citation_key: Some("vaswani2017attention".to_string()),
+        title: "Attention Is All You Need".to_string(),
+        abstract_text: Some("We propose the Transformer architecture.".to_string()),
+        authors: vec![Author::person("Vaswani", Some("Ashish".to_string()))],
+        year: Some(2017),
+        venue: Some("NeurIPS".to_string()),
+        doi: Some("10.48550/arxiv.1706.03762".to_string()),
+        extra_json: serde_json::json!({
+            "retracted": false,
+            "slr": { "decision": "include", "sinta_quartile": "Q1" }
+        }),
+        ..Default::default()
+    };
+    let wid = Uuid::now_v7();
+    let item = draft.into_item(wid, None);
+    let now = chrono::Utc::now();
+    let note = Note {
+        id: Uuid::now_v7(),
+        workspace_id: wid,
+        item_id: Some(item.id),
+        title: "Key Idea".to_string(),
+        content_md: "Compare with [[devlin2018bert]] for bidirectional encoders.".to_string(),
+        version: 1,
+        revision: None,
+        created_by: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+    let ann = Annotation {
+        id: Uuid::now_v7(),
+        workspace_id: wid,
+        attachment_id: Uuid::now_v7(),
+        annotation_type: AnnotationType::Highlight,
+        page_number: 3,
+        color_hex: "#facc15".to_string(),
+        position_json: serde_json::json!({}),
+        selected_text: Some("Multi-head attention allows the model to attend.".to_string()),
+        comment: Some("Core mechanism".to_string()),
+        created_by: None,
+        version: 1,
+        revision: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+
+    let md = render_obsidian_note_markdown(&item, &[note], &[ann]);
+    assert!(md.starts_with("---\n"));
+    assert!(md.contains("citation_key: \"vaswani2017attention\""));
+    assert!(md.contains("slr_decision: \"include\""));
+    assert!(md.contains("sinta_quartile: \"Q1\""));
+    assert!(md.contains("[[devlin2018bert]]"));
+    assert!(md.contains("### Page 3"));
+    assert!(md.contains("> Multi-head attention allows the model to attend."));
+    assert!(md.contains("- **Note**: Core mechanism"));
+}
+
+#[test]
+fn ai_chunking_bm25_retrieval_and_grounded_prompt() {
+    let pdf_text = "Introduction to classic recurrent networks and LSTMs.\x0c\
+        The Transformer architecture relies entirely on scaled dot-product multi-head self-attention mechanisms.\x0c\
+        Experiments on WMT 2014 English-to-German translation achieve 28.4 BLEU.";
+
+    let chunks = chunk_pdf_pages(pdf_text, 400);
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(chunks[0].page_number, Some(1));
+    assert_eq!(chunks[1].page_number, Some(2));
+    assert_eq!(chunks[2].page_number, Some(3));
+
+    let ranked = rank_relevant_chunks("multi-head self-attention scaled", &chunks, 2);
+    assert!(!ranked.is_empty());
+    assert_eq!(ranked[0].page_number, Some(2));
+    assert!(ranked[0].score > 0.0);
+
+    let prompt = build_grounded_prompt(
+        "What mechanism replaces recurrence?",
+        "Attention Is All You Need",
+        &ranked,
+    );
+    assert!(prompt.contains("[p. 2]"));
+    assert!(prompt.contains("Attention Is All You Need"));
+
+    // Endpoint SSRF / scheme validation
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://127.0.0.1:11434").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://localhost:11434").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://169.254.169.254/latest").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "file:///etc/passwd").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::OpenaiCompatible, "http://example.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::OpenaiCompatible, "https://api.openai.com").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Gemini, "http://generativelanguage.googleapis.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Gemini, "https://generativelanguage.googleapis.com").is_ok());
+
+    // Structured JSON fenced block + plain text fallback
+    let json_raw = "```json\n{\"problem\":\"Seq2Seq bottleneck\",\"method\":\"Transformer\",\"dataset\":\"WMT14\",\"results\":\"28.4 BLEU\",\"limitations\":\"Quadratic attention\"}\n```";
+    let parsed_json = parse_structured_summary_text(json_raw);
+    assert_eq!(parsed_json.method, "Transformer");
+    assert_eq!(parsed_json.results, "28.4 BLEU");
+    assert!(parsed_json.markdown.contains("**Method**: Transformer"));
+
+    let text_raw = "- **Problem**: Slow RNN training\n- **Method**: Self-attention\n- **Dataset**: WMT-14\n- **Results**: SOTA\n- **Limitations**: Memory usage";
+    let parsed_text = parse_structured_summary_text(text_raw);
+    assert_eq!(parsed_text.problem, "Slow RNN training");
+    assert_eq!(parsed_text.dataset, "WMT-14");
+    assert_eq!(parsed_text.limitations, "Memory usage");
+}
+
+#[test]
+fn semantic_cosine_and_hybrid_ranking() {
+    assert!((cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6);
+    assert!(cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]).abs() < 1e-6);
+    assert_eq!(cosine_similarity(&[1.0], &[1.0, 2.0]), 0.0);
+    assert_eq!(cosine_similarity(&[], &[]), 0.0);
+
+    let c1 = SemanticCandidate {
+        item_id: Uuid::now_v7(),
+        title: "Deep Attention Mechanisms".to_string(),
+        text: "Neural sequence modeling without recurrence.".to_string(),
+    };
+    let c2 = SemanticCandidate {
+        item_id: Uuid::now_v7(),
+        title: "Database Indexing Overview".to_string(),
+        text: "B-trees and inverted search indexes on disk.".to_string(),
+    };
+
+    // Conceptual query with zero exact keyword match still ranks c1 first via cosine vector.
+    let pairs = vec![(c1.clone(), vec![0.99, 0.01]), (c2.clone(), vec![0.05, 0.95])];
+    let hybrid = rank_semantic_candidates_with_embeddings("transformer concept", &[1.0, 0.0], &pairs, 2);
+    assert_eq!(hybrid.len(), 2);
+    assert_eq!(hybrid[0].item_id, c1.item_id);
+    assert_eq!(hybrid[0].mode, "hybrid");
+    assert!(hybrid[0].score > hybrid[1].score);
+
+    let fallback = rank_semantic_candidates_bm25("inverted search", &[c1, c2.clone()], 2);
+    assert_eq!(fallback.len(), 1);
+    assert_eq!(fallback[0].item_id, c2.item_id);
+    assert_eq!(fallback[0].mode, "bm25_fallback");
+}
+
+#[test]
+fn indonesian_csl_presets_format_dkk_and_numeric() {
+    let items = sample_journal_and_conf();
+
+    let id_ad = format_citations(
+        &items,
+        &StyleSource::BuiltIn("indonesia-author-date".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format Indonesia author-date");
+    assert!(
+        id_ad.in_text[0].contains("LeCun") && id_ad.in_text[0].contains("dkk.") && id_ad.in_text[0].contains("2015"),
+        "unexpected Indonesian author-date in-text: {}",
+        id_ad.in_text[0]
+    );
+    assert!(
+        id_ad.bibliography[0].contains("hal.") || id_ad.bibliography[1].contains("hal."),
+        "expected Indonesian 'hal.' term in bibliography: {:?}",
+        id_ad.bibliography
+    );
+
+    let id_num = format_citations(
+        &items,
+        &StyleSource::BuiltIn("indonesia-ieee".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format Indonesia numeric");
+    assert_eq!(id_num.in_text[0], "[1]");
+    assert_eq!(id_num.in_text[1], "[2]");
+    assert!(id_num.bibliography[0].contains("[1]"));
 }

@@ -139,7 +139,7 @@ export interface UpdateItemInput {
   is_trashed?: boolean;
 }
 
-export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson';
+export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson' | 'endnotexml';
 
 export interface ImportResult {
   imported: number;
@@ -213,6 +213,22 @@ export interface UploadAttachmentResponse {
   detected_doi?: string;
   detected_arxiv_id?: string;
   grobid_tei_xml?: string;
+  oa_source?: string;
+  oa_url?: string;
+}
+
+export interface RetractionStatus {
+  retracted: boolean;
+  reason?: string;
+  notice_doi?: string;
+  updated_at?: string;
+  source: string;
+  checked_at: string;
+}
+
+export interface CheckRetractionResponse {
+  item: Item;
+  status: RetractionStatus;
 }
 
 export type AnnotationType = 'highlight' | 'note' | 'area';
@@ -246,6 +262,15 @@ export interface Annotation {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+export interface AnnotationStreamEvent {
+  workspace_id: string;
+  attachment_id: string;
+  event_type: 'created' | 'updated' | 'deleted';
+  annotation?: Annotation;
+  deleted_id?: string;
+  actor_id: string;
 }
 
 export interface Note {
@@ -295,6 +320,7 @@ export interface ListItemsParams {
   is_favorite?: boolean;
   is_read?: boolean;
   is_trashed?: boolean;
+  has_pdf?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -307,4 +333,175 @@ export interface SearchParams {
   year_to?: number;
   limit?: number;
   offset?: number;
+}
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  key_prefix: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface CreateApiKeyResponse {
+  api_key: string;
+  key: ApiKeyInfo;
+}
+
+export interface WorkspaceMember {
+  workspace_id: string;
+  user_id: string;
+  email: string;
+  username: string;
+  display_name: string;
+  role: WorkspaceRole;
+  joined_at: string;
+}
+
+export interface DesktopSettingsSnapshot {
+  watch_folder: string | null;
+  auto_export_bib: string | null;
+  obsidian_vault?: string | null;
+  sync_server_url: string | null;
+  sync_configured: boolean;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  download_url?: string;
+  asset_name?: string;
+  release_notes?: string;
+  published_at?: string;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  server_url: string | null;
+  last_revision: number;
+  pending_outbox: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface SyncReport {
+  pulled: number;
+  pushed: number;
+  conflicts_resolved: number;
+  latest_revision: number;
+}
+
+export interface GraphPaper {
+  id: string;
+  openalex_id: string;
+  doi?: string;
+  title: string;
+  authors: string[];
+  year?: number;
+  venue?: string;
+  cited_by_count: number;
+  relation: 'seed' | 'reference' | 'cited_by' | 'related' | string;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: 'cites' | 'related' | string;
+}
+
+export interface JournalMetrics {
+  source_name?: string;
+  issn?: string;
+  cited_by_count: number;
+  works_count: number;
+  h_index?: number;
+  two_yr_mean_citedness?: number;
+  estimated_quartile?: string;
+  is_oa?: boolean;
+  is_doaj?: boolean;
+  country_code?: string;
+}
+
+export interface CitationGraph {
+  seed: GraphPaper;
+  nodes: GraphPaper[];
+  edges: GraphEdge[];
+  journal_metrics?: JournalMetrics;
+}
+
+export type SlrDecision = 'unscreened' | 'include' | 'exclude' | 'maybe';
+
+export interface SlrRecord {
+  decision: SlrDecision;
+  exclusion_reason?: string;
+  method?: string;
+  dataset?: string;
+  metric?: string;
+  findings?: string;
+  gap?: string;
+  sinta_quartile?: string;
+}
+
+export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini';
+
+export interface AiConfig {
+  provider: AiProvider;
+  base_url?: string;
+  model: string;
+  api_key?: string;
+  embedding_model?: string;
+}
+
+export interface SemanticSearchHit {
+  item_id: string;
+  score: number;
+  mode: string;
+  snippet?: string;
+}
+
+export interface SemanticSearchResponse {
+  query: string;
+  mode: string;
+  hits: SemanticSearchHit[];
+  warning?: string;
+}
+
+export interface ContextChunk {
+  source: string;
+  page_number?: number;
+  text: string;
+  score: number;
+}
+
+export interface AiAnswer {
+  answer: string;
+  citations: ContextChunk[];
+  model: string;
+  provider: AiProvider;
+}
+
+export interface StructuredPaperSummary {
+  problem: string;
+  method: string;
+  dataset: string;
+  results: string;
+  limitations: string;
+  markdown: string;
+}
+
+export interface SmartCollection {
+  id: string;
+  name: string;
+  query?: string;
+  item_type?: ItemType | '';
+  year_from?: number | null;
+  year_to?: number | null;
+  tag_id?: string | null;
+  is_favorite?: boolean;
+  unread_only?: boolean;
+  has_doi?: boolean;
+  has_pdf?: boolean;
 }

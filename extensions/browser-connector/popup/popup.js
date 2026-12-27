@@ -145,7 +145,8 @@ var DEFAULT_SETTINGS = {
   serverUrl: "http://localhost:8080",
   apiKey: "",
   defaultWorkspaceId: "",
-  defaultCollectionId: ""
+  defaultCollectionId: "",
+  autoFetchOaPdf: true
 };
 
 // src/popup.ts
@@ -181,6 +182,7 @@ var groupServer = el("group-server");
 var cfgDesktopUrl = el("cfg-desktop-url");
 var cfgServerUrl = el("cfg-server-url");
 var cfgApiKey = el("cfg-api-key");
+var cfgAutoOa = el("cfg-auto-oa");
 var btnToggleKey = el("btn-toggle-key");
 var settingsBanner = el("settings-banner");
 var btnSaveSettings = el("btn-save-settings");
@@ -236,6 +238,7 @@ function populateSettingsForm(settings) {
   cfgDesktopUrl.value = settings.desktopUrl;
   cfgServerUrl.value = settings.serverUrl;
   cfgApiKey.value = settings.apiKey;
+  cfgAutoOa.checked = settings.autoFetchOaPdf !== false;
   syncModeVisibility(settings.mode);
 }
 function populatePaperForm(paper) {
@@ -497,7 +500,8 @@ saveForm.addEventListener("submit", async (e) => {
       setBanner(saveBanner, "warning", result.error);
     } else {
       const dest = result.target === "desktop" ? "Sitasia Desktop" : "Sitasia Server";
-      setBanner(saveBanner, "success", `Saved to ${dest}.`);
+      const oaNote = result.oaPdfFetched ? " (OA PDF attached)" : "";
+      setBanner(saveBanner, "success", `Saved to ${dest}${oaNote}.`);
     }
   } finally {
     btnSave.disabled = false;
@@ -511,7 +515,8 @@ settingsForm.addEventListener("submit", async (e) => {
     mode: selectedMode(),
     desktopUrl: cfgDesktopUrl.value.trim() || DEFAULT_SETTINGS.desktopUrl,
     serverUrl: cfgServerUrl.value.trim() || DEFAULT_SETTINGS.serverUrl,
-    apiKey: cfgApiKey.value.trim()
+    apiKey: cfgApiKey.value.trim(),
+    autoFetchOaPdf: cfgAutoOa.checked
   };
   if (nextSettings.mode === "server" && !nextSettings.apiKey) {
     setBanner(settingsBanner, "error", "API Key is required for Self-Hosted Server mode.");

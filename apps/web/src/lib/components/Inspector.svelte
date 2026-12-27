@@ -1,23 +1,38 @@
 <script lang="ts">
   import {
+    AlertTriangle,
     Check,
     Copy,
+    Download,
     ExternalLink,
     FileText,
+    Loader2,
+    Network,
     Plus,
+    RefreshCw,
     RotateCcw,
     Save,
+    ShieldAlert,
+    Sparkles,
     Star,
     Trash2,
     Upload,
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
-  import type { Author, ItemType } from '$lib/api/types';
-  import { copyToClipboard, formatFileSize, ITEM_TYPE_OPTIONS } from '$lib/utils/format';
-  import { renderMarkdownWithLatex } from '$lib/utils/markdown';
+  import type { AiAnswer, Author, ItemType, StructuredPaperSummary } from '$lib/api/types';
+  import {
+    copyToClipboard,
+    downloadTextFile,
+    formatAuthorsFull,
+    formatFileSize,
+    generateCitationKeyFromTemplate,
+    getItemSlr,
+    ITEM_TYPE_OPTIONS
+  } from '$lib/utils/format';
+  import { extractWikilinks, renderMarkdownWithLatex } from '$lib/utils/markdown';
 
-  let tab = $state<'info' | 'notes' | 'pdfs'>('info');
+  let tab = $state<'info' | 'notes' | 'pdfs' | 'ai'>('info');
 
   // Editable form state synced with selected item
   let formTitle = $state('');
@@ -48,9 +63,30 @@
   let citeInText = $state('');
   let citeBib = $state('');
   let citeLoading = $state(false);
+  let fetchingOa = $state(false);
+  let checkingRetraction = $state(false);
   let pdfInputEl = $state<HTMLInputElement | null>(null);
 
+  // AI Research Assistant state
+  let aiQuestion = $state('');
+  let aiAsking = $state(false);
+  let aiAnswer = $state<AiAnswer | null>(null);
+  let aiSummarizing = $state(false);
+  let aiSaveAsNote = $state(true);
+  let aiSummary = $state<StructuredPaperSummary | null>(null);
+
   const item = $derived(app.selectedItem);
+  const isRetracted = $derived(item?.extra_json?.retracted === true);
+  const retractionReason = $derived(
+    typeof item?.extra_json?.retraction_reason === 'string'
+      ? item.extra_json.retraction_reason
+      : null
+  );
+  const retractionNoticeDoi = $derived(
+    typeof item?.extra_json?.retraction_notice_doi === 'string'
+      ? item.extra_json.retraction_notice_doi
+      : null
+  );
 
   $effect(() => {
     const current = app.selectedItem;
@@ -70,6 +106,8 @@
       formAbstract = current.abstract_text ?? '';
       formAuthors = current.authors.map((a) => ({ ...a }));
       citeStyle = app.defaultCitationStyle;
+      aiAnswer = null;
+      aiSummary = null;
     }
   });
 
@@ -94,7 +132,71 @@
     }
   });
 
-  const notePreviewHtml = $derived(renderMarkdownWithLatex(noteContent));
+  const notePreviewHtml = $derived(
+    renderMarkdownWithLatex(noteContent, {
+      resolveWikilink: (key) => {
+        const lower = key.toLowerCase();
+        const found = app.items.find((i) => i.citation_key.toLowerCase() === lower);
+        return found
+          ? { label: found.citation_key, exists: true }
+          : { label: key, exists: false };
+      }
+    })
+  );
+
+  const outgoingWikilinks = $derived(extractWikilinks(noteContent));
+
+  const backlinks = $derived.by(() => {
+    const current = item;
+    if (!current) return [];
+    const targetKey = current.citation_key.toLowerCase();
+    return app.workspaceNotes
+      .filter((n) => n.item_id !== current.id)
+      .filter((n) => extractWikilinks(n.content_md).some((k) => k.toLowerCase() === targetKey))
+      .map((n) => ({
+        note: n,
+        sourceItem: n.item_id ? app.itemsById.get(n.item_id) ?? null : null
+      }));
+  });
+
+  function handleNotePreviewClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    const btn = target?.closest('[data-wikilink]') as HTMLElement | null;
+    const key = btn?.getAttribute('data-wikilink');
+    if (key) {
+      void app.selectItemByCitationKey(key);
+    }
+  }
+
+  function exportCurrentItemMarkdown() {
+    if (!item) return;
+    const slr = getItemSlr(item);
+    const lines = [
+      '---',
+      `citation_key: "${item.citation_key.replaceAll('"', '\\"')}"`,
+      `title: "${item.title.replaceAll('"', '\\"')}"`,
+      `authors: "${formatAuthorsFull(item.authors).replaceAll('"', '\\"')}"`,
+      ...(item.year ? [`year: ${item.year}`] : []),
+      ...(item.venue ? [`venue: "${item.venue.replaceAll('"', '\\"')}"`] : []),
+      ...(item.doi ? [`doi: "${item.doi}"`] : []),
+      ...(slr.sinta_quartile ? [`sinta_quartile: "${slr.sinta_quartile}"`] : []),
+      `slr_decision: "${slr.decision}"`,
+      '---',
+      '',
+      `# ${item.title}`,
+      '',
+      ...(item.abstract_text ? ['## Abstract', '', item.abstract_text, ''] : []),
+      ...(app.selectedNotes.length > 0
+        ? [
+            '## Notes',
+            '',
+            ...app.selectedNotes.flatMap((n) => [`### ${n.title}`, '', n.content_md, ''])
+          ]
+        : [])
+    ];
+    downloadTextFile(`${item.citation_key || 'reference'}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+    app.notify(`Exported ${item.citation_key}.md`, 'success');
+  }
 
   async function refreshCitationPreview(itemId: string, style: string) {
     citeLoading = true;
@@ -172,6 +274,7 @@
         content_md: ''
       });
       app.selectedNotes = [created, ...app.selectedNotes];
+      app.workspaceNotes = [created, ...app.workspaceNotes];
       activeNoteId = created.id;
       noteTitle = created.title;
       noteContent = created.content_md;
@@ -188,6 +291,7 @@
         content_md: noteContent
       });
       app.selectedNotes = app.selectedNotes.map((n) => (n.id === updated.id ? updated : n));
+      app.workspaceNotes = app.workspaceNotes.map((n) => (n.id === updated.id ? updated : n));
       app.notify('Note saved', 'success');
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to save note', 'error');
@@ -198,6 +302,7 @@
     if (!app.activeWorkspaceId) return;
     await app.api.deleteNote(app.activeWorkspaceId, id);
     app.selectedNotes = app.selectedNotes.filter((n) => n.id !== id);
+    app.workspaceNotes = app.workspaceNotes.filter((n) => n.id !== id);
     app.notify('Note deleted', 'info');
   }
 
@@ -209,6 +314,125 @@
       await app.uploadPdfFiles(files, item.id);
     }
     input.value = '';
+  }
+
+  async function handleFetchOaPdf() {
+    if (!item || !app.activeWorkspaceId || fetchingOa) return;
+    fetchingOa = true;
+    try {
+      const res = await app.api.fetchOpenAccessPdf(app.activeWorkspaceId, item.id);
+      if (!app.selectedAttachments.some((a) => a.id === res.attachment.id)) {
+        app.selectedAttachments = [res.attachment, ...app.selectedAttachments];
+      }
+      const nextPdfIds = new Set(app.pdfItemIds);
+      nextPdfIds.add(item.id);
+      app.pdfItemIds = nextPdfIds;
+      app.notify(
+        `Downloaded Open Access PDF (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · deduplicated' : ''}`,
+        'success'
+      );
+    } catch (err) {
+      app.notify(
+        err instanceof Error ? err.message : 'No Open Access PDF found for this reference',
+        'error'
+      );
+    } finally {
+      fetchingOa = false;
+    }
+  }
+
+  async function handleCheckRetraction() {
+    if (!item || !app.activeWorkspaceId || !item.doi || checkingRetraction) return;
+    checkingRetraction = true;
+    try {
+      const res = await app.api.checkItemRetraction(app.activeWorkspaceId, item.id);
+      if (res.item.is_trashed) {
+        app.trashItems = app.trashItems.map((i) => (i.id === res.item.id ? res.item : i));
+      } else {
+        app.items = app.items.map((i) => (i.id === res.item.id ? res.item : i));
+      }
+      if (res.status.retracted) {
+        app.notify(
+          `Retraction alert: ${res.status.reason ?? 'marked as retracted'} (${res.status.source})`,
+          'error'
+        );
+      } else {
+        app.notify(`No retraction notice found (${res.status.source})`, 'success');
+      }
+    } catch (err) {
+      app.notify(
+        err instanceof Error ? err.message : 'Failed to check retraction status',
+        'error'
+      );
+    } finally {
+      checkingRetraction = false;
+    }
+  }
+
+  async function handleAiAsk(event: SubmitEvent) {
+    event.preventDefault();
+    if (!item || !app.activeWorkspaceId || !aiQuestion.trim() || aiAsking) return;
+    aiAsking = true;
+    try {
+      aiAnswer = await app.api.askPaperAi(
+        app.activeWorkspaceId,
+        item.id,
+        aiQuestion.trim(),
+        app.aiConfig
+      );
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'AI request failed', 'error');
+    } finally {
+      aiAsking = false;
+    }
+  }
+
+  async function handleAiSummarize() {
+    if (!item || !app.activeWorkspaceId || aiSummarizing) return;
+    aiSummarizing = true;
+    try {
+      const res = await app.api.summarizePaperAi(
+        app.activeWorkspaceId,
+        item.id,
+        app.aiConfig,
+        aiSaveAsNote
+      );
+      aiSummary = res;
+      if (aiSaveAsNote) {
+        const refreshed = await app.api.listNotes(app.activeWorkspaceId, item.id);
+        app.selectedNotes = refreshed;
+        app.workspaceNotes = await app.api.listNotes(app.activeWorkspaceId).catch(() => app.workspaceNotes);
+        app.notify('Structured summary extracted & saved as note', 'success');
+      } else {
+        app.notify('Structured summary extracted', 'success');
+      }
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'AI summary failed', 'error');
+    } finally {
+      aiSummarizing = false;
+    }
+  }
+
+  async function copyAiSummaryToSlr() {
+    if (!item || !aiSummary) return;
+    const currentSlr = getItemSlr(item);
+    try {
+      await app.updateItem(item.id, {
+        extra_json: {
+          ...item.extra_json,
+          slr: {
+            ...currentSlr,
+            method: aiSummary.method,
+            dataset: aiSummary.dataset,
+            findings: aiSummary.results,
+            gap: aiSummary.limitations
+          }
+        }
+      });
+      app.notify('Copied summary fields to SLR Matrix', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to update SLR fields', 'error');
+    }
   }
 
   async function assignCollection(cid: string) {
@@ -274,6 +498,32 @@
         {item.title}
       </h2>
 
+      {#if isRetracted}
+        <div
+          role="alert"
+          class="mt-2.5 flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-800 dark:text-red-200"
+        >
+          <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <p class="font-semibold">Retracted publication</p>
+            {#if retractionReason}
+              <p class="leading-snug opacity-90">{retractionReason}</p>
+            {/if}
+            {#if retractionNoticeDoi}
+              <a
+                href={`https://doi.org/${retractionNoticeDoi}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 font-mono underline hover:opacity-80"
+              >
+                doi:{retractionNoticeDoi}
+                <ExternalLink class="h-2.5 w-2.5" />
+              </a>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
@@ -307,6 +557,33 @@
           Copy cite
         </button>
 
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+          onclick={() => app.openCitationGraph()}
+          title="Explore OpenAlex citation graph & journal metrics"
+        >
+          <Network class="h-3 w-3" />
+          Graph
+        </button>
+
+        {#if item.doi}
+          <button
+            type="button"
+            disabled={checkingRetraction}
+            class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
+            onclick={handleCheckRetraction}
+            title="Check Crossref and OpenAlex for retraction notices"
+          >
+            {#if checkingRetraction}
+              <Loader2 class="h-3 w-3 animate-spin" />
+            {:else}
+              <ShieldAlert class="h-3 w-3" />
+            {/if}
+            Check retraction
+          </button>
+        {/if}
+
         {#if item.is_trashed}
           <button
             type="button"
@@ -337,7 +614,7 @@
       </div>
 
       <!-- Tabs -->
-      <div class="mt-3 grid grid-cols-3 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
+      <div class="mt-3 grid grid-cols-4 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
         <button
           type="button"
           class="rounded-md py-1 transition-colors {tab === 'info'
@@ -364,6 +641,16 @@
           onclick={() => (tab = 'pdfs')}
         >
           PDFs ({app.selectedAttachments.length})
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-md py-1 transition-colors {tab === 'ai'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (tab = 'ai')}
+        >
+          <Sparkles class="h-3 w-3 text-[var(--accent)]" />
+          AI
         </button>
       </div>
     </div>
@@ -480,7 +767,26 @@
             </div>
             <div>
               <label for="ins-key" class="mb-1 block font-medium text-[var(--text-secondary)]">Citation key</label>
-              <input id="ins-key" type="text" bind:value={formKey} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+              <div class="flex gap-1">
+                <input id="ins-key" type="text" bind:value={formKey} class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                <button
+                  type="button"
+                  title="Regenerate citation key from template"
+                  aria-label="Regenerate citation key from template"
+                  class="flex shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+                  onclick={() => {
+                    const parsedYear = formYear.trim() ? Number(formYear) : null;
+                    formKey = generateCitationKeyFromTemplate(app.citationKeyTemplate, {
+                      authors: formAuthors,
+                      year: Number.isFinite(parsedYear) ? parsedYear : null,
+                      title: formTitle,
+                      venue: formVenue || null
+                    });
+                  }}
+                >
+                  <RefreshCw class="h-3 w-3" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -566,15 +872,26 @@
         </form>
       {:else if tab === 'notes'}
         <div class="flex h-full flex-col space-y-3">
-          <div class="flex items-center justify-between">
-            <button
-              type="button"
-              class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
-              onclick={handleCreateNote}
-            >
-              <Plus class="h-3.5 w-3.5" />
-              New note
-            </button>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                onclick={handleCreateNote}
+              >
+                <Plus class="h-3.5 w-3.5" />
+                New note
+              </button>
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                onclick={exportCurrentItemMarkdown}
+                title="Download Obsidian-compatible Markdown note"
+              >
+                <Download class="h-3 w-3" />
+                Export .md
+              </button>
+            </div>
             {#if activeNoteId}
               <div class="flex rounded-md bg-[var(--bg-subtle)] p-0.5 text-[11px]">
                 {#each ['edit', 'split', 'preview'] as mode (mode)}
@@ -645,11 +962,16 @@
                   ></textarea>
                 {/if}
                 {#if noteView === 'preview' || noteView === 'split'}
-                  <div class="sitasia-prose overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3">
+                  <!-- svelte-ignore a11y_click_events_have_key_events -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="sitasia-prose overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3"
+                    onclick={handleNotePreviewClick}
+                  >
                     {#if notePreviewHtml}
                       {@html notePreviewHtml}
                     {:else}
-                      <p class="text-xs text-[var(--text-muted)]">Preview appears here.</p>
+                      <p class="text-xs text-[var(--text-muted)]">Preview appears here. Use [[citation_key]] to link papers.</p>
                     {/if}
                   </div>
                 {/if}
@@ -663,14 +985,58 @@
                 <Save class="h-3.5 w-3.5" />
                 Save note
               </button>
+
+              {#if outgoingWikilinks.length > 0 || backlinks.length > 0}
+                <div class="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px]">
+                  {#if outgoingWikilinks.length > 0}
+                    <div>
+                      <span class="font-semibold text-[var(--text-secondary)]">Linked papers</span>
+                      <div class="mt-1 flex flex-wrap gap-1">
+                        {#each outgoingWikilinks as key (key)}
+                          <button
+                            type="button"
+                            class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)] hover:underline"
+                            onclick={() => app.selectItemByCitationKey(key)}
+                          >
+                            [[{key}]]
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                  {#if backlinks.length > 0}
+                    <div>
+                      <span class="font-semibold text-[var(--text-secondary)]">Backlinks ({backlinks.length})</span>
+                      <ul class="mt-1 space-y-1">
+                        {#each backlinks as bl (bl.note.id)}
+                          <li>
+                            {#if bl.sourceItem}
+                              <button
+                                type="button"
+                                class="text-left text-[var(--accent)] hover:underline"
+                                onclick={() => app.selectItem(bl.sourceItem!.id, { openDrawer: true })}
+                              >
+                                {bl.sourceItem.title}
+                              </button>
+                              <span class="text-[var(--text-muted)]"> · {bl.note.title}</span>
+                            {:else}
+                              <span class="text-[var(--text-secondary)]">{bl.note.title}</span>
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           {/if}
         </div>
-      {:else}
+      {:else if tab === 'pdfs'}
         <!-- PDFs & Quick Citation -->
         <div class="space-y-4">
           <div>
-            <div class="mb-2 flex items-center justify-between">
+            <div class="mb-2 flex items-center justify-between gap-2">
               <h3 class="text-xs font-semibold text-[var(--text-primary)]">Attachments</h3>
               <input
                 bind:this={pdfInputEl}
@@ -680,14 +1046,33 @@
                 class="hidden"
                 onchange={handlePdfUpload}
               />
-              <button
-                type="button"
-                class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                onclick={() => pdfInputEl?.click()}
-              >
-                <Upload class="h-3 w-3" />
-                Attach PDF
-              </button>
+              <div class="flex items-center gap-1.5">
+                {#if item.doi || item.arxiv_id}
+                  <button
+                    type="button"
+                    disabled={fetchingOa}
+                    class="flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15 disabled:opacity-60"
+                    onclick={handleFetchOaPdf}
+                    title="Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall"
+                  >
+                    {#if fetchingOa}
+                      <Loader2 class="h-3 w-3 animate-spin" />
+                      Fetching...
+                    {:else}
+                      <Download class="h-3 w-3" />
+                      Fetch OA PDF
+                    {/if}
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => pdfInputEl?.click()}
+                >
+                  <Upload class="h-3 w-3" />
+                  Attach PDF
+                </button>
+              </div>
             </div>
 
             {#if app.selectedAttachments.length === 0}
@@ -803,6 +1188,137 @@
                   <Copy class="h-3.5 w-3.5" />
                   Copy LaTeX key
                 </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {:else}
+        <!-- AI Research Assistant (Local Ollama / BYOK) -->
+        <div class="space-y-4 text-xs">
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="font-semibold text-[var(--text-primary)]">Structured Summary</h3>
+                <p class="truncate text-[10px] text-[var(--text-muted)]">
+                  Provider: {app.aiConfig.provider} · {app.aiConfig.model}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="shrink-0 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                onclick={() => (app.settingsOpen = true)}
+              >
+                Configure
+              </button>
+            </div>
+
+            <label class="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                bind:checked={aiSaveAsNote}
+                class="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              Save extracted summary as a Markdown note
+            </label>
+
+            <button
+              type="button"
+              disabled={aiSummarizing}
+              class="flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              onclick={handleAiSummarize}
+            >
+              {#if aiSummarizing}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                Extracting summary...
+              {:else}
+                <Sparkles class="h-3.5 w-3.5" />
+                Auto-extract summary
+              {/if}
+            </button>
+
+            {#if aiSummary}
+              <div class="space-y-1.5 border-t border-[var(--border)] pt-2.5 text-[11px] leading-relaxed">
+                <p><strong class="text-[var(--text-primary)]">Problem:</strong> {aiSummary.problem}</p>
+                <p><strong class="text-[var(--text-primary)]">Method:</strong> {aiSummary.method}</p>
+                <p><strong class="text-[var(--text-primary)]">Dataset:</strong> {aiSummary.dataset}</p>
+                <p><strong class="text-[var(--text-primary)]">Results:</strong> {aiSummary.results}</p>
+                <p><strong class="text-[var(--text-primary)]">Limitations:</strong> {aiSummary.limitations}</p>
+                <button
+                  type="button"
+                  class="mt-1 flex w-full items-center justify-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1.5 font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15"
+                  onclick={copyAiSummaryToSlr}
+                >
+                  Copy to SLR Matrix
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3 space-y-2.5">
+            <div>
+              <h3 class="font-semibold text-[var(--text-primary)]">Ask this Paper (Grounded PDF Q&amp;A)</h3>
+              <p class="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                Retrieves relevant passages from the attached PDF, abstract, and notes using BM25 scoring.
+              </p>
+            </div>
+
+            <form onsubmit={handleAiAsk} class="space-y-2">
+              <label for="ai-question" class="sr-only">Question about this paper</label>
+              <textarea
+                id="ai-question"
+                rows="3"
+                required
+                bind:value={aiQuestion}
+                placeholder="e.g. What dataset and evaluation metric were used?"
+                class="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              ></textarea>
+              <button
+                type="submit"
+                disabled={aiAsking}
+                class="flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              >
+                {#if aiAsking}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  Thinking...
+                {:else}
+                  Ask with page citations
+                {/if}
+              </button>
+            </form>
+
+            {#if aiAnswer}
+              <div class="space-y-2 border-t border-[var(--border)] pt-2.5">
+                <div class="sitasia-prose text-xs">
+                  {@html renderMarkdownWithLatex(aiAnswer.answer)}
+                </div>
+                {#if aiAnswer.citations.length > 0}
+                  <div class="space-y-1">
+                    <span class="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Grounded Sources
+                    </span>
+                    <div class="flex flex-wrap gap-1">
+                      {#each aiAnswer.citations as c, idx (`${c.source}-${idx}`)}
+                        {#if c.page_number && app.selectedAttachments.length > 0}
+                          <button
+                            type="button"
+                            class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-text)] hover:underline"
+                            onclick={() => app.openPdfTab(app.selectedAttachments[0], item.title, c.page_number)}
+                            title={c.text.slice(0, 180)}
+                          >
+                            p. {c.page_number}
+                          </button>
+                        {:else}
+                          <span
+                            class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                            title={c.text.slice(0, 180)}
+                          >
+                            {c.source}
+                          </span>
+                        {/if}
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>

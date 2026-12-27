@@ -3,13 +3,17 @@
   import { Loader2 } from 'lucide-svelte';
   import AddIdentifierModal from '$lib/components/AddIdentifierModal.svelte';
   import AuthScreen from '$lib/components/AuthScreen.svelte';
+  import CitationGraphModal from '$lib/components/CitationGraphModal.svelte';
   import CitationModal from '$lib/components/CitationModal.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import ImportExportModal from '$lib/components/ImportExportModal.svelte';
   import Inspector from '$lib/components/Inspector.svelte';
   import NewItemModal from '$lib/components/NewItemModal.svelte';
   import PdfReader from '$lib/components/PdfReader.svelte';
+  import SettingsModal from '$lib/components/SettingsModal.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
+  import SlrMatrixView from '$lib/components/SlrMatrixView.svelte';
+  import SmartCollectionModal from '$lib/components/SmartCollectionModal.svelte';
   import ToastHost from '$lib/components/ToastHost.svelte';
   import TopBar from '$lib/components/TopBar.svelte';
   import VirtualItemList from '$lib/components/VirtualItemList.svelte';
@@ -58,6 +62,8 @@
         <Sidebar />
         <VirtualItemList />
         <Inspector />
+      {:else if app.activeTabId === 'slr'}
+        <SlrMatrixView />
       {:else if app.activePdfTab}
         <PdfReader tab={app.activePdfTab} />
       {/if}
@@ -69,6 +75,9 @@
   <NewItemModal />
   <ImportExportModal />
   <CitationModal />
+  <CitationGraphModal />
+  <SettingsModal />
+  <SmartCollectionModal />
 {/if}
 
 <ToastHost />

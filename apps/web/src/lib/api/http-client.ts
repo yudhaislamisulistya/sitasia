@@ -1,15 +1,22 @@
 import { ApiRequestError, type SitasiaApiClient } from './client';
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
+  AnnotationStreamEvent,
   AnnotationType,
+  ApiKeyInfo,
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
+  CreateApiKeyResponse,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -20,11 +27,15 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
+  StructuredPaperSummary,
   Tag,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
   Workspace,
+  WorkspaceMember,
+  WorkspaceRole,
   WorkspaceType
 } from './types';
 
@@ -229,6 +240,7 @@ export class HttpApiClient implements SitasiaApiClient {
       is_favorite: params.is_favorite,
       is_read: params.is_read,
       is_trashed: params.is_trashed,
+      has_pdf: params.has_pdf,
       limit: params.limit ?? 500,
       offset: params.offset ?? 0
     });
@@ -251,6 +263,13 @@ export class HttpApiClient implements SitasiaApiClient {
       method: 'PATCH',
       body: JSON.stringify(input)
     });
+  }
+
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse> {
+    return this.requestJson<CheckRetractionResponse>(
+      `/workspaces/${wid}/items/${itemId}/check-retraction`,
+      { method: 'POST' }
+    );
   }
 
   deleteItem(wid: string, id: string): Promise<void> {
@@ -292,6 +311,21 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<ItemDraft>('/lookup/identifier', {
       method: 'POST',
       body: JSON.stringify({ identifier })
+    });
+  }
+
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph> {
+    return this.requestJson<CitationGraph>('/lookup/citation-graph', {
+      method: 'POST',
+      body: JSON.stringify({
+        doi: input.doi || undefined,
+        title: input.title || undefined,
+        max_per_group: input.max_per_group ?? 6
+      })
     });
   }
 
@@ -386,6 +420,13 @@ export class HttpApiClient implements SitasiaApiClient {
     );
   }
 
+  fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse> {
+    return this.requestJson<UploadAttachmentResponse>(
+      `/workspaces/${wid}/items/${itemId}/attachments/fetch-oa`,
+      { method: 'POST' }
+    );
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/attachments/${id}`, { method: 'DELETE' });
   }
@@ -442,6 +483,80 @@ export class HttpApiClient implements SitasiaApiClient {
 
   deleteAnnotation(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/annotations/${id}`, { method: 'DELETE' });
+  }
+
+  subscribeAnnotations(
+    wid: string,
+    attachmentId: string,
+    onEvent: (ev: AnnotationStreamEvent) => void,
+    onStatus?: (connected: boolean) => void
+  ): () => void {
+    const controller = new AbortController();
+    let stopped = false;
+
+    const connect = async () => {
+      let retryMs = 1500;
+      while (!stopped) {
+        try {
+          const tokens = this.getTokens();
+          const headers: Record<string, string> = { Accept: 'text/event-stream' };
+          if (tokens?.access_token) {
+            headers['Authorization'] = `Bearer ${tokens.access_token}`;
+          }
+          const resp = await fetch(
+            `${this.baseUrl}/workspaces/${wid}/attachments/${attachmentId}/annotations/stream`,
+            { headers, signal: controller.signal }
+          );
+          if (!resp.ok || !resp.body) {
+            onStatus?.(false);
+            throw new Error(`SSE HTTP ${resp.status}`);
+          }
+          onStatus?.(true);
+          retryMs = 1500;
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (!stopped) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() ?? '';
+            for (const block of blocks) {
+              const dataLines = block
+                .split(/\r?\n/)
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart());
+              if (dataLines.length === 0) continue;
+              const raw = dataLines.join('\n');
+              try {
+                const ev = JSON.parse(raw) as AnnotationStreamEvent;
+                onEvent(ev);
+              } catch {
+                // ignore malformed keep-alive/event frame
+              }
+            }
+          }
+        } catch {
+          if (stopped) break;
+          onStatus?.(false);
+        }
+
+        if (stopped) break;
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        retryMs = Math.min(retryMs * 2, 15000);
+      }
+      onStatus?.(false);
+    };
+
+    void connect();
+
+    return () => {
+      stopped = true;
+      controller.abort();
+      onStatus?.(false);
+    };
   }
 
   exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string> {
@@ -521,5 +636,85 @@ export class HttpApiClient implements SitasiaApiClient {
       offset: params.offset ?? 0
     });
     return this.requestJson<SearchResponse>(`/workspaces/${wid}/search${q}`);
+  }
+
+  // AI Research Assistant
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer> {
+    return this.requestJson<AiAnswer>(`/workspaces/${wid}/items/${itemId}/ai/ask`, {
+      method: 'POST',
+      body: JSON.stringify({ question, config })
+    });
+  }
+
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote = false
+  ): Promise<StructuredPaperSummary> {
+    return this.requestJson<StructuredPaperSummary>(
+      `/workspaces/${wid}/items/${itemId}/ai/summarize`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ config, save_as_note: saveAsNote })
+      }
+    );
+  }
+
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit = 40
+  ): Promise<SemanticSearchResponse> {
+    return this.requestJson<SemanticSearchResponse>(
+      `/workspaces/${wid}/ai/semantic-search`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ query, config, limit })
+      }
+    );
+  }
+
+  // Server API Keys
+  listApiKeys(): Promise<ApiKeyInfo[]> {
+    return this.requestJson<ApiKeyInfo[]>('/auth/api-keys');
+  }
+
+  createApiKey(name: string, expiresInDays?: number): Promise<CreateApiKeyResponse> {
+    return this.requestJson<CreateApiKeyResponse>('/auth/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        expires_in_days: expiresInDays && expiresInDays > 0 ? expiresInDays : null
+      })
+    });
+  }
+
+  deleteApiKey(id: string): Promise<void> {
+    return this.requestJson<void>(`/auth/api-keys/${id}`, { method: 'DELETE' });
+  }
+
+  // Workspace Members
+  listWorkspaceMembers(wid: string): Promise<WorkspaceMember[]> {
+    return this.requestJson<WorkspaceMember[]>(`/workspaces/${wid}/members`);
+  }
+
+  addWorkspaceMember(wid: string, email: string, role: WorkspaceRole): Promise<WorkspaceMember> {
+    return this.requestJson<WorkspaceMember>(`/workspaces/${wid}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role })
+    });
+  }
+
+  removeWorkspaceMember(wid: string, userId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/members/${userId}`, {
+      method: 'DELETE'
+    });
   }
 }

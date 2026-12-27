@@ -1,14 +1,22 @@
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
+  AnnotationStreamEvent,
   AnnotationType,
+  ApiKeyInfo,
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
+  CreateApiKeyResponse,
+  DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -19,11 +27,18 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
+  StructuredPaperSummary,
+  SyncReport,
+  SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
   Workspace,
+  WorkspaceMember,
+  WorkspaceRole,
   WorkspaceType
 } from './types';
 import { HttpApiClient } from './http-client';
@@ -64,6 +79,7 @@ export interface SitasiaApiClient {
   createItem(wid: string, draft: ItemDraft): Promise<Item>;
   getItem(wid: string, id: string): Promise<Item>;
   updateItem(wid: string, id: string, input: UpdateItemInput): Promise<Item>;
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse>;
   deleteItem(wid: string, id: string): Promise<void>;
   importItems(
     wid: string,
@@ -77,6 +93,11 @@ export interface SitasiaApiClient {
 
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph>;
 
   // Collections
   listCollections(wid: string): Promise<Collection[]>;
@@ -104,6 +125,7 @@ export interface SitasiaApiClient {
   // Attachments
   listAttachments(wid: string, itemId: string): Promise<Attachment[]>;
   uploadAttachment(wid: string, itemId: string, file: File): Promise<UploadAttachmentResponse>;
+  fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse>;
   deleteAttachment(wid: string, id: string): Promise<void>;
   fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array>;
 
@@ -133,6 +155,12 @@ export interface SitasiaApiClient {
   ): Promise<Annotation>;
   deleteAnnotation(wid: string, id: string): Promise<void>;
   exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string>;
+  subscribeAnnotations?(
+    wid: string,
+    attachmentId: string,
+    onEvent: (ev: AnnotationStreamEvent) => void,
+    onStatus?: (connected: boolean) => void
+  ): () => void;
 
   // Notes
   listNotes(wid: string, itemId?: string): Promise<Note[]>;
@@ -163,6 +191,44 @@ export interface SitasiaApiClient {
 
   // Search
   search(wid: string, params: SearchParams): Promise<SearchResponse>;
+
+  // AI Research Assistant (Local Ollama / BYOK)
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer>;
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote?: boolean
+  ): Promise<StructuredPaperSummary>;
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit?: number
+  ): Promise<SemanticSearchResponse>;
+
+  // Server API Keys & Members
+  listApiKeys?(): Promise<ApiKeyInfo[]>;
+  createApiKey?(name: string, expiresInDays?: number): Promise<CreateApiKeyResponse>;
+  deleteApiKey?(id: string): Promise<void>;
+  listWorkspaceMembers?(wid: string): Promise<WorkspaceMember[]>;
+  addWorkspaceMember?(wid: string, email: string, role: WorkspaceRole): Promise<WorkspaceMember>;
+  removeWorkspaceMember?(wid: string, userId: string): Promise<void>;
+
+  // Desktop Automation & Sync
+  getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
+  checkForUpdates?(): Promise<UpdateInfo>;
+  configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;
+  configureAutoExportBib?(wid: string, outputPath: string | null): Promise<number>;
+  exportObsidianVault?(wid: string, vaultDir: string): Promise<number>;
+  configureSyncServer?(serverUrl: string, token: string): Promise<void>;
+  triggerSyncNow?(wid: string): Promise<SyncReport>;
+  getSyncStatus?(wid: string): Promise<SyncStatus>;
 }
 
 /** Detect whether the frontend is executing inside the Tauri v2 desktop shell. */

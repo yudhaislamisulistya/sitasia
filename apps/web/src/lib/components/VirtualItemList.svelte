@@ -14,7 +14,7 @@
     X
   } from 'lucide-svelte';
   import { app, type SortField } from '$lib/stores/app.svelte';
-  import { formatAuthorsShort, formatDuplicateReason, formatItemType } from '$lib/utils/format';
+  import { formatAuthorsShort, formatDuplicateReason, formatItemType, getItemSlr } from '$lib/utils/format';
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let dragDepth = $state(0);
@@ -52,6 +52,8 @@
         return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? 'Collection';
       case 'tag':
         return app.tags.find((t) => t.id === app.activeTagId)?.name ?? 'Tag';
+      case 'smart':
+        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? 'Smart Collection';
       default:
         return 'All papers';
     }
@@ -199,6 +201,18 @@
       </div>
 
       <div class="flex shrink-0 items-center gap-1 text-xs">
+        <button
+          type="button"
+          onclick={() => app.toggleSemanticSearch()}
+          title="Toggle Hybrid Semantic Vector Search (Ollama/BYOK embeddings with BM25 fallback)"
+          class="flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors {app.semanticSearchEnabled
+            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+            : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        >
+          <Sparkles class="h-3 w-3" />
+          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : 'Semantic'}</span>
+        </button>
+
         <button
           type="button"
           class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -358,6 +372,19 @@
                   <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                     {formatItemType(items[virtualRow.index].item_type)}
                   </span>
+                  {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      {getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    </span>
+                  {/if}
+                  {#if items[virtualRow.index].extra_json?.retracted === true}
+                    <span
+                      class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
+                      title="This publication has been flagged as retracted"
+                    >
+                      Retracted
+                    </span>
+                  {/if}
                   <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
                     {items[virtualRow.index].citation_key}
                   </span>

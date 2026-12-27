@@ -12,6 +12,9 @@ pub enum CoreError {
     #[error("Failed to parse CSL-JSON: {0}")]
     CslJsonParse(String),
 
+    #[error("Failed to parse EndNote XML: {0}")]
+    EndNoteXmlParse(String),
+
     #[error("Citation style not found: {0}")]
     CitationStyleNotFound(String),
 
@@ -26,6 +29,9 @@ pub enum CoreError {
 
     #[error("Metadata lookup failed: {0}")]
     Lookup(String),
+
+    #[error("AI assistant error: {0}")]
+    Ai(String),
 
     #[error("HTTP request failed: {0}")]
     Http(#[from] reqwest::Error),

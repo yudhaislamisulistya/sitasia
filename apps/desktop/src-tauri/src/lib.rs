@@ -6,6 +6,7 @@ pub mod db;
 pub mod error;
 pub mod state;
 pub mod sync_client;
+pub mod updater;
 pub mod watcher;
 
 use std::path::PathBuf;
@@ -85,12 +86,17 @@ pub fn run() {
             commands::create_item,
             commands::get_item,
             commands::update_item,
+            commands::check_item_retraction,
             commands::delete_item,
             commands::import_items,
             commands::export_items,
             commands::find_duplicates,
             commands::merge_items,
             commands::lookup_identifier,
+            commands::fetch_citation_graph,
+            commands::ai_ask_paper,
+            commands::ai_summarize_paper,
+            commands::ai_semantic_search,
             commands::list_collections,
             commands::create_collection,
             commands::update_collection,
@@ -105,6 +111,7 @@ pub fn run() {
             commands::remove_tag_from_item,
             commands::list_attachments,
             commands::upload_attachment,
+            commands::fetch_open_access_pdf,
             commands::delete_attachment,
             commands::read_attachment_bytes,
             commands::list_annotations,
@@ -120,8 +127,11 @@ pub fn run() {
             commands::upload_custom_csl_style,
             commands::format_citations,
             commands::search_items,
+            commands::get_desktop_settings,
+            commands::check_for_updates,
             commands::configure_watch_folder,
             commands::configure_auto_export_bib,
+            commands::export_obsidian_vault,
             commands::configure_sync_server,
             commands::trigger_sync_now,
             commands::get_sync_status,

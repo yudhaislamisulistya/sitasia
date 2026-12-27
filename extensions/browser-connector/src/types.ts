@@ -51,6 +51,7 @@ export interface ConnectorSettings {
   apiKey: string;
   defaultWorkspaceId: string;
   defaultCollectionId: string;
+  autoFetchOaPdf?: boolean;
 }
 
 export const DEFAULT_SETTINGS: ConnectorSettings = {
@@ -60,6 +61,7 @@ export const DEFAULT_SETTINGS: ConnectorSettings = {
   apiKey: "",
   defaultWorkspaceId: "",
   defaultCollectionId: "",
+  autoFetchOaPdf: true,
 };
 
 export interface TargetWorkspace {
@@ -99,6 +101,7 @@ export interface SaveResult {
   itemId?: string;
   title?: string;
   deduplicated?: boolean;
+  oaPdfFetched?: boolean;
   target: ConnectorMode;
   error?: string;
 }

@@ -361,3 +361,59 @@ fn sync_background_loop_safe_outside_tokio_runtime() {
     .join()
     .expect("spawn_background_loop must not panic outside a Tokio runtime");
 }
+
+#[test]
+fn updater_semver_and_platform_asset_matching() {
+    use sitasia_desktop_lib::updater::{
+        is_newer_version, parse_github_release_json, parse_semver, select_platform_asset,
+    };
+
+    assert_eq!(parse_semver("v0.2.0"), Some((0, 2, 0)));
+    assert_eq!(parse_semver("1.4.3-beta.1"), Some((1, 4, 3)));
+    assert!(is_newer_version("0.1.1", "0.2.0"));
+    assert!(!is_newer_version("0.2.0", "0.1.9"));
+    assert!(!is_newer_version("0.1.1", "0.1.1"));
+
+    let release_json = r#"{
+        "tag_name": "v0.2.0",
+        "html_url": "https://github.com/yudhaislamisulistya/sitasia/releases/tag/v0.2.0",
+        "published_at": "2026-12-27T10:00:00Z",
+        "body": "Sitasia v0.2.0 release notes",
+        "assets": [
+            {
+                "name": "Sitasia_0.2.0_aarch64.dmg",
+                "browser_download_url": "https://github.com/yudhaislamisulistya/sitasia/releases/download/v0.2.0/Sitasia_0.2.0_aarch64.dmg"
+            },
+            {
+                "name": "Sitasia_0.2.0_x64-setup.exe",
+                "browser_download_url": "https://github.com/yudhaislamisulistya/sitasia/releases/download/v0.2.0/Sitasia_0.2.0_x64-setup.exe"
+            },
+            {
+                "name": "Sitasia_0.2.0_amd64.AppImage",
+                "browser_download_url": "https://github.com/yudhaislamisulistya/sitasia/releases/download/v0.2.0/Sitasia_0.2.0_amd64.AppImage"
+            },
+            {
+                "name": "evil.dmg",
+                "browser_download_url": "https://evil.example.com/evil.dmg"
+            }
+        ]
+    }"#;
+
+    let mac = parse_github_release_json(release_json, "0.1.1", "macos", "aarch64").unwrap();
+    assert!(mac.update_available);
+    assert_eq!(mac.latest_version, "0.2.0");
+    assert_eq!(mac.asset_name.as_deref(), Some("Sitasia_0.2.0_aarch64.dmg"));
+
+    let win = parse_github_release_json(release_json, "0.1.1", "windows", "x86_64").unwrap();
+    assert_eq!(win.asset_name.as_deref(), Some("Sitasia_0.2.0_x64-setup.exe"));
+
+    let linux = parse_github_release_json(release_json, "0.1.1", "linux", "x86_64").unwrap();
+    assert_eq!(linux.asset_name.as_deref(), Some("Sitasia_0.2.0_amd64.AppImage"));
+
+    // Untrusted download origin is rejected
+    let evil = vec![serde_json::json!({
+        "name": "Sitasia_9.9.9_aarch64.dmg",
+        "browser_download_url": "https://evil.example.com/Sitasia_9.9.9_aarch64.dmg"
+    })];
+    assert!(select_platform_asset(&evil, "macos", "aarch64").is_none());
+}

@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
+use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     generate_citation_key, normalize_doi, Author, Item, ItemDraft, ItemType, WorkspaceRole,
 };
@@ -112,6 +113,7 @@ pub struct ListItemsQuery {
     pub is_favorite: Option<bool>,
     pub is_read: Option<bool>,
     pub is_trashed: Option<bool>,
+    pub has_pdf: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -153,8 +155,12 @@ async fn list_items(
               SELECT 1 FROM item_tags it
               WHERE it.item_id = i.id AND it.tag_id = $6
           ))
+          AND ($7::boolean IS NULL OR EXISTS (
+              SELECT 1 FROM attachments a
+              WHERE a.item_id = i.id AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+          ) = $7)
         ORDER BY i.updated_at DESC
-        LIMIT $7 OFFSET $8
+        LIMIT $8 OFFSET $9
         "#
     );
 
@@ -165,6 +171,7 @@ async fn list_items(
         .bind(q.is_read)
         .bind(q.collection_id)
         .bind(q.tag_id)
+        .bind(q.has_pdf)
         .bind(limit)
         .bind(offset)
         .fetch_all(&state.pool)
@@ -643,9 +650,14 @@ async fn export_items(
             "application/json; charset=utf-8",
             "sitasia-library.json",
         ),
+        "endnotexml" | "endnote-xml" | "endnote" | "xml" => (
+            ReferenceFormat::EndNoteXml,
+            "application/xml; charset=utf-8",
+            "sitasia-library.xml",
+        ),
         other => {
             return Err(ApiError::bad_request(format!(
-                "Unsupported export format '{other}' (expected bibtex, ris, or csljson)"
+                "Unsupported export format '{other}' (expected bibtex, ris, csljson, or endnotexml)"
             )))
         }
     };
@@ -828,6 +840,58 @@ async fn merge_duplicate_items(
     Ok(Json(merged))
 }
 
+#[derive(Debug, Serialize)]
+pub struct CheckRetractionResponse {
+    pub item: Item,
+    pub status: RetractionStatus,
+}
+
+async fn check_item_retraction(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((wid, id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<CheckRetractionResponse>> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Editor).await?;
+
+    let sql = format!(
+        "SELECT {ITEM_SELECT_COLS} FROM items i WHERE i.id = $1 AND i.workspace_id = $2 AND i.deleted_at IS NULL"
+    );
+    let existing: Item = sqlx::query_as::<_, ItemRow>(&sql)
+        .bind(id)
+        .bind(wid)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Item not found"))?
+        .into();
+
+    let doi = existing
+        .doi
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ApiError::bad_request("Reference has no DOI to check retraction status"))?
+        .to_string();
+
+    let status = state.lookup.check_retraction(&doi).await?;
+
+    let mut tx = state.pool.begin().await?;
+    let lock_sql = format!(
+        "SELECT {ITEM_SELECT_COLS} FROM items i WHERE i.id = $1 AND i.workspace_id = $2 AND i.deleted_at IS NULL FOR UPDATE"
+    );
+    let mut item: Item = sqlx::query_as::<_, ItemRow>(&lock_sql)
+        .bind(id)
+        .bind(wid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Item not found"))?
+        .into();
+
+    apply_retraction_to_extra(&mut item.extra_json, &status);
+    update_item_row_tx(&mut tx, &mut item).await?;
+    tx.commit().await?;
+
+    Ok(Json(CheckRetractionResponse { item, status }))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -841,5 +905,9 @@ pub fn router() -> Router<AppState> {
         .route(
             "/workspaces/{wid}/items/{id}",
             get(get_item).patch(update_item).delete(delete_item),
+        )
+        .route(
+            "/workspaces/{wid}/items/{id}/check-retraction",
+            post(check_item_retraction),
         )
 }

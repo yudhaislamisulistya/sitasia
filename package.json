@@ -1,7 +1,7 @@
 {
   "name": "sitasia",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "packageManager": "pnpm@9.15.4",
   "description": "Open-source, fast, offline-first reference & citation manager",
   "scripts": {

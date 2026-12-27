@@ -7,7 +7,10 @@
     Menu,
     Moon,
     Plus,
+    RefreshCw,
+    Settings,
     Sun,
+    Table2,
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
@@ -51,9 +54,11 @@
         aria-expanded={workspaceMenuOpen}
         aria-label="Switch workspace"
       >
-        <span class="flex h-5 w-5 items-center justify-center rounded bg-[var(--accent)] text-white">
-          <BookOpen class="h-3 w-3" />
-        </span>
+        <img
+          src={app.theme === 'dark' ? '/brand/symbol-dark.svg' : '/brand/symbol-light.svg'}
+          alt="Sitasia"
+          class="h-6 w-6 shrink-0 object-contain"
+        />
         <span class="max-w-[140px] truncate">{app.activeWorkspace?.name ?? 'Sitasia'}</span>
       </button>
 
@@ -142,6 +147,17 @@
         Library
       </button>
 
+      <button
+        type="button"
+        class="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {app.activeTabId === 'slr'
+          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => (app.activeTabId = 'slr')}
+      >
+        <Table2 class="h-3.5 w-3.5" />
+        SLR Matrix
+      </button>
+
       {#each app.openTabs as tab (tab.id)}
         <div
           class="flex max-w-[210px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors {app.activeTabId === tab.id
@@ -194,6 +210,40 @@
       {:else}
         <Moon class="h-4 w-4" />
       {/if}
+    </button>
+
+    {#if app.isTauri && app.availableUpdate?.update_available}
+      <button
+        type="button"
+        class="hidden items-center gap-1 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] hover:bg-[var(--accent)]/15 sm:flex"
+        onclick={() => (app.settingsOpen = true)}
+        title="A new Sitasia Desktop release is available"
+      >
+        Update v{app.availableUpdate.latest_version}
+      </button>
+    {/if}
+
+    {#if app.isTauri}
+      <button
+        type="button"
+        aria-label="Sync with server"
+        title="Sync with self-hosted server"
+        disabled={app.syncing}
+        class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+        onclick={() => app.triggerSync()}
+      >
+        <RefreshCw class="h-4 w-4 {app.syncing ? 'animate-spin' : ''}" />
+      </button>
+    {/if}
+
+    <button
+      type="button"
+      aria-label="Open settings"
+      title="Settings"
+      class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      onclick={() => (app.settingsOpen = true)}
+    >
+      <Settings class="h-4 w-4" />
     </button>
 
     {#if app.user && !app.isTauri}

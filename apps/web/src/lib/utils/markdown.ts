@@ -26,11 +26,36 @@ function sanitizeHtml(html: string): string {
     .replace(/(?:javascript|vbscript):/gi, '');
 }
 
+export interface RenderMarkdownOptions {
+  resolveWikilink?: (key: string) => { label: string; exists: boolean };
+}
+
+/**
+ * Extract unique Obsidian-style `[[citation_key]]` / `[[citation_key|Alias]]`
+ * targets outside fenced and inline code blocks.
+ */
+export function extractWikilinks(source: string): string[] {
+  if (!source.trim()) return [];
+  const stripped = source.replace(/```[\s\S]*?```|`[^`\n]+`/g, '');
+  const found = new Set<string>();
+  const re = /\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(stripped)) !== null) {
+    const key = match[1].trim();
+    if (key) found.add(key);
+  }
+  return Array.from(found);
+}
+
 /**
  * Render Markdown with KaTeX display (`$$...$$`) and inline (`$...$`) LaTeX math,
- * sanitizing user-supplied markup BEFORE restoring trusted KaTeX SVG/HTML fragments.
+ * optional `[[citation_key]]` wikilinks, sanitizing user-supplied markup BEFORE
+ * restoring trusted KaTeX and wikilink fragments.
  */
-export function renderMarkdownWithLatex(source: string): string {
+export function renderMarkdownWithLatex(
+  source: string,
+  options?: RenderMarkdownOptions
+): string {
   if (!source.trim()) return '';
 
   const placeholders: string[] = [];
@@ -40,7 +65,7 @@ export function renderMarkdownWithLatex(source: string): string {
     return token;
   };
 
-  // Preserve fenced code blocks from math replacement
+  // Preserve fenced code blocks from math & wikilink replacement
   const codeProtected = source.replace(/```[\s\S]*?```|`[^`\n]+`/g, (match) => stash(match));
 
   // Display math $$...$$
@@ -66,8 +91,24 @@ export function renderMarkdownWithLatex(source: string): string {
     }
   );
 
+  // Wikilinks [[citation_key]] or [[citation_key|Alias]]
+  const withLinks = withInline.replace(
+    /\[\[([^\]|\n]+)(?:\|([^\]\n]*))?\]\]/g,
+    (_m, rawKey: string, rawAlias?: string) => {
+      const key = rawKey.trim();
+      if (!key) return _m;
+      const resolved = options?.resolveWikilink?.(key);
+      const label = rawAlias?.trim() || resolved?.label || key;
+      const exists = resolved?.exists ?? false;
+      const cls = exists ? 'sitasia-wikilink' : 'sitasia-wikilink sitasia-wikilink-missing';
+      return stash(
+        `<button type="button" class="${cls}" data-wikilink="${escapeHtml(key)}">${escapeHtml(label)}</button>`
+      );
+    }
+  );
+
   // Restore code blocks before Markdown parsing
-  const restoredForMarkdown = withInline.replace(/@@SITASIA_MATH_(\d+)@@/g, (full, idxStr: string) => {
+  const restoredForMarkdown = withLinks.replace(/@@SITASIA_MATH_(\d+)@@/g, (full, idxStr: string) => {
     const value = placeholders[Number(idxStr)];
     if (value && (value.startsWith('```') || value.startsWith('`'))) {
       return value;
@@ -79,7 +120,7 @@ export function renderMarkdownWithLatex(source: string): string {
   const rawHtml = typeof parsed === 'string' ? parsed : '';
 
   // Sanitize user-generated HTML (including user <svg>/<style>/event handlers)
-  // before restoring trusted KaTeX fragments.
+  // before restoring trusted KaTeX and wikilink fragments.
   const cleanHtml = sanitizeHtml(rawHtml);
 
   return cleanHtml.replace(/@@SITASIA_MATH_(\d+)@@/g, (_m, idxStr: string) => {

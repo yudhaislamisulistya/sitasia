@@ -14,6 +14,7 @@ use tower_http::trace::TraceLayer;
 use crate::auth;
 use crate::state::AppState;
 
+pub mod ai;
 pub mod annotations;
 pub mod attachments;
 pub mod citations;
@@ -108,7 +109,8 @@ pub fn build_router(state: AppState) -> Router {
         .merge(notes::router())
         .merge(citations::router())
         .merge(search::router())
-        .merge(sync::router());
+        .merge(sync::router())
+        .merge(ai::router());
 
     let body_limit = state.config.max_upload_bytes.saturating_add(1024 * 1024);
     let cors = build_cors(&state.config.cors_allowed_origins);

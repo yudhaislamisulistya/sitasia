@@ -1,5 +1,6 @@
 import { createApiClient, isTauriRuntime, type SitasiaApiClient } from '$lib/api/client';
 import type {
+  AiConfig,
   Attachment,
   CitationStyle,
   Collection,
@@ -7,12 +8,21 @@ import type {
   Item,
   ItemDraft,
   Note,
+  SmartCollection,
+  SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   User,
   Workspace
 } from '$lib/api/types';
-import { copyToClipboard, formatAuthorsShort } from '$lib/utils/format';
+import {
+  copyToClipboard,
+  DEFAULT_CITATION_KEY_TEMPLATE,
+  DEFAULT_PDF_FILENAME_TEMPLATE,
+  formatAuthorsShort,
+  formatPdfFilenameFromTemplate
+} from '$lib/utils/format';
 
 export type LibraryView =
   | 'all'
@@ -21,7 +31,8 @@ export type LibraryView =
   | 'trash'
   | 'duplicates'
   | 'collection'
-  | 'tag';
+  | 'tag'
+  | 'smart';
 
 export type SortField = 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
@@ -43,6 +54,18 @@ export interface ToastMessage {
 
 const THEME_STORAGE_KEY = 'sitasia.theme';
 const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
+const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
+const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
+const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
+const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
+
+const DEFAULT_AI_CONFIG: AiConfig = {
+  provider: 'ollama',
+  base_url: 'http://127.0.0.1:11434',
+  model: 'llama3.2',
+  api_key: '',
+  embedding_model: 'nomic-embed-text'
+};
 
 export class SitasiaStore {
   readonly api: SitasiaApiClient = createApiClient();
@@ -57,6 +80,10 @@ export class SitasiaStore {
   // Theme & preferences
   theme = $state<ThemeMode>('light');
   defaultCitationStyle = $state<string>('apa');
+  citationKeyTemplate = $state<string>(DEFAULT_CITATION_KEY_TEMPLATE);
+  pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
+  autoRenamePdf = $state<boolean>(false);
+  aiConfig = $state<AiConfig>({ ...DEFAULT_AI_CONFIG });
 
   // Workspace entities
   workspaces = $state<Workspace[]>([]);
@@ -72,7 +99,9 @@ export class SitasiaStore {
     { id: 'vancouver', name: 'Vancouver (NLM)', custom: false },
     { id: 'chicago', name: 'Chicago Author-Date (18th ed.)', custom: false },
     { id: 'harvard', name: 'Harvard (Cite Them Right)', custom: false },
-    { id: 'mla', name: 'MLA', custom: false }
+    { id: 'mla', name: 'MLA', custom: false },
+    { id: 'indonesia-author-date', name: 'Indonesia Author-Date (Skripsi/Tesis — dkk.)', custom: false },
+    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false }
   ]);
 
   // Scoped cache for the currently selected item
@@ -80,14 +109,21 @@ export class SitasiaStore {
   selectedIds = $state<string[]>([]);
   selectedAttachments = $state<Attachment[]>([]);
   selectedNotes = $state<Note[]>([]);
+  workspaceNotes = $state<Note[]>([]);
   inspectorLoading = $state(false);
 
   // Navigation, search & sort
   view = $state<LibraryView>('all');
   activeCollectionId = $state<string | null>(null);
   activeTagId = $state<string | null>(null);
+  activeSmartId = $state<string | null>(null);
+  smartCollections = $state<SmartCollection[]>([]);
+  smartTagItemIds = $state<Record<string, string[]>>({});
+  pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
+  semanticSearchEnabled = $state(false);
+  semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
   searchSourcesById = $state<Record<string, string[]>>({});
   sortBy = $state<SortField>('updated');
@@ -103,8 +139,18 @@ export class SitasiaStore {
   newItemOpen = $state(false);
   importExportOpen = $state(false);
   citationModalOpen = $state(false);
+  citationGraphOpen = $state(false);
+  settingsOpen = $state(false);
+  smartCollectionModalOpen = $state(false);
+  editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
+
+  // Desktop Sync & Updater state
+  syncStatus = $state<SyncStatus | null>(null);
+  syncing = $state(false);
+  availableUpdate = $state<UpdateInfo | null>(null);
+  checkingUpdates = $state(false);
 
   // Toasts
   toasts = $state<ToastMessage[]>([]);
@@ -140,6 +186,11 @@ export class SitasiaStore {
       list = list.filter((i) => !i.is_read);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
+    } else if (this.view === 'smart' && this.activeSmartId) {
+      const rule = this.smartCollections.find((s) => s.id === this.activeSmartId);
+      if (rule) {
+        list = list.filter((i) => this.matchesSmartCollection(i, rule));
+      }
     }
 
     if (this.searchQuery.trim() && this.searchHitIds !== null && this.view !== 'trash') {
@@ -225,6 +276,109 @@ export class SitasiaStore {
     }
   }
 
+  setCitationKeyTemplate(template: string): void {
+    this.citationKeyTemplate = template.trim() || DEFAULT_CITATION_KEY_TEMPLATE;
+    try {
+      localStorage.setItem(CITE_KEY_TPL_STORAGE_KEY, this.citationKeyTemplate);
+    } catch {
+      // ignore
+    }
+  }
+
+  setPdfFilenameTemplate(template: string): void {
+    this.pdfFilenameTemplate = template.trim() || DEFAULT_PDF_FILENAME_TEMPLATE;
+    try {
+      localStorage.setItem(PDF_NAME_TPL_STORAGE_KEY, this.pdfFilenameTemplate);
+    } catch {
+      // ignore
+    }
+  }
+
+  setAutoRenamePdf(enabled: boolean): void {
+    this.autoRenamePdf = enabled;
+    try {
+      localStorage.setItem(AUTO_RENAME_PDF_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }
+
+  setAiConfig(next: AiConfig): void {
+    this.aiConfig = {
+      provider: next.provider,
+      base_url: next.base_url?.trim() || undefined,
+      model: next.model.trim() || 'llama3.2',
+      api_key: next.api_key?.trim() || '',
+      embedding_model: next.embedding_model?.trim() || undefined
+    };
+    try {
+      localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(this.aiConfig));
+    } catch {
+      // ignore
+    }
+  }
+
+  toggleSemanticSearch(): void {
+    this.semanticSearchEnabled = !this.semanticSearchEnabled;
+    if (this.searchQuery.trim()) {
+      this.setSearchQuery(this.searchQuery);
+    }
+    this.notify(
+      this.semanticSearchEnabled
+        ? 'Hybrid Semantic Search enabled (with BM25 fallback)'
+        : 'Switched to instant keyword search (FTS5 / GIN)',
+      'info'
+    );
+  }
+
+  async triggerSync(): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
+    this.syncing = true;
+    try {
+      const report = await this.api.triggerSyncNow(wid);
+      if (this.api.getSyncStatus) {
+        this.syncStatus = await this.api.getSyncStatus(wid);
+      }
+      await this.refreshWorkspaceData();
+      this.notify(
+        `Synced (↓${report.pulled} ↑${report.pushed}${report.conflicts_resolved ? ` · ${report.conflicts_resolved} merged` : ''})`,
+        'success'
+      );
+    } catch (err) {
+      if (this.api.getSyncStatus) {
+        this.syncStatus = await this.api.getSyncStatus(wid).catch(() => this.syncStatus);
+      }
+      this.notify(err instanceof Error ? err.message : 'Sync failed', 'error');
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  async checkForUpdates(silent = false): Promise<UpdateInfo | null> {
+    if (!this.isTauri || !this.api.checkForUpdates || this.checkingUpdates) return null;
+    this.checkingUpdates = true;
+    try {
+      const info = await this.api.checkForUpdates();
+      this.availableUpdate = info;
+      if (!silent) {
+        if (info.update_available) {
+          this.notify(`Update available: Sitasia v${info.latest_version}`, 'info');
+        } else {
+          this.notify(`Sitasia v${info.current_version} is up to date`, 'success');
+        }
+      }
+      return info;
+    } catch (err) {
+      if (!silent) {
+        this.notify(err instanceof Error ? err.message : 'Unable to check updates', 'error');
+      }
+      return null;
+    } finally {
+      this.checkingUpdates = false;
+    }
+  }
+
   async init(): Promise<void> {
     if (typeof document !== 'undefined') {
       this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
@@ -232,6 +386,25 @@ export class SitasiaStore {
     try {
       const savedStyle = localStorage.getItem(STYLE_STORAGE_KEY);
       if (savedStyle) this.defaultCitationStyle = savedStyle;
+      const savedKeyTpl = localStorage.getItem(CITE_KEY_TPL_STORAGE_KEY);
+      if (savedKeyTpl) this.citationKeyTemplate = savedKeyTpl;
+      const savedPdfTpl = localStorage.getItem(PDF_NAME_TPL_STORAGE_KEY);
+      if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
+      const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
+      if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+      if (savedAi) {
+        const parsed = JSON.parse(savedAi) as Partial<AiConfig>;
+        if (parsed.provider && parsed.model) {
+          this.aiConfig = {
+            provider: parsed.provider,
+            base_url: parsed.base_url,
+            model: parsed.model,
+            api_key: parsed.api_key ?? '',
+            embedding_model: parsed.embedding_model
+          };
+        }
+      }
     } catch {
       // ignore
     }
@@ -240,6 +413,7 @@ export class SitasiaStore {
       try {
         this.user = await this.api.me();
         await this.loadWorkspaces();
+        void this.checkForUpdates(true);
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Failed to initialize desktop library', 'error');
       } finally {
@@ -326,11 +500,144 @@ export class SitasiaStore {
     this.notify(`Created workspace "${ws.name}"`, 'success');
   }
 
+  private smartStorageKey(wid: string): string {
+    return `sitasia.smartCollections.${wid}`;
+  }
+
+  private loadSmartCollections(wid: string): void {
+    try {
+      const raw = localStorage.getItem(this.smartStorageKey(wid));
+      this.smartCollections = raw ? (JSON.parse(raw) as SmartCollection[]) : [];
+    } catch {
+      this.smartCollections = [];
+    }
+    void this.refreshSmartTagCaches(wid);
+  }
+
+  private persistSmartCollections(): void {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      localStorage.setItem(this.smartStorageKey(wid), JSON.stringify(this.smartCollections));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private async refreshSmartTagCaches(wid: string): Promise<void> {
+    const tagIds = Array.from(
+      new Set(
+        this.smartCollections
+          .map((s) => s.tag_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    if (tagIds.length === 0) {
+      this.smartTagItemIds = {};
+      return;
+    }
+    const entries = await Promise.all(
+      tagIds.map(async (tid) => {
+        try {
+          const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
+          return [tid, rows.map((r) => r.id)] as const;
+        } catch {
+          return [tid, [] as string[]] as const;
+        }
+      })
+    );
+    this.smartTagItemIds = Object.fromEntries(entries);
+  }
+
+  matchesSmartCollection(item: Item, rule: Omit<SmartCollection, 'id'>): boolean {
+    if (rule.item_type && item.item_type !== rule.item_type) return false;
+    if (rule.year_from != null && (item.year == null || item.year < rule.year_from)) return false;
+    if (rule.year_to != null && (item.year == null || item.year > rule.year_to)) return false;
+    if (rule.is_favorite && !item.is_favorite) return false;
+    if (rule.unread_only && item.is_read) return false;
+    if (rule.has_doi && !item.doi?.trim()) return false;
+    if (rule.has_pdf && !this.pdfItemIds.has(item.id)) return false;
+    if (rule.tag_id) {
+      const taggedIds = this.smartTagItemIds[rule.tag_id];
+      if (!taggedIds || !taggedIds.includes(item.id)) return false;
+    }
+    const q = rule.query?.trim().toLowerCase();
+    if (q) {
+      const hay = `${item.title} ${formatAuthorsShort(item.authors)} ${item.venue ?? ''} ${item.doi ?? ''} ${item.citation_key}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {
+    return this.items.filter((i) => this.matchesSmartCollection(i, rule)).length;
+  }
+
+  openCreateSmartCollection(): void {
+    this.editingSmartCollection = null;
+    this.smartCollectionModalOpen = true;
+  }
+
+  openCitationGraph(): void {
+    if (!this.selectedItem) {
+      this.notify('Select a reference first to explore its citation graph', 'info');
+      return;
+    }
+    this.citationGraphOpen = true;
+  }
+
+  async selectItemByCitationKey(citationKey: string): Promise<boolean> {
+    const target = citationKey.trim().toLowerCase();
+    if (!target) return false;
+    const match = this.items.find((i) => i.citation_key.toLowerCase() === target);
+    if (!match) {
+      this.notify(`No reference found with citation key "${citationKey}"`, 'info');
+      return false;
+    }
+    this.activeTabId = 'library';
+    await this.selectItem(match.id, { openDrawer: true });
+    return true;
+  }
+
+  openEditSmartCollection(rule: SmartCollection): void {
+    this.editingSmartCollection = rule;
+    this.smartCollectionModalOpen = true;
+  }
+
+  async saveSmartCollection(input: Omit<SmartCollection, 'id'>, existingId?: string): Promise<void> {
+    if (existingId) {
+      this.smartCollections = this.smartCollections.map((sc) =>
+        sc.id === existingId ? { ...input, id: existingId } : sc
+      );
+    } else {
+      const id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `smart-${Date.now()}`;
+      this.smartCollections = [...this.smartCollections, { ...input, id }];
+    }
+    this.persistSmartCollections();
+    if (this.activeWorkspaceId) {
+      await this.refreshSmartTagCaches(this.activeWorkspaceId);
+    }
+    this.notify(existingId ? 'Smart collection updated' : 'Smart collection created', 'success');
+  }
+
+  deleteSmartCollection(id: string): void {
+    this.smartCollections = this.smartCollections.filter((sc) => sc.id !== id);
+    this.persistSmartCollections();
+    if (this.view === 'smart' && this.activeSmartId === id) {
+      void this.setView('all');
+    }
+    this.notify('Smart collection deleted', 'info');
+  }
+
   async selectWorkspace(wid: string): Promise<void> {
     this.activeWorkspaceId = wid;
     this.view = 'all';
     this.activeCollectionId = null;
     this.activeTagId = null;
+    this.activeSmartId = null;
     this.scopedItemIds = null;
     this.searchQuery = '';
     this.searchHitIds = null;
@@ -338,6 +645,7 @@ export class SitasiaStore {
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.loadSmartCollections(wid);
     await this.refreshWorkspaceData();
   }
 
@@ -346,13 +654,15 @@ export class SitasiaStore {
     if (!wid) return;
     this.dataLoading = true;
     try {
-      const [items, trash, collections, tags, styles, duplicates] = await Promise.all([
+      const [items, trash, collections, tags, styles, duplicates, allNotes, withPdf] = await Promise.all([
         this.api.listItems(wid, { is_trashed: false, limit: 500 }),
         this.api.listItems(wid, { is_trashed: true, limit: 500 }),
         this.api.listCollections(wid),
         this.api.listTags(wid),
         this.api.listStyles(wid).catch(() => this.citationStyles),
-        this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[])
+        this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[]),
+        this.api.listNotes(wid).catch(() => [] as Note[]),
+        this.api.listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 }).catch(() => [] as Item[])
       ]);
       this.items = items;
       this.trashItems = trash;
@@ -360,6 +670,9 @@ export class SitasiaStore {
       this.tags = tags;
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
+      this.workspaceNotes = allNotes;
+      this.pdfItemIds = new Set(withPdf.map((i) => i.id));
+      await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {
         this.selectedItemId = null;
@@ -381,6 +694,7 @@ export class SitasiaStore {
     this.mobileSidebarOpen = false;
     this.activeCollectionId = view === 'collection' ? (id ?? null) : null;
     this.activeTagId = view === 'tag' ? (id ?? null) : null;
+    this.activeSmartId = view === 'smart' ? (id ?? null) : null;
     this.scopedItemIds = null;
 
     const wid = this.activeWorkspaceId;
@@ -392,6 +706,8 @@ export class SitasiaStore {
     } else if (view === 'tag' && id) {
       const scoped = await this.api.listItems(wid, { tag_id: id, is_trashed: false, limit: 500 });
       this.scopedItemIds = new Set(scoped.map((i) => i.id));
+    } else if (view === 'smart' && id) {
+      await this.refreshSmartTagCaches(wid);
     } else if (view === 'duplicates') {
       this.duplicateCandidates = await this.api.findDuplicates(wid);
     }
@@ -410,24 +726,42 @@ export class SitasiaStore {
       const wid = this.activeWorkspaceId;
       if (!wid) return;
       try {
-        const res = await this.api.search(wid, {
-          q: trimmed,
-          collection_id: this.activeCollectionId ?? undefined,
-          tag_id: this.activeTagId ?? undefined,
-          limit: 200
-        });
-        const hitIds = new Set<string>();
-        const sources: Record<string, string[]> = {};
-        for (const hit of res.hits) {
-          hitIds.add(hit.item.id);
-          sources[hit.item.id] = hit.matched_sources;
+        if (this.semanticSearchEnabled) {
+          this.semanticSearching = true;
+          const res = await this.api.semanticSearch(wid, trimmed, this.aiConfig, 40);
+          const hitIds = new Set<string>();
+          const sources: Record<string, string[]> = {};
+          for (const hit of res.hits) {
+            hitIds.add(hit.item_id);
+            sources[hit.item_id] = [`${hit.mode === 'hybrid' ? 'semantic' : 'bm25'} ${Math.round(hit.score * 100)}%`];
+          }
+          this.searchHitIds = hitIds;
+          this.searchSourcesById = sources;
+          if (res.warning) {
+            this.notify(res.warning, 'info');
+          }
+        } else {
+          const res = await this.api.search(wid, {
+            q: trimmed,
+            collection_id: this.activeCollectionId ?? undefined,
+            tag_id: this.activeTagId ?? undefined,
+            limit: 200
+          });
+          const hitIds = new Set<string>();
+          const sources: Record<string, string[]> = {};
+          for (const hit of res.hits) {
+            hitIds.add(hit.item.id);
+            sources[hit.item.id] = hit.matched_sources;
+          }
+          this.searchHitIds = hitIds;
+          this.searchSourcesById = sources;
         }
-        this.searchHitIds = hitIds;
-        this.searchSourcesById = sources;
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Search failed', 'error');
+      } finally {
+        this.semanticSearching = false;
       }
-    }, 180);
+    }, this.semanticSearchEnabled ? 350 : 180);
   }
 
   async selectItem(itemId: string | null, opts: { multi?: boolean; openDrawer?: boolean } = {}): Promise<void> {
@@ -551,7 +885,25 @@ export class SitasiaStore {
           }
         }
 
-        const res = await this.api.uploadAttachment(wid, itemId, file);
+        const targetItem = targetItemId ? this.itemsById.get(targetItemId) : undefined;
+        const uploadFile =
+          this.autoRenamePdf && targetItem
+            ? new File(
+                [file],
+                formatPdfFilenameFromTemplate(this.pdfFilenameTemplate, {
+                  authors: targetItem.authors,
+                  year: targetItem.year,
+                  title: targetItem.title,
+                  venue: targetItem.venue
+                }),
+                { type: file.type || 'application/pdf' }
+              )
+            : file;
+
+        const res = await this.api.uploadAttachment(wid, itemId, uploadFile);
+        const nextPdfIds = new Set(this.pdfItemIds);
+        nextPdfIds.add(itemId);
+        this.pdfItemIds = nextPdfIds;
         if (res.detected_doi && !targetItemId) {
           try {
             const enriched = await this.api.lookupIdentifier(res.detected_doi);

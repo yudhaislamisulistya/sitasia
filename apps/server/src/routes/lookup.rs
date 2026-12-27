@@ -2,6 +2,7 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
+use sitasia_core::lookup::citation_graph::CitationGraph;
 use sitasia_core::models::ItemDraft;
 
 use crate::error::{ApiError, ApiResult};
@@ -26,6 +27,38 @@ async fn lookup_identifier(
     Ok(Json(draft))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CitationGraphRequest {
+    pub doi: Option<String>,
+    pub title: Option<String>,
+    pub max_per_group: Option<usize>,
+}
+
+async fn fetch_citation_graph(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Json(req): Json<CitationGraphRequest>,
+) -> ApiResult<Json<CitationGraph>> {
+    let has_doi = req.doi.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let has_title = req.title.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !has_doi && !has_title {
+        return Err(ApiError::bad_request(
+            "Provide a DOI or title to build a citation graph",
+        ));
+    }
+    let graph = state
+        .lookup
+        .fetch_citation_graph(
+            req.doi.as_deref(),
+            req.title.as_deref(),
+            req.max_per_group.unwrap_or(6),
+        )
+        .await?;
+    Ok(Json(graph))
+}
+
 pub fn router() -> Router<AppState> {
-    Router::new().route("/lookup/identifier", post(lookup_identifier))
+    Router::new()
+        .route("/lookup/identifier", post(lookup_identifier))
+        .route("/lookup/citation-graph", post(fetch_citation_graph))
 }
