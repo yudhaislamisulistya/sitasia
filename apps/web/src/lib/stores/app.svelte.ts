@@ -34,7 +34,7 @@ export type LibraryView =
   | 'tag'
   | 'smart';
 
-export type SortField = 'updated' | 'year' | 'title' | 'author';
+export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
 
@@ -127,7 +127,7 @@ export class SitasiaStore {
   semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
   searchSourcesById = $state<Record<string, string[]>>({});
-  sortBy = $state<SortField>('updated');
+  sortBy = $state<SortField>('added');
   sortDir = $state<SortDir>('desc');
 
   // Multi-tab PDF Reader
@@ -227,6 +227,13 @@ export class SitasiaStore {
         list = keyed.map((entry) => entry.item);
         break;
       }
+      case 'added':
+        // ISO-8601 UTC timestamps sort chronologically with direct string comparison.
+        list.sort(
+          (a, b) =>
+            (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) * dir
+        );
+        break;
       case 'updated':
       default:
         // ISO-8601 UTC timestamps sort chronologically with direct string comparison.

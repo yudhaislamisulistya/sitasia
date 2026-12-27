@@ -1,8 +1,10 @@
 <script lang="ts">
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import {
-    ArrowUpDown,
+    ArrowDown,
+    ArrowUp,
     Check,
+    Clock,
     FileUp,
     GitMerge,
     Plus,
@@ -13,8 +15,23 @@
     Upload,
     X
   } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import { app, type SortField } from '$lib/stores/app.svelte';
-  import { formatAuthorsShort, formatDuplicateReason, formatItemType, getItemSlr } from '$lib/utils/format';
+  import {
+    formatAddedDateTime,
+    formatAuthorsShort,
+    formatDuplicateReason,
+    formatItemType,
+    getItemSlr
+  } from '$lib/utils/format';
+
+  const SORT_OPTIONS: { value: SortField; label: string }[] = [
+    { value: 'added', label: 'Added date' },
+    { value: 'updated', label: 'Updated date' },
+    { value: 'year', label: 'Year' },
+    { value: 'title', label: 'Title' },
+    { value: 'author', label: 'Author' }
+  ];
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let dragDepth = $state(0);
@@ -25,7 +42,7 @@
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: 0,
     getScrollElement: () => scrollEl,
-    estimateSize: () => 86,
+    estimateSize: () => 94,
     overscan: 8
   });
 
@@ -33,7 +50,7 @@
     $virtualizer.setOptions({
       count: items.length,
       getScrollElement: () => scrollEl,
-      estimateSize: () => 86,
+      estimateSize: () => 94,
       overscan: 8
     });
   });
@@ -115,13 +132,9 @@
     await app.uploadPdfFiles(files, null);
   }
 
-  function toggleSort(field: SortField) {
-    if (app.sortBy === field) {
-      app.sortDir = app.sortDir === 'asc' ? 'desc' : 'asc';
-    } else {
-      app.sortBy = field;
-      app.sortDir = field === 'title' || field === 'author' ? 'asc' : 'desc';
-    }
+  function setSortField(field: SortField) {
+    app.sortBy = field;
+    app.sortDir = field === 'title' || field === 'author' ? 'asc' : 'desc';
   }
 </script>
 
@@ -194,7 +207,7 @@
           value={app.searchQuery}
           oninput={(e) => app.setSearchQuery((e.currentTarget as HTMLInputElement).value)}
           placeholder="Search title, author, venue, notes, or PDF text..."
-          class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+          class="box-border h-[30px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
         />
         {#if app.searchQuery}
           <button
@@ -213,7 +226,7 @@
           type="button"
           onclick={() => app.toggleSemanticSearch()}
           title="Toggle Hybrid Semantic Vector Search (Ollama/BYOK embeddings with BM25 fallback)"
-          class="flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors {app.semanticSearchEnabled
+          class="box-border flex h-[30px] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors {app.semanticSearchEnabled
             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
             : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
         >
@@ -221,15 +234,28 @@
           <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : 'Semantic'}</span>
         </button>
 
+        <SearchableSelect
+          ariaLabel="Sort references by"
+          size="sm"
+          value={app.sortBy}
+          options={SORT_OPTIONS}
+          searchPlaceholder="Sort field…"
+          class="w-[126px]"
+          onchange={(v) => setSortField(v as SortField)}
+        />
+
         <button
           type="button"
-          class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          onclick={() => toggleSort(app.sortBy === 'year' ? 'updated' : app.sortBy === 'updated' ? 'title' : 'year')}
-          aria-label="Cycle sort field"
+          class="box-border flex h-[30px] w-[30px] items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => (app.sortDir = app.sortDir === 'asc' ? 'desc' : 'asc')}
+          aria-label={app.sortDir === 'asc' ? 'Sort descending' : 'Sort ascending'}
+          title={app.sortDir === 'asc' ? 'Ascending (click for descending)' : 'Descending (click for ascending)'}
         >
-          <ArrowUpDown class="h-3 w-3" />
-          <span class="capitalize">{app.sortBy}</span>
-          <span class="text-[var(--text-muted)]">{app.sortDir === 'asc' ? '↑' : '↓'}</span>
+          {#if app.sortDir === 'asc'}
+            <ArrowUp class="h-3.5 w-3.5" />
+          {:else}
+            <ArrowDown class="h-3.5 w-3.5" />
+          {/if}
         </button>
       </div>
     </div>
@@ -373,6 +399,12 @@
             >
               <div class="flex h-full w-full items-center gap-2 px-3 py-1.5">
                 <div class="flex shrink-0 items-center gap-1.5">
+                  <span
+                    class="w-7 text-right tabular-nums text-[11px] text-[var(--text-muted)]"
+                    title={`Row ${virtualRow.index + 1}`}
+                  >
+                    {virtualRow.index + 1}
+                  </span>
                   <input
                     type="checkbox"
                     aria-label={`Select ${items[virtualRow.index].title}`}
@@ -428,7 +460,7 @@
                     {/if}
                   </div>
 
-                  <div class="mt-1 flex items-center gap-1.5 text-[11px]">
+                  <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                       {formatItemType(items[virtualRow.index].item_type)}
                     </span>
@@ -445,6 +477,10 @@
                         Retracted
                       </span>
                     {/if}
+                    <span class="inline-flex items-center gap-1 tabular-nums text-[10px] text-[var(--text-muted)]" title={`Added at ${items[virtualRow.index].created_at}`}>
+                      <Clock class="h-2.5 w-2.5 shrink-0" />
+                      {formatAddedDateTime(items[virtualRow.index].created_at)}
+                    </span>
                     <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
                       {items[virtualRow.index].citation_key}
                     </span>
