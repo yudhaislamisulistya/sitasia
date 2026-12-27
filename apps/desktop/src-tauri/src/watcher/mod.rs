@@ -149,7 +149,7 @@ impl WatchFolderHandle {
             .map_err(|e| DesktopError::Internal(format!("Failed to watch folder: {e}")))?;
 
         let (stop_tx, mut stop_rx) = tokio_mpsc::channel::<()>(1);
-        tokio::spawn(async move {
+        let fut = async move {
             loop {
                 tokio::select! {
                     _ = stop_rx.recv() => break,
@@ -166,7 +166,12 @@ impl WatchFolderHandle {
                     }
                 }
             }
-        });
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            tauri::async_runtime::spawn(fut);
+        }
 
         Ok(Self {
             _watcher: watcher,

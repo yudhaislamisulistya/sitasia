@@ -166,11 +166,13 @@ impl SyncWorker {
     }
 
     /// Spawn a gentle background sync loop running every `interval_secs`.
+    /// Safe to call from Tauri's synchronous `.setup()` hook (outside a Tokio reactor).
     pub fn spawn_background_loop(&self, interval_secs: u64) {
         let worker = self.clone();
-        tokio::spawn(async move {
+        let fut = async move {
             worker.load_persisted_config().await;
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval_secs.max(30)));
+            let mut ticker =
+                tokio::time::interval(std::time::Duration::from_secs(interval_secs.max(30)));
             loop {
                 ticker.tick().await;
                 let configured = {
@@ -188,6 +190,11 @@ impl SyncWorker {
                     }
                 }
             }
-        });
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(fut);
+        } else {
+            tauri::async_runtime::spawn(fut);
+        }
     }
 }
