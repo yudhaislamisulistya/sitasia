@@ -231,7 +231,10 @@
   <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
     <div class="flex min-w-0 items-center gap-2">
       <h1 class="truncate text-sm font-semibold text-[var(--text-primary)]">{viewTitle}</h1>
-      <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--text-muted)]">
+        {#if app.dataLoading}
+          <Loader2 class="h-3 w-3 animate-spin text-[var(--accent)]" />
+        {/if}
         {app.view === 'duplicates' ? app.duplicateCandidates.length : items.length}
       </span>
     </div>
@@ -334,7 +337,11 @@
   {#if app.view !== 'duplicates'}
     <div class="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-canvas)]/60 px-3.5 py-2">
       <div class="relative flex-1">
-        <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+        {#if app.searching || app.semanticSearching}
+          <Loader2 class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[var(--accent)]" />
+        {:else}
+          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+        {/if}
         <label for="library-search" class="sr-only">Search references, notes, and PDFs</label>
         <input
           id="library-search"
@@ -757,6 +764,23 @@
           {/each}
         </div>
       {/if}
+    </div>
+  {:else if app.dataLoading && items.length === 0}
+    <div class="flex-1 overflow-hidden" role="status" aria-label="Loading references">
+      {#each [0, 1, 2, 3, 4, 5, 6, 7] as idx (idx)}
+        <div class="flex h-[94px] items-center gap-3 border-b border-[var(--border)] px-4">
+          <div class="sitasia-shimmer h-4 w-4 shrink-0 rounded"></div>
+          <div class="min-w-0 flex-1 space-y-2">
+            <div class="sitasia-shimmer h-3.5 w-4/5 rounded"></div>
+            <div class="sitasia-shimmer h-3 w-2/5 rounded"></div>
+            <div class="flex gap-2">
+              <div class="sitasia-shimmer h-4 w-16 rounded"></div>
+              <div class="sitasia-shimmer h-4 w-28 rounded"></div>
+            </div>
+          </div>
+          <div class="sitasia-shimmer h-7 w-14 shrink-0 rounded-md"></div>
+        </div>
+      {/each}
     </div>
   {:else if items.length === 0}
     <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">

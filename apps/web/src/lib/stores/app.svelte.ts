@@ -164,6 +164,7 @@ export class SitasiaStore {
   pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
+  searching = $state(false);
   semanticSearchEnabled = $state(false);
   semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
@@ -996,13 +997,18 @@ export class SitasiaStore {
     if (this.searchTimer) clearTimeout(this.searchTimer);
     const trimmed = query.trim();
     if (!trimmed) {
+      this.searching = false;
       this.searchHitIds = null;
       this.searchSourcesById = {};
       return;
     }
+    this.searching = true;
     this.searchTimer = setTimeout(async () => {
       const wid = this.activeWorkspaceId;
-      if (!wid) return;
+      if (!wid) {
+        this.searching = false;
+        return;
+      }
       try {
         if (this.semanticSearchEnabled) {
           this.semanticSearching = true;
@@ -1037,6 +1043,7 @@ export class SitasiaStore {
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Search failed', 'error');
       } finally {
+        this.searching = false;
         this.semanticSearching = false;
       }
     }, this.semanticSearchEnabled ? 350 : 180);

@@ -674,9 +674,14 @@
   {:else}
     <!-- Header quick actions -->
     <div class="border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3">
-      <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
-        {item.title}
-      </h2>
+      <div class="flex items-start justify-between gap-2">
+        <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
+          {item.title}
+        </h2>
+        {#if app.inspectorLoading}
+          <Loader2 class="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" aria-label="Loading item details" />
+        {/if}
+      </div>
 
       {#if isRetracted}
         <div
@@ -1209,7 +1214,12 @@
             {/if}
           </div>
 
-          {#if app.selectedNotes.length === 0}
+          {#if app.inspectorLoading && app.selectedNotes.length === 0}
+            <div class="space-y-2" role="status" aria-label="Loading notes">
+              <div class="sitasia-shimmer h-8 w-full rounded-md"></div>
+              <div class="sitasia-shimmer h-28 w-full rounded-lg"></div>
+            </div>
+          {:else if app.selectedNotes.length === 0}
             <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
               No notes yet. Supports Markdown, code blocks, and LaTeX math ($E = mc^2$).
             </p>
@@ -1375,7 +1385,12 @@
               </div>
             </div>
 
-            {#if app.selectedAttachments.length === 0}
+            {#if app.inspectorLoading && app.selectedAttachments.length === 0}
+              <div class="space-y-2" role="status" aria-label="Loading attachments">
+                <div class="sitasia-shimmer h-14 w-full rounded-lg"></div>
+                <div class="sitasia-shimmer h-14 w-full rounded-lg"></div>
+              </div>
+            {:else if app.selectedAttachments.length === 0}
               <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
                 No PDFs attached to this reference yet.
               </p>
@@ -1448,7 +1463,10 @@
             </div>
 
             {#if citeLoading}
-              <p class="text-xs text-[var(--text-muted)]">Formatting citation...</p>
+              <div class="space-y-2.5" role="status" aria-label="Formatting citation">
+                <div class="sitasia-shimmer h-16 w-full rounded-lg"></div>
+                <div class="sitasia-shimmer h-20 w-full rounded-lg"></div>
+              </div>
             {:else}
               <div class="space-y-2.5">
                 <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">

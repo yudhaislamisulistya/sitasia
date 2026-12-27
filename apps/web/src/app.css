@@ -169,6 +169,27 @@ body,
   text-decoration: underline dotted;
 }
 
+/* Smooth shimmer skeleton loading animation */
+.sitasia-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    color-mix(in srgb, var(--bg-hover) 85%, var(--bg-surface)) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: sitasia-shimmer-slide 1.25s ease-in-out infinite;
+}
+
+@keyframes sitasia-shimmer-slide {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 /* PDF.js text layer for crisp selection & highlighting */
 .pdf-text-layer {
   position: absolute;
