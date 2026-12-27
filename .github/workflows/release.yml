@@ -23,6 +23,14 @@ on:
         type: string
         required: false
         default: ""
+      macos_arm_runner:
+        description: "macOS runner for Apple Silicon build (use macos-15-intel to cross-compile when ARM64 runners are congested)"
+        type: choice
+        default: "macos-15"
+        options:
+          - macos-15
+          - macos-14
+          - macos-15-intel
 
 jobs:
   prepare-release:
@@ -65,12 +73,14 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PLATFORM: ${{ inputs.platform || 'all' }}
+          MACOS_ARM_RUNNER: ${{ inputs.macos_arm_runner || 'macos-15' }}
         run: |
           node -e '
             const fs = require("node:fs");
+            const macosArmRunner = process.env.MACOS_ARM_RUNNER || "macos-15";
             const all = [
               { os: "windows-latest", target: "x86_64-pc-windows-msvc", bundles: "msi,nsis", artifact_name: "windows-x86_64", group: "windows" },
-              { os: "macos-15", target: "aarch64-apple-darwin", bundles: "dmg", artifact_name: "macos-aarch64", group: "macos" },
+              { os: macosArmRunner, target: "aarch64-apple-darwin", bundles: "dmg", artifact_name: "macos-aarch64", group: "macos" },
               { os: "macos-15-intel", target: "x86_64-apple-darwin", bundles: "dmg", artifact_name: "macos-x86_64", group: "macos" },
               { os: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", bundles: "appimage,deb", artifact_name: "linux-x86_64", group: "linux" },
             ];
