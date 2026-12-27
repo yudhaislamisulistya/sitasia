@@ -185,6 +185,26 @@ async fn cite_search(
 }
 
 #[derive(Debug, Deserialize)]
+struct CiteStylesQuery {
+    workspace_id: Option<Uuid>,
+}
+
+async fn list_cite_styles(
+    State(db): State<DesktopDb>,
+    Query(q): Query<CiteStylesQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = match q.workspace_id {
+        Some(id) => Some(id),
+        None => default_workspace_id(&db).await.ok(),
+    };
+    let styles = db
+        .list_styles(wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::to_value(styles).unwrap_or(json!([]))))
+}
+
+#[derive(Debug, Deserialize)]
 struct CiteFormatRequest {
     workspace_id: Option<Uuid>,
     item_ids: Vec<Uuid>,
@@ -258,6 +278,7 @@ pub fn build_bridge_router(db: DesktopDb) -> Router {
         .route("/workspaces", get(list_workspaces))
         .route("/collections", get(list_collections))
         .route("/connector/save", post(connector_save))
+        .route("/cite/styles", get(list_cite_styles))
         .route("/cite/search", get(cite_search))
         .route("/cite/format", post(cite_format))
         .layer(cors)
