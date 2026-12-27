@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Download, FileSpreadsheet, GitBranch, Search } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import type { Item, SlrDecision, SlrRecord } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
   import {
@@ -302,30 +303,33 @@
               </td>
 
               <td class="px-2 py-2">
-                <select
-                  aria-label={`SLR decision for ${row.item.title}`}
+                <SearchableSelect
+                  ariaLabel={`SLR decision for ${row.item.title}`}
+                  size="sm"
                   value={row.slr.decision}
-                  onchange={(e) => patchSlr(row.item, { decision: (e.currentTarget as HTMLSelectElement).value as SlrDecision })}
-                  class="w-full rounded-md border px-1.5 py-1 text-[11px] font-medium focus:outline-none {decisionSelectClass(row.slr.decision)}"
-                >
-                  <option value="unscreened">Unscreened</option>
-                  <option value="include">Include</option>
-                  <option value="maybe">Maybe</option>
-                  <option value="exclude">Exclude</option>
-                </select>
+                  options={[
+                    { value: 'unscreened', label: 'Unscreened' },
+                    { value: 'include', label: 'Include' },
+                    { value: 'maybe', label: 'Maybe' },
+                    { value: 'exclude', label: 'Exclude' }
+                  ]}
+                  searchPlaceholder="Decision…"
+                  onchange={(v) => patchSlr(row.item, { decision: v as SlrDecision })}
+                />
               </td>
 
               <td class="px-2 py-2">
-                <select
-                  aria-label={`Tier for ${row.item.title}`}
+                <SearchableSelect
+                  ariaLabel={`Tier for ${row.item.title}`}
+                  size="sm"
                   value={row.slr.sinta_quartile ?? ''}
-                  onchange={(e) => patchSlr(row.item, { sinta_quartile: (e.currentTarget as HTMLSelectElement).value })}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-1.5 py-1 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  {#each TIER_OPTIONS as opt (opt)}
-                    <option value={opt}>{opt || '—'}</option>
-                  {/each}
-                </select>
+                  options={TIER_OPTIONS.map((opt) => ({
+                    value: opt,
+                    label: opt || '—'
+                  }))}
+                  searchPlaceholder="Tier…"
+                  onchange={(v) => patchSlr(row.item, { sinta_quartile: v })}
+                />
               </td>
 
               <td class="px-2 py-2">

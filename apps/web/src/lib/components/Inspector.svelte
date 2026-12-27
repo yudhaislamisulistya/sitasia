@@ -20,6 +20,7 @@
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import type { AiAnswer, Author, ItemType, StructuredPaperSummary } from '$lib/api/types';
   import {
     copyToClipboard,
@@ -662,15 +663,14 @@
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
-              <select
+              <SearchableSelect
                 id="ins-type"
-                bind:value={formType}
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                {#each ITEM_TYPE_OPTIONS as opt (opt.value)}
-                  <option value={opt.value}>{opt.label}</option>
-                {/each}
-              </select>
+                ariaLabel="Reference type"
+                value={formType}
+                options={ITEM_TYPE_OPTIONS}
+                searchPlaceholder="Search reference type…"
+                onchange={(v) => (formType = v as ItemType)}
+              />
             </div>
             <div>
               <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
@@ -679,7 +679,7 @@
                 type="number"
                 bind:value={formYear}
                 placeholder="2025"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
           </div>
@@ -827,37 +827,38 @@
           <div class="grid grid-cols-2 gap-2 pt-1">
             <div>
               <label for="ins-add-col" class="mb-1 block font-medium text-[var(--text-secondary)]">Add to collection</label>
-              <select
+              <SearchableSelect
                 id="ins-add-col"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                onchange={(e) => {
-                  const sel = e.currentTarget as HTMLSelectElement;
-                  void assignCollection(sel.value);
-                  sel.value = '';
+                ariaLabel="Add to collection"
+                value=""
+                placeholder="Choose…"
+                options={app.collections.map((col) => ({
+                  value: col.id,
+                  label: col.name
+                }))}
+                searchPlaceholder="Search collection…"
+                onchange={(v) => {
+                  if (v) void assignCollection(v);
                 }}
-              >
-                <option value="">Choose...</option>
-                {#each app.collections as col (col.id)}
-                  <option value={col.id}>{col.name}</option>
-                {/each}
-              </select>
+              />
             </div>
             <div>
               <label for="ins-add-tag" class="mb-1 block font-medium text-[var(--text-secondary)]">Assign tag</label>
-              <select
+              <SearchableSelect
                 id="ins-add-tag"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                onchange={(e) => {
-                  const sel = e.currentTarget as HTMLSelectElement;
-                  void assignTag(sel.value);
-                  sel.value = '';
+                ariaLabel="Assign tag"
+                value=""
+                placeholder="Choose…"
+                options={app.tags.map((tag) => ({
+                  value: tag.id,
+                  label: tag.name,
+                  color: tag.color_hex
+                }))}
+                searchPlaceholder="Search tag…"
+                onchange={(v) => {
+                  if (v) void assignTag(v);
                 }}
-              >
-                <option value="">Choose...</option>
-                {#each app.tags as tag (tag.id)}
-                  <option value={tag.id}>{tag.name}</option>
-                {/each}
-              </select>
+              />
             </div>
           </div>
 
@@ -1123,19 +1124,22 @@
           </div>
 
           <div class="border-t border-[var(--border)] pt-4">
-            <div class="mb-2 flex items-center justify-between">
+            <div class="mb-2 flex items-center justify-between gap-2">
               <h3 class="text-xs font-semibold text-[var(--text-primary)]">Quick citation</h3>
               <label for="quick-cite-style" class="sr-only">Citation style</label>
-              <select
+              <SearchableSelect
                 id="quick-cite-style"
+                ariaLabel="Citation style"
+                size="sm"
                 bind:value={citeStyle}
-                onchange={() => app.setDefaultCitationStyle(citeStyle)}
-                class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                {#each app.citationStyles as s (s.id)}
-                  <option value={s.id}>{s.name}</option>
-                {/each}
-              </select>
+                options={app.citationStyles.map((s) => ({
+                  value: s.id,
+                  label: s.name
+                }))}
+                searchPlaceholder="Search style…"
+                class="w-48"
+                onchange={(v) => app.setDefaultCitationStyle(v)}
+              />
             </div>
 
             {#if citeLoading}

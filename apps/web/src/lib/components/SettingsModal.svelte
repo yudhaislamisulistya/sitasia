@@ -25,6 +25,7 @@
     WorkspaceMember,
     WorkspaceRole
   } from '$lib/api/types';
+  import SearchableSelect from './SearchableSelect.svelte';
   import { app } from '$lib/stores/app.svelte';
   import {
     CITATION_KEY_PRESETS,
@@ -567,28 +568,31 @@
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
                 <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">Appearance</label>
-                <select
+                <SearchableSelect
                   id="cfg-theme"
+                  ariaLabel="Appearance theme"
                   value={app.theme}
-                  onchange={(e) => app.setTheme((e.currentTarget as HTMLSelectElement).value as 'light' | 'dark')}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="light">Light mode</option>
-                  <option value="dark">Dark mode</option>
-                </select>
+                  options={[
+                    { value: 'light', label: 'Light mode' },
+                    { value: 'dark', label: 'Dark mode' }
+                  ]}
+                  searchPlaceholder="Search theme…"
+                  onchange={(v) => app.setTheme(v as 'light' | 'dark')}
+                />
               </div>
               <div>
                 <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">Default Citation Style</label>
-                <select
+                <SearchableSelect
                   id="cfg-style"
+                  ariaLabel="Default citation style"
                   value={app.defaultCitationStyle}
-                  onchange={(e) => app.setDefaultCitationStyle((e.currentTarget as HTMLSelectElement).value)}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  {#each app.citationStyles as style (style.id)}
-                    <option value={style.id}>{style.name}{style.custom ? ' (custom)' : ''}</option>
-                  {/each}
-                </select>
+                  options={app.citationStyles.map((s) => ({
+                    value: s.id,
+                    label: `${s.name}${s.custom ? ' (custom)' : ''}`
+                  }))}
+                  searchPlaceholder="Search citation style…"
+                  onchange={(v) => app.setDefaultCitationStyle(v)}
+                />
               </div>
             </div>
 
@@ -605,27 +609,29 @@
                   Citation key template
                 </label>
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <select
+                  <SearchableSelect
                     id="cfg-key-preset"
+                    ariaLabel="Citation key preset"
                     value={CITATION_KEY_PRESETS.some((p) => p.template === app.citationKeyTemplate) ? app.citationKeyTemplate : ''}
-                    onchange={(e) => {
-                      const v = (e.currentTarget as HTMLSelectElement).value;
+                    options={[
+                      { value: '', label: 'Custom template' },
+                      ...CITATION_KEY_PRESETS.map((preset) => ({
+                        value: preset.template,
+                        label: preset.label
+                      }))
+                    ]}
+                    searchPlaceholder="Search preset…"
+                    onchange={(v) => {
                       if (v) app.setCitationKeyTemplate(v);
                     }}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    <option value="">Custom template</option>
-                    {#each CITATION_KEY_PRESETS as preset (preset.template)}
-                      <option value={preset.template}>{preset.label}</option>
-                    {/each}
-                  </select>
+                  />
                   <input
                     id="cfg-key-tpl"
                     type="text"
                     aria-label="Custom citation key template"
                     value={app.citationKeyTemplate}
                     oninput={(e) => app.setCitationKeyTemplate((e.currentTarget as HTMLInputElement).value)}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>
                 <p class="text-[11px] text-[var(--text-muted)]">
@@ -645,26 +651,27 @@
                   Auto-rename attached PDFs on upload
                 </label>
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <select
-                    aria-label="PDF filename preset"
+                  <SearchableSelect
+                    ariaLabel="PDF filename preset"
                     value={PDF_FILENAME_PRESETS.some((p) => p.template === app.pdfFilenameTemplate) ? app.pdfFilenameTemplate : ''}
-                    onchange={(e) => {
-                      const v = (e.currentTarget as HTMLSelectElement).value;
+                    options={[
+                      { value: '', label: 'Custom template' },
+                      ...PDF_FILENAME_PRESETS.map((preset) => ({
+                        value: preset.template,
+                        label: preset.label
+                      }))
+                    ]}
+                    searchPlaceholder="Search preset…"
+                    onchange={(v) => {
                       if (v) app.setPdfFilenameTemplate(v);
                     }}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    <option value="">Custom template</option>
-                    {#each PDF_FILENAME_PRESETS as preset (preset.template)}
-                      <option value={preset.template}>{preset.label}</option>
-                    {/each}
-                  </select>
+                  />
                   <input
                     type="text"
                     aria-label="Custom PDF filename template"
                     value={app.pdfFilenameTemplate}
                     oninput={(e) => app.setPdfFilenameTemplate((e.currentTarget as HTMLInputElement).value)}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>
                 <p class="text-[11px] text-[var(--text-muted)]">
@@ -727,10 +734,18 @@
 
               <div>
                 <label for="ai-provider" class="mb-1 block font-medium text-[var(--text-secondary)]">Provider</label>
-                <select
+                <SearchableSelect
                   id="ai-provider"
-                  bind:value={aiProvider}
-                  onchange={() => {
+                  ariaLabel="AI Provider"
+                  value={aiProvider}
+                  options={[
+                    { value: 'ollama', label: 'Ollama (Local Offline)' },
+                    { value: 'openai_compatible', label: 'OpenAI-Compatible (OpenAI / LM Studio / vLLM)' },
+                    { value: 'gemini', label: 'Google Gemini (BYOK)' }
+                  ]}
+                  searchPlaceholder="Search provider…"
+                  onchange={(v) => {
+                    aiProvider = v as AiProvider;
                     if (aiProvider === 'ollama') {
                       aiBaseUrl = 'http://127.0.0.1:11434';
                       aiModel = 'llama3.2';
@@ -745,12 +760,7 @@
                       aiEmbeddingModel = 'text-embedding-3-small';
                     }
                   }}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="ollama">Ollama (Local Offline)</option>
-                  <option value="openai_compatible">OpenAI-Compatible (OpenAI / LM Studio / vLLM)</option>
-                  <option value="gemini">Google Gemini (BYOK)</option>
-                </select>
+                />
               </div>
 
               <div class="grid gap-3 sm:grid-cols-2">
@@ -1339,26 +1349,30 @@
               <span>Manage access for <strong class="text-[var(--text-primary)]">{app.activeWorkspace?.name}</strong></span>
             </div>
 
-            <form onsubmit={handleInviteMember} class="flex flex-wrap gap-2">
+            <form onsubmit={handleInviteMember} class="flex flex-wrap items-center gap-2">
               <input
                 type="email"
                 required
                 bind:value={inviteEmail}
                 placeholder="colleague@university.edu"
-                class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
-              <select
-                bind:value={inviteRole}
-                class="rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="viewer">Viewer</option>
-                <option value="editor">Editor</option>
-                <option value="owner">Owner</option>
-              </select>
+              <SearchableSelect
+                ariaLabel="Member role"
+                value={inviteRole}
+                options={[
+                  { value: 'viewer', label: 'Viewer' },
+                  { value: 'editor', label: 'Editor' },
+                  { value: 'owner', label: 'Owner' }
+                ]}
+                searchPlaceholder="Search role…"
+                class="w-32"
+                onchange={(v) => (inviteRole = v as WorkspaceRole)}
+              />
               <button
                 type="submit"
                 disabled={membersBusy}
-                class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                class="box-border flex h-[34px] items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
               >
                 <UserPlus class="h-3.5 w-3.5" />
                 Add

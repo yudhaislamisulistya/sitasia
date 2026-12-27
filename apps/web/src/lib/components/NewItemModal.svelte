@@ -1,5 +1,6 @@
 <script lang="ts">
   import { X } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import type { Author, ItemType } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
   import { ITEM_TYPE_OPTIONS } from '$lib/utils/format';
@@ -90,19 +91,18 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label for="new-item-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
-            <select
+            <SearchableSelect
               id="new-item-type"
-              bind:value={itemType}
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[var(--text-primary)]"
-            >
-              {#each ITEM_TYPE_OPTIONS as opt (opt.value)}
-                <option value={opt.value}>{opt.label}</option>
-              {/each}
-            </select>
+              ariaLabel="Reference type"
+              value={itemType}
+              options={ITEM_TYPE_OPTIONS}
+              searchPlaceholder="Search reference type…"
+              onchange={(v) => (itemType = v as ItemType)}
+            />
           </div>
           <div>
             <label for="new-item-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
-            <input id="new-item-year" type="number" bind:value={year} placeholder="2026" class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 tabular-nums text-[var(--text-primary)]" />
+            <input id="new-item-year" type="number" bind:value={year} placeholder="2026" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
           </div>
         </div>
 

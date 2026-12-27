@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Filter, X } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import type { ItemType, SmartCollection } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
 
@@ -108,34 +109,41 @@
         <div class="grid grid-cols-2 gap-2.5">
           <div>
             <label for="sc-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
-            <select
+            <SearchableSelect
               id="sc-type"
-              bind:value={itemType}
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            >
-              <option value="">Any type</option>
-              <option value="article-journal">Journal Article</option>
-              <option value="paper-conference">Conference Paper</option>
-              <option value="book">Book</option>
-              <option value="chapter">Book Chapter</option>
-              <option value="thesis">Thesis</option>
-              <option value="report">Report</option>
-              <option value="article">Preprint / Article</option>
-              <option value="webpage">Web Page</option>
-            </select>
+              ariaLabel="Reference type filter"
+              value={itemType}
+              options={[
+                { value: '', label: 'Any type' },
+                { value: 'article-journal', label: 'Journal Article' },
+                { value: 'paper-conference', label: 'Conference Paper' },
+                { value: 'book', label: 'Book' },
+                { value: 'chapter', label: 'Book Chapter' },
+                { value: 'thesis', label: 'Thesis' },
+                { value: 'report', label: 'Report' },
+                { value: 'article', label: 'Preprint / Article' },
+                { value: 'webpage', label: 'Web Page' }
+              ]}
+              searchPlaceholder="Search type…"
+              onchange={(v) => (itemType = v as ItemType | '')}
+            />
           </div>
           <div>
             <label for="sc-tag" class="mb-1 block font-medium text-[var(--text-secondary)]">Tag</label>
-            <select
+            <SearchableSelect
               id="sc-tag"
+              ariaLabel="Tag filter"
               bind:value={tagId}
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            >
-              <option value="">Any tag</option>
-              {#each app.tags as tag (tag.id)}
-                <option value={tag.id}>{tag.name}</option>
-              {/each}
-            </select>
+              options={[
+                { value: '', label: 'Any tag' },
+                ...app.tags.map((tag) => ({
+                  value: tag.id,
+                  label: tag.name,
+                  color: tag.color_hex
+                }))
+              ]}
+              searchPlaceholder="Search tag…"
+            />
           </div>
         </div>
 
@@ -149,7 +157,7 @@
               max="2100"
               bind:value={yearFrom}
               placeholder="2022"
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
           <div>
@@ -161,7 +169,7 @@
               max="2100"
               bind:value={yearTo}
               placeholder="2026"
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
         </div>
