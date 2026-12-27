@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    ArrowLeft,
+    Award,
     BookMarked,
     CircleDot,
     Copy,
@@ -10,6 +12,7 @@
     Star,
     Tag as TagIcon,
     Trash2,
+    Users,
     X
   } from 'lucide-svelte';
   import CollectionNode from './CollectionNode.svelte';
@@ -23,6 +26,8 @@
   let addingTag = $state(false);
   let newTagName = $state('');
   let newTagColor = $state(TAG_COLORS[0]);
+  let addingGroup = $state(false);
+  let newGroupName = $state('');
 
   const collectionTree = $derived(buildCollectionTree(app.collections));
   const favoriteCount = $derived(app.items.filter((i) => i.is_favorite).length);
@@ -51,6 +56,19 @@
       addingTag = false;
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to create tag', 'error');
+    }
+  }
+
+  async function handleAddGroup(event: SubmitEvent) {
+    event.preventDefault();
+    const trimmed = newGroupName.trim();
+    if (!trimmed) return;
+    try {
+      await app.createWorkspace(trimmed);
+      newGroupName = '';
+      addingGroup = false;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create group', 'error');
     }
   }
 </script>
@@ -83,6 +101,17 @@
   </div>
 
   <div class="flex-1 overflow-y-auto px-2.5 py-3">
+    {#if app.activeWorkspace?.type === 'group' && app.personalWorkspaces.length > 0}
+      <button
+        type="button"
+        class="mb-2.5 flex w-full items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        onclick={() => app.selectWorkspace(app.personalWorkspaces[0].id)}
+      >
+        <ArrowLeft class="h-3 w-3" />
+        <span class="truncate">Back to {app.personalWorkspaces[0].name}</span>
+      </button>
+    {/if}
+
     <!-- Smart Views -->
     <div class="space-y-0.5">
       <button
@@ -125,6 +154,20 @@
           Unread
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{unreadCount}</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'my-publications'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('my-publications')}
+      >
+        <span class="flex items-center gap-2">
+          <Award class="h-3.5 w-3.5 text-[var(--accent)]" />
+          My Publications
+        </span>
+        <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.myPublicationItems.length}</span>
       </button>
 
       <button
@@ -345,6 +388,80 @@
               >
                 <Trash2 class="h-3 w-3" />
               </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <!-- Group Libraries -->
+    <div class="mt-5">
+      <div class="mb-1 flex items-center justify-between px-2">
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Groups</span>
+        <button
+          type="button"
+          aria-label="Create group library"
+          class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => (addingGroup = !addingGroup)}
+        >
+          <Plus class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {#if addingGroup}
+        <form onsubmit={handleAddGroup} class="mb-2 flex items-center gap-1 px-1">
+          <label for="new-group-name" class="sr-only">Group name</label>
+          <input
+            id="new-group-name"
+            type="text"
+            required
+            bind:value={newGroupName}
+            placeholder="Lab or research group"
+            class="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          <button
+            type="submit"
+            class="rounded bg-[var(--accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+          >
+            Add
+          </button>
+        </form>
+      {/if}
+
+      {#if app.groupWorkspaces.length === 0}
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No groups yet. Create one to share papers with collaborators.</p>
+      {:else}
+        <div class="space-y-0.5">
+          {#each app.groupWorkspaces as group (group.id)}
+            <div
+              class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.activeWorkspaceId === group.id
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+            >
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                onclick={() => app.selectWorkspace(group.id)}
+              >
+                <Users class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span class="truncate">{group.name}</span>
+              </button>
+              {#if !app.isTauri}
+                <button
+                  type="button"
+                  aria-label={`Manage members of ${group.name}`}
+                  title="Manage members"
+                  class="hidden rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] group-hover:block"
+                  onclick={async () => {
+                    if (app.activeWorkspaceId !== group.id) {
+                      await app.selectWorkspace(group.id);
+                    }
+                    app.openSettings('members');
+                  }}
+                >
+                  Members
+                </button>
+              {/if}
             </div>
           {/each}
         </div>

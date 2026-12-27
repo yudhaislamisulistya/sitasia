@@ -20,14 +20,17 @@
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
-  import type { AiAnswer, Author, ItemType, StructuredPaperSummary } from '$lib/api/types';
+  import SearchableSelect from './SearchableSelect.svelte';
+  import type { AiAnswer, Author, ItemDraft, ItemType, StructuredPaperSummary } from '$lib/api/types';
   import {
+    analyzeCitationCompleteness,
     copyToClipboard,
     downloadTextFile,
     formatAuthorsFull,
     formatFileSize,
     generateCitationKeyFromTemplate,
     getItemSlr,
+    getItemTypeFieldSchema,
     ITEM_TYPE_OPTIONS
   } from '$lib/utils/format';
   import { extractWikilinks, renderMarkdownWithLatex } from '$lib/utils/markdown';
@@ -42,15 +45,23 @@
   let formVolume = $state('');
   let formIssue = $state('');
   let formPages = $state('');
+  let formPublisher = $state('');
   let formDoi = $state('');
+  let formIssn = $state('');
   let formArxiv = $state('');
   let formIsbn = $state('');
   let formUrl = $state('');
+  let formDateIssued = $state('');
   let formKey = $state('');
   let formAbstract = $state('');
   let formAuthors = $state<Author[]>([]);
   let newAuthorName = $state('');
   let saving = $state(false);
+  let checkingPdfMeta = $state(false);
+  let checkingPublisherMeta = $state(false);
+  let showAllInfoFields = $state(false);
+
+  const infoSchema = $derived(getItemTypeFieldSchema(formType).fields);
 
   // Notes editor state
   let activeNoteId = $state<string | null>(null);
@@ -98,10 +109,13 @@
       formVolume = current.volume ?? '';
       formIssue = current.issue ?? '';
       formPages = current.pages ?? '';
+      formPublisher = current.publisher ?? '';
       formDoi = current.doi ?? '';
+      formIssn = current.issn ?? '';
       formArxiv = current.arxiv_id ?? '';
       formIsbn = current.isbn ?? '';
       formUrl = current.url ?? '';
+      formDateIssued = current.date_issued ?? '';
       formKey = current.citation_key;
       formAbstract = current.abstract_text ?? '';
       formAuthors = current.authors.map((a) => ({ ...a }));
@@ -236,6 +250,168 @@
     formAuthors = formAuthors.filter((_, i) => i !== index);
   }
 
+  const completeness = $derived(
+    analyzeCitationCompleteness({
+      item_type: formType,
+      title: formTitle,
+      authors: formAuthors,
+      year: formYear.trim() ? Number(formYear) : null,
+      venue: formVenue || null,
+      volume: formVolume || null,
+      issue: formIssue || null,
+      pages: formPages || null,
+      publisher: formPublisher || null,
+      doi: formDoi || null,
+      isbn: formIsbn || null,
+      issn: formIssn || null,
+      arxiv_id: formArxiv || null,
+      url: formUrl || null,
+      abstract_text: formAbstract || null
+    })
+  );
+
+  function focusInfoField(inputId: string) {
+    const el = document.getElementById(inputId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+  }
+
+  function applyDraftToEmptyFormFields(draft: ItemDraft): number {
+    let filled = 0;
+    if (!formTitle.trim() && draft.title?.trim()) {
+      formTitle = draft.title.trim();
+      filled += 1;
+    }
+    if (formAuthors.length === 0 && draft.authors?.length > 0) {
+      formAuthors = draft.authors.map((a) => ({ ...a }));
+      filled += 1;
+    }
+    if (!formYear.trim() && draft.year) {
+      formYear = String(draft.year);
+      filled += 1;
+    }
+    if (!formDateIssued.trim() && draft.date_issued) {
+      formDateIssued = draft.date_issued;
+      filled += 1;
+    }
+    if (!formVenue.trim() && draft.venue) {
+      formVenue = draft.venue;
+      filled += 1;
+    }
+    if (!formVolume.trim() && draft.volume) {
+      formVolume = draft.volume;
+      filled += 1;
+    }
+    if (!formIssue.trim() && draft.issue) {
+      formIssue = draft.issue;
+      filled += 1;
+    }
+    if (!formPages.trim() && draft.pages) {
+      formPages = draft.pages;
+      filled += 1;
+    }
+    if (!formPublisher.trim() && draft.publisher) {
+      formPublisher = draft.publisher;
+      filled += 1;
+    }
+    if (!formDoi.trim() && draft.doi) {
+      formDoi = draft.doi;
+      filled += 1;
+    }
+    if (!formIssn.trim() && draft.issn) {
+      formIssn = draft.issn;
+      filled += 1;
+    }
+    if (!formIsbn.trim() && draft.isbn) {
+      formIsbn = draft.isbn;
+      filled += 1;
+    }
+    if (!formArxiv.trim() && draft.arxiv_id) {
+      formArxiv = draft.arxiv_id;
+      filled += 1;
+    }
+    if (!formUrl.trim() && draft.url) {
+      formUrl = draft.url;
+      filled += 1;
+    }
+    if (!formAbstract.trim() && draft.abstract_text) {
+      formAbstract = draft.abstract_text;
+      filled += 1;
+    }
+    return filled;
+  }
+
+  async function handleCheckPdfMetadata() {
+    if (!item || checkingPdfMeta) return;
+    checkingPdfMeta = true;
+    try {
+      const pdfTexts = app.selectedAttachments
+        .map((a) => a.extracted_text ?? '')
+        .filter((t) => t.trim().length > 0)
+        .join('\n');
+      if (!pdfTexts) {
+        app.notify('No extracted PDF text available. Try Check Publisher instead.', 'info');
+        return;
+      }
+      const doiMatch = pdfTexts.match(/\b(10\.\d{4,9}\/[^\s"'<>\]\}]+)/i);
+      const arxivMatch = pdfTexts.match(/(?:arxiv\s*:\s*|arxiv\.org\/abs\/)(\d{4}\.\d{4,5}(?:v\d+)?)/i);
+      const identifier = doiMatch?.[1] ?? (arxivMatch ? `arxiv:${arxivMatch[1]}` : null);
+      if (!identifier) {
+        app.notify('No DOI or arXiv ID found in PDF text. Try Check Publisher.', 'info');
+        return;
+      }
+      const draft = await app.api.lookupIdentifier(identifier);
+      const filled = applyDraftToEmptyFormFields(draft);
+      if (filled > 0) {
+        app.notify(`Auto-filled ${filled} empty field(s) from PDF (${identifier}) — review & save`, 'success');
+      } else {
+        app.notify(`Checked PDF (${identifier}); no additional empty fields to fill`, 'info');
+      }
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'PDF metadata check failed', 'error');
+    } finally {
+      checkingPdfMeta = false;
+    }
+  }
+
+  async function handleCheckPublisherMetadata() {
+    if (!item || checkingPublisherMeta) return;
+    checkingPublisherMeta = true;
+    try {
+      let draft: ItemDraft | null = null;
+      let source = '';
+      if (formDoi.trim()) {
+        draft = await app.api.lookupIdentifier(formDoi.trim());
+        source = 'DOI / Crossref';
+      } else if (formArxiv.trim()) {
+        draft = await app.api.lookupIdentifier(`arxiv:${formArxiv.trim()}`);
+        source = 'arXiv';
+      } else if (formIsbn.trim()) {
+        draft = await app.api.lookupIdentifier(formIsbn.trim());
+        source = 'OpenLibrary ISBN';
+      } else if (formTitle.trim().length >= 6) {
+        draft = await app.api.lookupByTitle(formTitle.trim());
+        source = 'Crossref title search';
+      }
+      if (!draft) {
+        app.notify('No matching record found at publisher / Crossref', 'info');
+        return;
+      }
+      const filled = applyDraftToEmptyFormFields(draft);
+      if (filled > 0) {
+        app.notify(`Auto-filled ${filled} empty field(s) from ${source} — review & save`, 'success');
+      } else {
+        app.notify(`Checked ${source}; metadata is already populated`, 'info');
+      }
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Publisher metadata check failed', 'error');
+    } finally {
+      checkingPublisherMeta = false;
+    }
+  }
+
   async function saveChanges(event: SubmitEvent) {
     event.preventDefault();
     if (!item) return;
@@ -246,11 +422,14 @@
         item_type: formType,
         authors: formAuthors,
         year: formYear.trim() ? Number(formYear) : null,
+        date_issued: formDateIssued.trim() || null,
         venue: formVenue.trim() || null,
         volume: formVolume.trim() || null,
         issue: formIssue.trim() || null,
         pages: formPages.trim() || null,
+        publisher: formPublisher.trim() || null,
         doi: formDoi.trim() || null,
+        issn: formIssn.trim() || null,
         arxiv_id: formArxiv.trim() || null,
         isbn: formIsbn.trim() || null,
         url: formUrl.trim() || null,
@@ -659,18 +838,93 @@
     <div class="min-h-0 flex-1 overflow-y-auto p-4">
       {#if tab === 'info'}
         <form onsubmit={saveChanges} class="space-y-3 text-xs">
+          <!-- Citation Completeness Advisor -->
+          <div class="rounded-lg border p-3 {completeness.complete
+            ? 'border-emerald-500/35 bg-emerald-500/8'
+            : 'border-amber-500/35 bg-amber-500/8'}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}">
+                {completeness.complete ? 'Citation metadata complete' : 'Complete metadata for cleaner citations'}
+              </span>
+              <span class="tabular-nums text-[11px] font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}">
+                {completeness.score}%
+              </span>
+            </div>
+            <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+              <div
+                class="h-full rounded-full transition-all {completeness.complete ? 'bg-emerald-500' : 'bg-amber-500'}"
+                style={`width: ${completeness.score}%;`}
+              ></div>
+            </div>
+
+            {#if !completeness.complete}
+              <div class="mt-2 flex flex-wrap gap-1">
+                {#each completeness.missingRequired as field (field.key)}
+                  <button
+                    type="button"
+                    title={field.hint}
+                    onclick={() => focusInfoField(field.inputId)}
+                    class="rounded border border-amber-500/45 bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:border-amber-600 dark:text-amber-200"
+                  >
+                    + {field.label} (required)
+                  </button>
+                {/each}
+                {#each completeness.missingRecommended as field (field.key)}
+                  <button
+                    type="button"
+                    title={field.hint}
+                    onclick={() => focusInfoField(field.inputId)}
+                    class="rounded border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                  >
+                    + {field.label}
+                  </button>
+                {/each}
+              </div>
+
+              <div class="mt-2.5 flex flex-wrap gap-1.5">
+                {#if app.selectedAttachments.length > 0}
+                  <button
+                    type="button"
+                    disabled={checkingPdfMeta}
+                    onclick={handleCheckPdfMetadata}
+                    class="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[10.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                  >
+                    {#if checkingPdfMeta}
+                      <Loader2 class="h-3 w-3 animate-spin" />
+                    {:else}
+                      <FileText class="h-3 w-3 text-[var(--accent)]" />
+                    {/if}
+                    Check PDF
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  disabled={checkingPublisherMeta}
+                  onclick={handleCheckPublisherMetadata}
+                  class="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                >
+                  {#if checkingPublisherMeta}
+                    <Loader2 class="h-3 w-3 animate-spin" />
+                  {:else}
+                    <Sparkles class="h-3 w-3" />
+                  {/if}
+                  Check Publisher (Crossref)
+                </button>
+              </div>
+            {/if}
+          </div>
+
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
-              <select
+              <SearchableSelect
                 id="ins-type"
-                bind:value={formType}
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                {#each ITEM_TYPE_OPTIONS as opt (opt.value)}
-                  <option value={opt.value}>{opt.label}</option>
-                {/each}
-              </select>
+                ariaLabel="Reference type"
+                value={formType}
+                options={ITEM_TYPE_OPTIONS}
+                searchPlaceholder="Search reference type…"
+                onchange={(v) => (formType = v as ItemType)}
+              />
             </div>
             <div>
               <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
@@ -679,7 +933,7 @@
                 type="number"
                 bind:value={formYear}
                 placeholder="2025"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
           </div>
@@ -735,45 +989,56 @@
             </div>
           </div>
 
-          <div>
-            <label for="ins-venue" class="mb-1 block font-medium text-[var(--text-secondary)]">Journal / Conference</label>
-            <input
-              id="ins-venue"
-              type="text"
-              bind:value={formVenue}
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
+          {#if showAllInfoFields || infoSchema.venue || formVenue.trim()}
+            <div>
+              <label for="ins-venue" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.venue?.label ?? 'Journal / Conference'}</label>
+              <input
+                id="ins-venue"
+                type="text"
+                bind:value={formVenue}
+                placeholder={infoSchema.venue?.placeholder ?? ''}
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          {/if}
 
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label for="ins-vol" class="mb-1 block font-medium text-[var(--text-secondary)]">Volume</label>
-              <input id="ins-vol" type="text" bind:value={formVolume} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {#if showAllInfoFields || infoSchema.volume || infoSchema.issue || infoSchema.pages || formVolume.trim() || formIssue.trim() || formPages.trim()}
+            <div class="grid grid-cols-3 gap-2">
+              {#if showAllInfoFields || infoSchema.volume || formVolume.trim()}
+                <div>
+                  <label for="ins-vol" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.volume?.label ?? 'Volume'}</label>
+                  <input id="ins-vol" type="text" bind:value={formVolume} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.issue || formIssue.trim()}
+                <div>
+                  <label for="ins-iss" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.issue?.label ?? 'Issue'}</label>
+                  <input id="ins-iss" type="text" bind:value={formIssue} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.pages || formPages.trim()}
+                <div>
+                  <label for="ins-pages" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.pages?.label ?? 'Pages'}</label>
+                  <input id="ins-pages" type="text" bind:value={formPages} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
-            <div>
-              <label for="ins-iss" class="mb-1 block font-medium text-[var(--text-secondary)]">Issue</label>
-              <input id="ins-iss" type="text" bind:value={formIssue} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
-            <div>
-              <label for="ins-pages" class="mb-1 block font-medium text-[var(--text-secondary)]">Pages</label>
-              <input id="ins-pages" type="text" bind:value={formPages} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
-          </div>
+          {/if}
 
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label for="ins-doi" class="mb-1 block font-medium text-[var(--text-secondary)]">DOI</label>
-              <input id="ins-doi" type="text" bind:value={formDoi} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+              <input id="ins-doi" type="text" bind:value={formDoi} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
             </div>
             <div>
               <label for="ins-key" class="mb-1 block font-medium text-[var(--text-secondary)]">Citation key</label>
               <div class="flex gap-1">
-                <input id="ins-key" type="text" bind:value={formKey} class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                <input id="ins-key" type="text" bind:value={formKey} class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
                 <button
                   type="button"
                   title="Regenerate citation key from template"
                   aria-label="Regenerate citation key from template"
-                  class="flex shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+                  class="box-border flex h-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
                   onclick={() => {
                     const parsedYear = formYear.trim() ? Number(formYear) : null;
                     formKey = generateCitationKeyFromTemplate(app.citationKeyTemplate, {
@@ -790,15 +1055,48 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label for="ins-arxiv" class="mb-1 block font-medium text-[var(--text-secondary)]">arXiv ID</label>
-              <input id="ins-arxiv" type="text" bind:value={formArxiv} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {#if showAllInfoFields || infoSchema.publisher || infoSchema.issn || formPublisher.trim() || formIssn.trim()}
+            <div class="grid grid-cols-2 gap-2">
+              {#if showAllInfoFields || infoSchema.publisher || formPublisher.trim()}
+                <div>
+                  <label for="ins-publisher" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.publisher?.label ?? 'Publisher'}</label>
+                  <input id="ins-publisher" type="text" bind:value={formPublisher} placeholder="IEEE, ACM, Springer…" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.issn || formIssn.trim()}
+                <div>
+                  <label for="ins-issn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISSN</label>
+                  <input id="ins-issn" type="text" bind:value={formIssn} placeholder="1234-5678" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
-            <div>
-              <label for="ins-isbn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISBN</label>
-              <input id="ins-isbn" type="text" bind:value={formIsbn} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {/if}
+
+          {#if showAllInfoFields || infoSchema.arxiv_id || infoSchema.isbn || formArxiv.trim() || formIsbn.trim()}
+            <div class="grid grid-cols-2 gap-2">
+              {#if showAllInfoFields || infoSchema.arxiv_id || formArxiv.trim()}
+                <div>
+                  <label for="ins-arxiv" class="mb-1 block font-medium text-[var(--text-secondary)]">arXiv ID</label>
+                  <input id="ins-arxiv" type="text" bind:value={formArxiv} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.isbn || formIsbn.trim()}
+                <div>
+                  <label for="ins-isbn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISBN</label>
+                  <input id="ins-isbn" type="text" bind:value={formIsbn} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
+          {/if}
+
+          <div class="flex justify-end">
+            <button
+              type="button"
+              onclick={() => (showAllInfoFields = !showAllInfoFields)}
+              class="text-[11px] font-medium text-[var(--accent)] hover:underline"
+            >
+              {showAllInfoFields ? 'Hide extra fields for this type' : 'Show all fields'}
+            </button>
           </div>
 
           <div>
@@ -827,37 +1125,38 @@
           <div class="grid grid-cols-2 gap-2 pt-1">
             <div>
               <label for="ins-add-col" class="mb-1 block font-medium text-[var(--text-secondary)]">Add to collection</label>
-              <select
+              <SearchableSelect
                 id="ins-add-col"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                onchange={(e) => {
-                  const sel = e.currentTarget as HTMLSelectElement;
-                  void assignCollection(sel.value);
-                  sel.value = '';
+                ariaLabel="Add to collection"
+                value=""
+                placeholder="Choose…"
+                options={app.collections.map((col) => ({
+                  value: col.id,
+                  label: col.name
+                }))}
+                searchPlaceholder="Search collection…"
+                onchange={(v) => {
+                  if (v) void assignCollection(v);
                 }}
-              >
-                <option value="">Choose...</option>
-                {#each app.collections as col (col.id)}
-                  <option value={col.id}>{col.name}</option>
-                {/each}
-              </select>
+              />
             </div>
             <div>
               <label for="ins-add-tag" class="mb-1 block font-medium text-[var(--text-secondary)]">Assign tag</label>
-              <select
+              <SearchableSelect
                 id="ins-add-tag"
-                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                onchange={(e) => {
-                  const sel = e.currentTarget as HTMLSelectElement;
-                  void assignTag(sel.value);
-                  sel.value = '';
+                ariaLabel="Assign tag"
+                value=""
+                placeholder="Choose…"
+                options={app.tags.map((tag) => ({
+                  value: tag.id,
+                  label: tag.name,
+                  color: tag.color_hex
+                }))}
+                searchPlaceholder="Search tag…"
+                onchange={(v) => {
+                  if (v) void assignTag(v);
                 }}
-              >
-                <option value="">Choose...</option>
-                {#each app.tags as tag (tag.id)}
-                  <option value={tag.id}>{tag.name}</option>
-                {/each}
-              </select>
+              />
             </div>
           </div>
 
@@ -1109,7 +1408,13 @@
                         onclick={async () => {
                           if (!app.activeWorkspaceId) return;
                           await app.api.deleteAttachment(app.activeWorkspaceId, att.id);
-                          app.selectedAttachments = app.selectedAttachments.filter((a) => a.id !== att.id);
+                          const remaining = app.selectedAttachments.filter((a) => a.id !== att.id);
+                          app.selectedAttachments = remaining;
+                          if (item && !remaining.some((a) => a.mime_type === 'application/pdf' || a.file_name.toLowerCase().endsWith('.pdf'))) {
+                            const nextPdfIds = new Set(app.pdfItemIds);
+                            nextPdfIds.delete(item.id);
+                            app.pdfItemIds = nextPdfIds;
+                          }
                           app.notify('Attachment removed', 'info');
                         }}
                       >
@@ -1123,19 +1428,22 @@
           </div>
 
           <div class="border-t border-[var(--border)] pt-4">
-            <div class="mb-2 flex items-center justify-between">
+            <div class="mb-2 flex items-center justify-between gap-2">
               <h3 class="text-xs font-semibold text-[var(--text-primary)]">Quick citation</h3>
               <label for="quick-cite-style" class="sr-only">Citation style</label>
-              <select
+              <SearchableSelect
                 id="quick-cite-style"
+                ariaLabel="Citation style"
+                size="sm"
                 bind:value={citeStyle}
-                onchange={() => app.setDefaultCitationStyle(citeStyle)}
-                class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                {#each app.citationStyles as s (s.id)}
-                  <option value={s.id}>{s.name}</option>
-                {/each}
-              </select>
+                options={app.citationStyles.map((s) => ({
+                  value: s.id,
+                  label: s.name
+                }))}
+                searchPlaceholder="Search style…"
+                class="w-48"
+                onchange={(v) => app.setDefaultCitationStyle(v)}
+              />
             </div>
 
             {#if citeLoading}

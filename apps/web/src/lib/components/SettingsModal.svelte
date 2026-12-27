@@ -2,9 +2,12 @@
   import {
     Check,
     Copy,
+    Download,
+    ExternalLink,
     FolderOpen,
     KeyRound,
     Loader2,
+    Puzzle,
     RefreshCw,
     Sliders,
     Trash2,
@@ -16,9 +19,13 @@
   import type {
     AiProvider,
     ApiKeyInfo,
+    GoogleDocsBundle,
+    PluginActionResult,
+    PluginInstallStatus,
     WorkspaceMember,
     WorkspaceRole
   } from '$lib/api/types';
+  import SearchableSelect from './SearchableSelect.svelte';
   import { app } from '$lib/stores/app.svelte';
   import {
     CITATION_KEY_PRESETS,
@@ -45,16 +52,68 @@
     formatPdfFilenameFromTemplate(app.pdfFilenameTemplate, SAMPLE_PAPER)
   );
 
-  type SettingsTab = 'general' | 'ai' | 'desktop' | 'api-keys' | 'members';
+  type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
 
   let activeTab = $state<SettingsTab>('general');
 
+  // Office Plugins & 1-click installer
+  let pluginStatus = $state<PluginInstallStatus | null>(null);
+  let wordServerOrigin = $state('');
+  let wordResult = $state<PluginActionResult | null>(null);
+  let loResult = $state<PluginActionResult | null>(null);
+  let googleDocsBundle = $state<GoogleDocsBundle | null>(null);
+  let pluginsBusy = $state(false);
+  let copiedPluginFile = $state<string | null>(null);
+
   // AI Research Assistant local preferences
   let aiProvider = $state<AiProvider>('ollama');
+  let aiProviderName = $state('');
   let aiBaseUrl = $state('http://127.0.0.1:11434');
+  let aiChatPath = $state('');
+  let aiEmbeddingsPath = $state('');
+  let aiApiKeyHeader = $state('');
   let aiModel = $state('llama3.2');
   let aiEmbeddingModel = $state('nomic-embed-text');
   let aiApiKey = $state('');
+
+  const CUSTOM_AI_PRESETS = [
+    {
+      label: 'OpenRouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4o-mini',
+      embed: 'openai/text-embedding-3-small',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'DeepSeek',
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      embed: '',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'Groq',
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'llama-3.3-70b-versatile',
+      embed: '',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'LM Studio',
+      name: 'LM Studio',
+      baseUrl: 'http://127.0.0.1:1234',
+      model: 'local-model',
+      embed: 'text-embedding-nomic-embed-text-v1.5',
+      chatPath: '',
+      embedPath: ''
+    }
+  ];
 
   // Custom CSL upload
   let cslName = $state('');
@@ -83,17 +142,25 @@
   let inviteEmail = $state('');
   let inviteRole = $state<WorkspaceRole>('editor');
   let membersBusy = $state(false);
+  let newGroupName = $state('');
 
   $effect(() => {
     if (app.settingsOpen) {
+      activeTab = app.settingsTab;
       aiProvider = app.aiConfig.provider;
+      aiProviderName = app.aiConfig.provider_name ?? '';
       aiBaseUrl =
         app.aiConfig.base_url ??
         (app.aiConfig.provider === 'ollama'
           ? 'http://127.0.0.1:11434'
           : app.aiConfig.provider === 'gemini'
             ? 'https://generativelanguage.googleapis.com'
-            : 'https://api.openai.com');
+            : app.aiConfig.provider === 'custom'
+              ? ''
+              : 'https://api.openai.com');
+      aiChatPath = app.aiConfig.chat_path ?? '';
+      aiEmbeddingsPath = app.aiConfig.embeddings_path ?? '';
+      aiApiKeyHeader = app.aiConfig.api_key_header ?? '';
       aiModel = app.aiConfig.model;
       aiEmbeddingModel =
         app.aiConfig.embedding_model ??
@@ -111,7 +178,11 @@
     event.preventDefault();
     app.setAiConfig({
       provider: aiProvider,
+      provider_name: aiProvider === 'custom' ? aiProviderName.trim() || undefined : undefined,
       base_url: aiBaseUrl.trim() || undefined,
+      chat_path: aiProvider === 'custom' ? aiChatPath.trim() || undefined : undefined,
+      embeddings_path: aiProvider === 'custom' ? aiEmbeddingsPath.trim() || undefined : undefined,
+      api_key_header: aiProvider === 'custom' ? aiApiKeyHeader.trim() || undefined : undefined,
       model: aiModel.trim() || 'llama3.2',
       api_key: aiApiKey.trim() || undefined,
       embedding_model: aiEmbeddingModel.trim() || undefined
@@ -137,10 +208,122 @@
       } catch (err) {
         app.notify(err instanceof Error ? err.message : 'Failed to load desktop settings', 'error');
       }
+      await loadPluginData();
       return;
     }
 
-    await Promise.all([refreshApiKeys(), refreshMembers()]);
+    await Promise.all([refreshApiKeys(), refreshMembers(), loadPluginData()]);
+  }
+
+  async function loadPluginData() {
+    if (app.isTauri && app.api.getPluginInstallStatus) {
+      try {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      } catch (err) {
+        app.notify(err instanceof Error ? err.message : 'Failed to read plugin status', 'error');
+      }
+    }
+    if (!googleDocsBundle && app.api.getGoogleDocsBundle) {
+      try {
+        googleDocsBundle = await app.api.getGoogleDocsBundle();
+      } catch (err) {
+        app.notify(
+          err instanceof Error ? err.message : 'Failed to load Google Docs script bundle',
+          'error'
+        );
+      }
+    }
+  }
+
+  async function handleInstallWord() {
+    if (!app.api.installWordPlugin) return;
+    pluginsBusy = true;
+    try {
+      const origin = wordServerOrigin.trim() || null;
+      const res = await app.api.installWordPlugin(origin);
+      wordResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Word add-in install failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleUninstallWord() {
+    if (!app.api.uninstallWordPlugin) return;
+    pluginsBusy = true;
+    try {
+      const res = await app.api.uninstallWordPlugin();
+      wordResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Word add-in uninstall failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleInstallLibreOffice() {
+    if (!app.api.installLibreOfficePlugin) return;
+    pluginsBusy = true;
+    try {
+      const res = await app.api.installLibreOfficePlugin();
+      loResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'LibreOffice install failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleCopyGoogleDocsFile(key: 'code_gs' | 'sidebar_html' | 'appsscript_json', label: string) {
+    if (!googleDocsBundle && app.api.getGoogleDocsBundle) {
+      googleDocsBundle = await app.api.getGoogleDocsBundle();
+    }
+    if (!googleDocsBundle) return;
+    await copyToClipboard(googleDocsBundle[key]);
+    copiedPluginFile = key;
+    app.notify(`Copied ${label} to clipboard`, 'success');
+    setTimeout(() => {
+      if (copiedPluginFile === key) copiedPluginFile = null;
+    }, 2000);
+  }
+
+  function wordManifestHref(): string {
+    if (app.api.getWordManifestDownloadUrl) {
+      return app.api.getWordManifestDownloadUrl(app.isTauri ? wordServerOrigin : null);
+    }
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/word-addin/manifest.xml'
+      : '/word-addin/manifest.xml';
+  }
+
+  function libreOfficeOxtHref(): string {
+    if (app.api.getLibreOfficeOxtDownloadUrl) {
+      return app.api.getLibreOfficeOxtDownloadUrl();
+    }
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/plugins/sitasia-writer.oxt'
+      : '/api/v1/plugins/libreoffice/sitasia-writer.oxt';
+  }
+
+  function wordTaskPaneHref(): string {
+    const customOrigin = app.isTauri ? wordServerOrigin.trim().replace(/\/+$/, '') : '';
+    if (customOrigin) return `${customOrigin}/word-addin/index.html`;
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/word-addin/index.html'
+      : '/word-addin/index.html';
   }
 
   async function refreshApiKeys() {
@@ -381,6 +564,21 @@
           AI Assistant
         </button>
 
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'plugins'}
+          class="rounded-t-md border-b-2 px-3 py-2 text-xs font-medium transition-colors {activeTab === 'plugins'
+            ? 'border-[var(--accent)] text-[var(--accent)]'
+            : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => {
+            activeTab = 'plugins';
+            void loadPluginData();
+          }}
+        >
+          Plugins
+        </button>
+
         {#if app.isTauri}
           <button
             type="button"
@@ -425,28 +623,31 @@
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
                 <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">Appearance</label>
-                <select
+                <SearchableSelect
                   id="cfg-theme"
+                  ariaLabel="Appearance theme"
                   value={app.theme}
-                  onchange={(e) => app.setTheme((e.currentTarget as HTMLSelectElement).value as 'light' | 'dark')}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="light">Light mode</option>
-                  <option value="dark">Dark mode</option>
-                </select>
+                  options={[
+                    { value: 'light', label: 'Light mode' },
+                    { value: 'dark', label: 'Dark mode' }
+                  ]}
+                  searchPlaceholder="Search theme…"
+                  onchange={(v) => app.setTheme(v as 'light' | 'dark')}
+                />
               </div>
               <div>
                 <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">Default Citation Style</label>
-                <select
+                <SearchableSelect
                   id="cfg-style"
+                  ariaLabel="Default citation style"
                   value={app.defaultCitationStyle}
-                  onchange={(e) => app.setDefaultCitationStyle((e.currentTarget as HTMLSelectElement).value)}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  {#each app.citationStyles as style (style.id)}
-                    <option value={style.id}>{style.name}{style.custom ? ' (custom)' : ''}</option>
-                  {/each}
-                </select>
+                  options={app.citationStyles.map((s) => ({
+                    value: s.id,
+                    label: `${s.name}${s.custom ? ' (custom)' : ''}`
+                  }))}
+                  searchPlaceholder="Search citation style…"
+                  onchange={(v) => app.setDefaultCitationStyle(v)}
+                />
               </div>
             </div>
 
@@ -463,27 +664,29 @@
                   Citation key template
                 </label>
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <select
+                  <SearchableSelect
                     id="cfg-key-preset"
+                    ariaLabel="Citation key preset"
                     value={CITATION_KEY_PRESETS.some((p) => p.template === app.citationKeyTemplate) ? app.citationKeyTemplate : ''}
-                    onchange={(e) => {
-                      const v = (e.currentTarget as HTMLSelectElement).value;
+                    options={[
+                      { value: '', label: 'Custom template' },
+                      ...CITATION_KEY_PRESETS.map((preset) => ({
+                        value: preset.template,
+                        label: preset.label
+                      }))
+                    ]}
+                    searchPlaceholder="Search preset…"
+                    onchange={(v) => {
                       if (v) app.setCitationKeyTemplate(v);
                     }}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    <option value="">Custom template</option>
-                    {#each CITATION_KEY_PRESETS as preset (preset.template)}
-                      <option value={preset.template}>{preset.label}</option>
-                    {/each}
-                  </select>
+                  />
                   <input
                     id="cfg-key-tpl"
                     type="text"
                     aria-label="Custom citation key template"
                     value={app.citationKeyTemplate}
                     oninput={(e) => app.setCitationKeyTemplate((e.currentTarget as HTMLInputElement).value)}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>
                 <p class="text-[11px] text-[var(--text-muted)]">
@@ -503,26 +706,27 @@
                   Auto-rename attached PDFs on upload
                 </label>
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <select
-                    aria-label="PDF filename preset"
+                  <SearchableSelect
+                    ariaLabel="PDF filename preset"
                     value={PDF_FILENAME_PRESETS.some((p) => p.template === app.pdfFilenameTemplate) ? app.pdfFilenameTemplate : ''}
-                    onchange={(e) => {
-                      const v = (e.currentTarget as HTMLSelectElement).value;
+                    options={[
+                      { value: '', label: 'Custom template' },
+                      ...PDF_FILENAME_PRESETS.map((preset) => ({
+                        value: preset.template,
+                        label: preset.label
+                      }))
+                    ]}
+                    searchPlaceholder="Search preset…"
+                    onchange={(v) => {
                       if (v) app.setPdfFilenameTemplate(v);
                     }}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  >
-                    <option value="">Custom template</option>
-                    {#each PDF_FILENAME_PRESETS as preset (preset.template)}
-                      <option value={preset.template}>{preset.label}</option>
-                    {/each}
-                  </select>
+                  />
                   <input
                     type="text"
                     aria-label="Custom PDF filename template"
                     value={app.pdfFilenameTemplate}
                     oninput={(e) => app.setPdfFilenameTemplate((e.currentTarget as HTMLInputElement).value)}
-                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>
                 <p class="text-[11px] text-[var(--text-muted)]">
@@ -571,6 +775,24 @@
                 </div>
               </form>
             </div>
+
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-2">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">Discovery &amp; Semantic Scholar API Key (Optional)</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  Increases Semantic Scholar rate limits in the <strong>Discover</strong> tab. Stored only locally on this device.
+                </p>
+              </div>
+              <input
+                type="password"
+                autocomplete="off"
+                aria-label="Semantic Scholar API Key"
+                value={app.semanticScholarApiKey}
+                oninput={(e) => app.setSemanticScholarApiKey((e.currentTarget as HTMLInputElement).value)}
+                placeholder="Paste your Semantic Scholar API key (optional)"
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
           </div>
 
         {:else if activeTab === 'ai'}
@@ -585,10 +807,19 @@
 
               <div>
                 <label for="ai-provider" class="mb-1 block font-medium text-[var(--text-secondary)]">Provider</label>
-                <select
+                <SearchableSelect
                   id="ai-provider"
-                  bind:value={aiProvider}
-                  onchange={() => {
+                  ariaLabel="AI Provider"
+                  value={aiProvider}
+                  options={[
+                    { value: 'ollama', label: 'Ollama (Local Offline)' },
+                    { value: 'openai_compatible', label: 'OpenAI-Compatible (OpenAI / LM Studio / vLLM)' },
+                    { value: 'gemini', label: 'Google Gemini (BYOK)' },
+                    { value: 'custom', label: 'Custom Provider (OpenRouter / DeepSeek / Groq / Self-Hosted)' }
+                  ]}
+                  searchPlaceholder="Search provider…"
+                  onchange={(v) => {
+                    aiProvider = v as AiProvider;
                     if (aiProvider === 'ollama') {
                       aiBaseUrl = 'http://127.0.0.1:11434';
                       aiModel = 'llama3.2';
@@ -597,19 +828,81 @@
                       aiBaseUrl = 'https://generativelanguage.googleapis.com';
                       aiModel = 'gemini-2.0-flash';
                       aiEmbeddingModel = 'text-embedding-004';
-                    } else {
+                    } else if (aiProvider === 'openai_compatible') {
                       aiBaseUrl = 'https://api.openai.com';
                       aiModel = 'gpt-4o-mini';
                       aiEmbeddingModel = 'text-embedding-3-small';
                     }
                   }}
-                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="ollama">Ollama (Local Offline)</option>
-                  <option value="openai_compatible">OpenAI-Compatible (OpenAI / LM Studio / vLLM)</option>
-                  <option value="gemini">Google Gemini (BYOK)</option>
-                </select>
+                />
               </div>
+
+              {#if aiProvider === 'custom'}
+                <div class="space-y-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[10.5px] font-medium text-[var(--text-muted)]">Presets:</span>
+                    {#each CUSTOM_AI_PRESETS as preset (preset.label)}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          aiProviderName = preset.name;
+                          aiBaseUrl = preset.baseUrl;
+                          aiModel = preset.model;
+                          aiEmbeddingModel = preset.embed;
+                          aiChatPath = preset.chatPath;
+                          aiEmbeddingsPath = preset.embedPath;
+                        }}
+                        class="rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                      >
+                        {preset.label}
+                      </button>
+                    {/each}
+                  </div>
+
+                  <div class="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label for="ai-provider-name" class="mb-1 block font-medium text-[var(--text-secondary)]">Provider name</label>
+                      <input
+                        id="ai-provider-name"
+                        type="text"
+                        bind:value={aiProviderName}
+                        placeholder="e.g. OpenRouter, DeepSeek, Kampus AI"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-auth-header" class="mb-1 block font-medium text-[var(--text-secondary)]">Auth header (optional)</label>
+                      <input
+                        id="ai-auth-header"
+                        type="text"
+                        bind:value={aiApiKeyHeader}
+                        placeholder="Default: Authorization: Bearer"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-chat-path" class="mb-1 block font-medium text-[var(--text-secondary)]">Chat path (optional)</label>
+                      <input
+                        id="ai-chat-path"
+                        type="text"
+                        bind:value={aiChatPath}
+                        placeholder="/v1/chat/completions"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-embed-path" class="mb-1 block font-medium text-[var(--text-secondary)]">Embeddings path (optional)</label>
+                      <input
+                        id="ai-embed-path"
+                        type="text"
+                        bind:value={aiEmbeddingsPath}
+                        placeholder="/v1/embeddings"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              {/if}
 
               <div class="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -672,6 +965,239 @@
             </div>
           </form>
 
+        {:else if activeTab === 'plugins'}
+          <div class="space-y-4">
+            <div class="flex items-start gap-2 text-[var(--text-muted)]">
+              <Puzzle class="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <p class="leading-relaxed">
+                Sitasia now hosts the Word add-in task pane and packages the LibreOffice extension directly —
+                no manual <code class="font-mono text-[var(--text-primary)]">http-server</code> required.
+              </p>
+            </div>
+
+            <!-- Microsoft Word Add-in -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">Microsoft Word Add-in</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Hosted at <code class="font-mono text-[10.5px] text-[var(--text-primary)]">{wordTaskPaneHref()}</code>
+                  </p>
+                </div>
+                {#if app.isTauri && pluginStatus}
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10.5px] font-medium {pluginStatus.word_installed
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'}"
+                  >
+                    {pluginStatus.word_installed ? 'Installed' : 'Not installed'}
+                  </span>
+                {:else}
+                  <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--accent)]">
+                    Built-in Hosting
+                  </span>
+                {/if}
+              </div>
+
+              {#if app.isTauri}
+                <div class="mt-3">
+                  <label for="word-server-origin" class="mb-1 block font-medium text-[var(--text-secondary)]">
+                    Optional Self-Hosted HTTPS Server URL (leave blank for Local Bridge)
+                  </label>
+                  <input
+                    id="word-server-origin"
+                    type="url"
+                    bind:value={wordServerOrigin}
+                    placeholder={syncServerUrl || 'http://127.0.0.1:23119 (default Desktop Bridge)'}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              {/if}
+
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                {#if app.isTauri}
+                  <button
+                    type="button"
+                    disabled={pluginsBusy}
+                    class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    onclick={handleInstallWord}
+                  >
+                    {#if pluginsBusy}
+                      <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    {:else}
+                      <Puzzle class="h-3.5 w-3.5" />
+                    {/if}
+                    {pluginStatus?.word_installed ? 'Reinstall Word Add-in' : '1-Click Install Word Add-in'}
+                  </button>
+                  {#if pluginStatus?.word_installed}
+                    <button
+                      type="button"
+                      disabled={pluginsBusy}
+                      class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+                      onclick={handleUninstallWord}
+                    >
+                      Uninstall
+                    </button>
+                  {/if}
+                {/if}
+                <a
+                  href={wordManifestHref()}
+                  download="sitasia-word-manifest.xml"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  Download manifest.xml
+                </a>
+                <a
+                  href={wordTaskPaneHref()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <ExternalLink class="h-3.5 w-3.5" />
+                  Open Task Pane
+                </a>
+              </div>
+
+              {#if wordResult}
+                <div class="mt-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed">
+                  <div class="font-medium text-[var(--text-primary)]">{wordResult.message}</div>
+                  <div class="mt-1 text-[var(--text-secondary)]">{wordResult.next_step}</div>
+                </div>
+              {:else if app.isTauri && pluginStatus?.word_installed}
+                <div class="mt-3 flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  <span class="truncate">{pluginStatus.word_manifest_path}</span>
+                  <button
+                    type="button"
+                    aria-label="Copy Word manifest path"
+                    class="shrink-0 rounded p-1 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    onclick={() => {
+                      if (!pluginStatus) return;
+                      void copyToClipboard(pluginStatus.word_manifest_path);
+                      app.notify('Manifest path copied', 'success');
+                    }}
+                  >
+                    <Copy class="h-3 w-3" />
+                  </button>
+                </div>
+              {:else if !app.isTauri}
+                <p class="mt-2.5 text-[11px] text-[var(--text-muted)]">
+                  Download <code>manifest.xml</code> and upload it in Word (<strong>Insert → Add-ins → Upload My Add-in</strong>). Inside the task pane, switch mode to <strong>Sitasia Self-Hosted Server</strong> and paste an API key from the API Keys tab.
+                </p>
+              {/if}
+            </div>
+
+            <!-- LibreOffice Writer (.oxt) -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">LibreOffice Writer Extension (.oxt)</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Connects Writer directly to your Sitasia Desktop Local Bridge.
+                  </p>
+                </div>
+                {#if app.isTauri && pluginStatus}
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10.5px] font-medium {pluginStatus.libreoffice_installed
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'}"
+                  >
+                    {#if pluginStatus.libreoffice_installed}
+                      Installed
+                    {:else if pluginStatus.libreoffice_unopkg_path}
+                      unopkg ready
+                    {:else}
+                      Manual .oxt
+                    {/if}
+                  </span>
+                {/if}
+              </div>
+
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                {#if app.isTauri}
+                  <button
+                    type="button"
+                    disabled={pluginsBusy}
+                    class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    onclick={handleInstallLibreOffice}
+                  >
+                    {#if pluginsBusy}
+                      <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    {:else}
+                      <Puzzle class="h-3.5 w-3.5" />
+                    {/if}
+                    1-Click Install to LibreOffice
+                  </button>
+                {/if}
+                <a
+                  href={libreOfficeOxtHref()}
+                  download="sitasia-writer.oxt"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  Download sitasia-writer.oxt
+                </a>
+              </div>
+
+              {#if loResult}
+                <div class="mt-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed">
+                  <div class="font-medium {loResult.ok ? 'text-[var(--text-primary)]' : 'text-[var(--danger)]'}">
+                    {loResult.message}
+                  </div>
+                  <div class="mt-1 text-[var(--text-secondary)]">{loResult.next_step}</div>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Google Docs Add-on (Apps Script) -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <h3 class="font-semibold text-[var(--text-primary)]">Google Docs Add-on (Apps Script)</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                1. Open your Google Doc → <strong>Extensions → Apps Script</strong>.
+                2. Paste the three files below (enable <em>appsscript.json</em> under Project Settings).
+                3. Reload the document and enter your Server URL + API key in <strong>Sitasia Cite</strong>.
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('code_gs', 'Code.gs')}
+                >
+                  {#if copiedPluginFile === 'code_gs'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy Code.gs
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('sidebar_html', 'Sidebar.html')}
+                >
+                  {#if copiedPluginFile === 'sidebar_html'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy Sidebar.html
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('appsscript_json', 'appsscript.json')}
+                >
+                  {#if copiedPluginFile === 'appsscript_json'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy appsscript.json
+                </button>
+              </div>
+            </div>
+          </div>
+
         {:else if activeTab === 'desktop' && app.isTauri}
           <div class="space-y-5">
             <!-- App Updates -->
@@ -680,7 +1206,7 @@
                 <div>
                   <h3 class="font-semibold text-[var(--text-primary)]">App Updates</h3>
                   <p class="mt-0.5 text-[var(--text-muted)]">
-                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.2.0'}</code>
+                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.3.0'}</code>
                     {#if app.availableUpdate?.update_available}
                       · <strong class="text-[var(--accent)]">v{app.availableUpdate.latest_version} available</strong>
                     {:else if app.availableUpdate}
@@ -959,31 +1485,71 @@
 
         {:else if activeTab === 'members' && !app.isTauri}
           <div class="space-y-4">
-            <div class="flex items-center gap-2 text-[var(--text-muted)]">
-              <Users class="h-4 w-4" />
-              <span>Manage access for <strong class="text-[var(--text-primary)]">{app.activeWorkspace?.name}</strong></span>
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
+              <div class="flex items-center gap-2 text-[var(--text-muted)]">
+                <Users class="h-4 w-4 text-[var(--accent)]" />
+                <span>Manage access for <strong class="text-[var(--text-primary)]">{app.activeWorkspace?.name}</strong></span>
+              </div>
+              <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--accent-text)]">
+                {app.activeWorkspace?.type ?? 'personal'}
+              </span>
             </div>
 
-            <form onsubmit={handleInviteMember} class="flex flex-wrap gap-2">
+            {#if app.activeWorkspace?.type !== 'group'}
+              <form
+                onsubmit={async (e) => {
+                  e.preventDefault();
+                  const name = newGroupName.trim();
+                  if (!name) return;
+                  await app.createWorkspace(name);
+                  newGroupName = '';
+                  await refreshMembers();
+                }}
+                class="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[var(--border)] bg-[var(--bg-canvas)]/60 p-3"
+              >
+                <span class="w-full text-[11px] text-[var(--text-muted)]">
+                  Create a shared <strong>Group Library</strong> to collaborate on papers, PDFs, and notes with teammates.
+                </span>
+                <input
+                  type="text"
+                  required
+                  bind:value={newGroupName}
+                  placeholder="New group name (e.g. Lab Jaringan Komputer)"
+                  class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  class="box-border h-[34px] rounded-md bg-[var(--accent)] px-3 font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Create group
+                </button>
+              </form>
+            {/if}
+
+            <form onsubmit={handleInviteMember} class="flex flex-wrap items-center gap-2">
               <input
                 type="email"
                 required
                 bind:value={inviteEmail}
                 placeholder="colleague@university.edu"
-                class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
-              <select
-                bind:value={inviteRole}
-                class="rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="viewer">Viewer</option>
-                <option value="editor">Editor</option>
-                <option value="owner">Owner</option>
-              </select>
+              <SearchableSelect
+                ariaLabel="Member role"
+                value={inviteRole}
+                options={[
+                  { value: 'viewer', label: 'Viewer' },
+                  { value: 'editor', label: 'Editor' },
+                  { value: 'owner', label: 'Owner' }
+                ]}
+                searchPlaceholder="Search role…"
+                class="w-32"
+                onchange={(v) => (inviteRole = v as WorkspaceRole)}
+              />
               <button
                 type="submit"
                 disabled={membersBusy}
-                class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                class="box-border flex h-[34px] items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
               >
                 <UserPlus class="h-3.5 w-3.5" />
                 Add

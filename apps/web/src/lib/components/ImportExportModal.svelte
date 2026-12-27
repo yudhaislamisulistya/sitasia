@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Copy, Download, Upload, X } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import type { ReferenceFormat } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
   import { copyToClipboard, downloadTextFile } from '$lib/utils/format';
@@ -43,7 +44,15 @@
         app.activeCollectionId ?? undefined
       );
       await app.refreshWorkspaceData();
-      app.notify(`Imported ${res.imported} references`, 'success');
+      const dupCount = app.duplicateCandidates.length;
+      if (dupCount > 0) {
+        app.notify(
+          `Imported ${res.imported} references (${dupCount} potential duplicate${dupCount === 1 ? '' : 's'} detected — check Duplicates menu)`,
+          'info'
+        );
+      } else {
+        app.notify(`Imported ${res.imported} references`, 'success');
+      }
       content = '';
       close();
     } catch (err) {
@@ -124,16 +133,20 @@
 
       <div class="mb-3 flex items-center justify-between gap-2 text-xs">
         <label for="ie-format" class="font-medium text-[var(--text-secondary)]">Format</label>
-        <select
+        <SearchableSelect
           id="ie-format"
-          bind:value={format}
-          class="rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)]"
-        >
-          <option value="bibtex">BibTeX (.bib)</option>
-          <option value="ris">RIS (.ris)</option>
-          <option value="csljson">CSL-JSON (.json)</option>
-          <option value="endnotexml">EndNote XML (.xml)</option>
-        </select>
+          ariaLabel="Import or export format"
+          value={format}
+          options={[
+            { value: 'bibtex', label: 'BibTeX (.bib)' },
+            { value: 'ris', label: 'RIS (.ris)' },
+            { value: 'csljson', label: 'CSL-JSON (.json)' },
+            { value: 'endnotexml', label: 'EndNote XML (.xml)' }
+          ]}
+          searchPlaceholder="Search format…"
+          class="w-48"
+          onchange={(v) => (format = v as ReferenceFormat)}
+        />
       </div>
 
       {#if mode === 'import'}

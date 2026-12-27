@@ -9,8 +9,9 @@ use sitasia_core::citation::{
 };
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
 use sitasia_core::models::{
-    generate_citation_key, normalize_doi, Annotation, AnnotationType, Attachment, Author,
-    Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace, WorkspaceType,
+    disambiguate_citation_key, generate_citation_key, normalize_doi, Annotation, AnnotationType,
+    Attachment, Author, Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace,
+    WorkspaceType,
 };
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes};
@@ -266,6 +267,10 @@ pub struct UploadAttachmentResponse {
     pub deduplicated: bool,
     pub detected_doi: Option<String>,
     pub detected_arxiv_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -546,6 +551,14 @@ impl DesktopDb {
         let key = format!("{}/{}/{}", &valid[0..2], &valid[2..4], valid);
         let path = self.blobs_dir.join(&valid[0..2]).join(&valid[2..4]).join(&valid);
         Ok((key, path))
+    }
+
+    /// Return the desktop app data directory backing this SQLite database and blob store.
+    pub fn data_dir(&self) -> PathBuf {
+        self.blobs_dir
+            .parent()
+            .unwrap_or(&self.blobs_dir)
+            .to_path_buf()
     }
 
     pub async fn put_blob(&self, sha256: &str, data: &[u8]) -> DesktopResult<(String, bool)> {
@@ -1071,8 +1084,27 @@ impl DesktopDb {
         collection_id: Option<Uuid>,
     ) -> DesktopResult<ImportResult> {
         let drafts = parse_references(format, content)?;
+        let existing_keys: Vec<String> = sqlx::query_scalar(
+            "SELECT citation_key FROM items WHERE workspace_id = ?1 AND deleted_at IS NULL",
+        )
+        .bind(wid.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut used_keys: std::collections::HashSet<String> = existing_keys
+            .into_iter()
+            .map(|k| k.trim().to_ascii_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
+
         let mut created = Vec::with_capacity(drafts.len());
-        for draft in drafts {
+        for mut draft in drafts {
+            let base_key = draft
+                .citation_key
+                .clone()
+                .filter(|k| !k.trim().is_empty())
+                .unwrap_or_else(|| generate_citation_key(&draft.authors, draft.year, &draft.title));
+            draft.citation_key = Some(disambiguate_citation_key(&base_key, &mut used_keys));
+
             let item = self.create_item(wid, draft).await?;
             if let Some(cid) = collection_id {
                 self.add_item_to_collection(wid, cid, item.id).await?;
@@ -1511,6 +1543,8 @@ impl DesktopDb {
         let mut page_count = None;
         let mut detected_doi = None;
         let mut detected_arxiv_id = None;
+        let mut title_hint = None;
+        let mut author_hint = None;
 
         if is_pdf {
             let owned = bytes.clone();
@@ -1521,6 +1555,8 @@ impl DesktopDb {
                 page_count = Some(extraction.page_count as i32);
                 detected_doi = extraction.detected_doi;
                 detected_arxiv_id = extraction.detected_arxiv_id;
+                title_hint = extraction.title_hint;
+                author_hint = extraction.author_hint;
             }
         }
 
@@ -1574,6 +1610,8 @@ impl DesktopDb {
             deduplicated,
             detected_doi,
             detected_arxiv_id,
+            title_hint,
+            author_hint,
             oa_source: None,
             oa_url: None,
         })

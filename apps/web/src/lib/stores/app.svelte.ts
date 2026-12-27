@@ -3,11 +3,14 @@ import type {
   AiConfig,
   Attachment,
   CitationStyle,
+  ClaimedResearcherProfile,
   Collection,
   DuplicateCandidate,
   Item,
   ItemDraft,
+  ItemType,
   Note,
+  SlrDecision,
   SmartCollection,
   SyncStatus,
   Tag,
@@ -21,22 +24,56 @@ import {
   DEFAULT_CITATION_KEY_TEMPLATE,
   DEFAULT_PDF_FILENAME_TEMPLATE,
   formatAuthorsShort,
-  formatPdfFilenameFromTemplate
+  formatPdfFilenameFromTemplate,
+  getItemSlr
 } from '$lib/utils/format';
+import { evaluateSmartCollection } from '$lib/utils/smart-collections';
 
 export type LibraryView =
   | 'all'
   | 'favorites'
   | 'unread'
+  | 'my-publications'
   | 'trash'
   | 'duplicates'
   | 'collection'
   | 'tag'
   | 'smart';
 
-export type SortField = 'updated' | 'year' | 'title' | 'author';
+export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
+export type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
+
+export interface ListFilterState {
+  itemType: ItemType | '';
+  yearFrom: string;
+  yearTo: string;
+  readStatus: 'all' | 'unread' | 'read';
+  favoriteOnly: boolean;
+  pdfStatus: 'all' | 'has_pdf' | 'no_pdf';
+  doiStatus: 'all' | 'has_doi' | 'no_doi';
+  collectionId: string;
+  tagId: string;
+  slrDecision: 'all' | SlrDecision;
+  retractedOnly: boolean;
+}
+
+function defaultListFilters(): ListFilterState {
+  return {
+    itemType: '',
+    yearFrom: '',
+    yearTo: '',
+    readStatus: 'all',
+    favoriteOnly: false,
+    pdfStatus: 'all',
+    doiStatus: 'all',
+    collectionId: '',
+    tagId: '',
+    slrDecision: 'all',
+    retractedOnly: false
+  };
+}
 
 export interface PdfTab {
   id: string;
@@ -58,6 +95,7 @@ const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
 const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
 const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
+const S2_API_KEY_STORAGE_KEY = 'sitasia.s2ApiKey';
 
 const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'ollama',
@@ -84,6 +122,7 @@ export class SitasiaStore {
   pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
   autoRenamePdf = $state<boolean>(false);
   aiConfig = $state<AiConfig>({ ...DEFAULT_AI_CONFIG });
+  semanticScholarApiKey = $state<string>('');
 
   // Workspace entities
   workspaces = $state<Workspace[]>([]);
@@ -107,6 +146,7 @@ export class SitasiaStore {
   // Scoped cache for the currently selected item
   selectedItemId = $state<string | null>(null);
   selectedIds = $state<string[]>([]);
+  checkedIds = $state<string[]>([]);
   selectedAttachments = $state<Attachment[]>([]);
   selectedNotes = $state<Note[]>([]);
   workspaceNotes = $state<Note[]>([]);
@@ -118,7 +158,9 @@ export class SitasiaStore {
   activeTagId = $state<string | null>(null);
   activeSmartId = $state<string | null>(null);
   smartCollections = $state<SmartCollection[]>([]);
+  claimedProfile = $state<ClaimedResearcherProfile | null>(null);
   smartTagItemIds = $state<Record<string, string[]>>({});
+  smartCollectionItemIds = $state<Record<string, string[]>>({});
   pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
@@ -126,12 +168,16 @@ export class SitasiaStore {
   semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
   searchSourcesById = $state<Record<string, string[]>>({});
-  sortBy = $state<SortField>('updated');
+  sortBy = $state<SortField>('added');
   sortDir = $state<SortDir>('desc');
+  listFilters = $state<ListFilterState>(defaultListFilters());
+  filterCollectionItemIds = $state<Set<string> | null>(null);
+  filterTagItemIds = $state<Set<string> | null>(null);
 
   // Multi-tab PDF Reader
   openTabs = $state<PdfTab[]>([]);
   activeTabId = $state<string>('library');
+  openingPdfItemId = $state<string | null>(null);
 
   // Modals & drawers
   commandPaletteOpen = $state(false);
@@ -141,6 +187,8 @@ export class SitasiaStore {
   citationModalOpen = $state(false);
   citationGraphOpen = $state(false);
   settingsOpen = $state(false);
+  settingsTab = $state<SettingsTab>('general');
+  aboutOpen = $state(false);
   smartCollectionModalOpen = $state(false);
   editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
@@ -162,6 +210,12 @@ export class SitasiaStore {
     this.workspaces.find((w) => w.id === this.activeWorkspaceId) ?? null
   );
 
+  personalWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'personal'));
+  groupWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'group'));
+  myPublicationItems = $derived(
+    this.items.filter((i) => i.extra_json?.my_publication === true)
+  );
+
   itemsById = $derived.by(() => {
     const map = new Map<string, Item>();
     for (const item of this.items) map.set(item.id, item);
@@ -177,6 +231,23 @@ export class SitasiaStore {
     this.openTabs.find((t) => t.id === this.activeTabId) ?? null
   );
 
+  activeFilterCount = $derived.by(() => {
+    const f = this.listFilters;
+    let count = 0;
+    if (f.itemType) count += 1;
+    if (f.yearFrom.trim()) count += 1;
+    if (f.yearTo.trim()) count += 1;
+    if (f.readStatus !== 'all') count += 1;
+    if (f.favoriteOnly) count += 1;
+    if (f.pdfStatus !== 'all') count += 1;
+    if (f.doiStatus !== 'all') count += 1;
+    if (f.collectionId) count += 1;
+    if (f.tagId) count += 1;
+    if (f.slrDecision !== 'all') count += 1;
+    if (f.retractedOnly) count += 1;
+    return count;
+  });
+
   filteredItems = $derived.by(() => {
     let list: Item[] = this.view === 'trash' ? [...this.trashItems] : [...this.items];
 
@@ -184,6 +255,8 @@ export class SitasiaStore {
       list = list.filter((i) => i.is_favorite);
     } else if (this.view === 'unread') {
       list = list.filter((i) => !i.is_read);
+    } else if (this.view === 'my-publications') {
+      list = list.filter((i) => i.extra_json?.my_publication === true);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
     } else if (this.view === 'smart' && this.activeSmartId) {
@@ -203,6 +276,34 @@ export class SitasiaStore {
           formatAuthorsShort(i.authors).toLowerCase().includes(q) ||
           (i.venue?.toLowerCase().includes(q) ?? false)
       );
+    }
+
+    if (this.view !== 'duplicates') {
+      const f = this.listFilters;
+      if (f.itemType) list = list.filter((i) => i.item_type === f.itemType);
+      const yFrom = f.yearFrom.trim() ? Number.parseInt(f.yearFrom, 10) : NaN;
+      if (Number.isFinite(yFrom)) list = list.filter((i) => i.year != null && i.year >= yFrom);
+      const yTo = f.yearTo.trim() ? Number.parseInt(f.yearTo, 10) : NaN;
+      if (Number.isFinite(yTo)) list = list.filter((i) => i.year != null && i.year <= yTo);
+      if (f.readStatus === 'unread') list = list.filter((i) => !i.is_read);
+      else if (f.readStatus === 'read') list = list.filter((i) => i.is_read);
+      if (f.favoriteOnly) list = list.filter((i) => i.is_favorite);
+      if (f.pdfStatus === 'has_pdf') list = list.filter((i) => this.pdfItemIds.has(i.id));
+      else if (f.pdfStatus === 'no_pdf') list = list.filter((i) => !this.pdfItemIds.has(i.id));
+      if (f.doiStatus === 'has_doi') list = list.filter((i) => Boolean(i.doi?.trim()));
+      else if (f.doiStatus === 'no_doi') list = list.filter((i) => !i.doi?.trim());
+      if (f.collectionId && this.filterCollectionItemIds) {
+        list = list.filter((i) => this.filterCollectionItemIds!.has(i.id));
+      }
+      if (f.tagId && this.filterTagItemIds) {
+        list = list.filter((i) => this.filterTagItemIds!.has(i.id));
+      }
+      if (f.slrDecision !== 'all') {
+        list = list.filter((i) => getItemSlr(i).decision === f.slrDecision);
+      }
+      if (f.retractedOnly) {
+        list = list.filter((i) => i.extra_json?.retracted === true);
+      }
     }
 
     const dir = this.sortDir === 'asc' ? 1 : -1;
@@ -226,6 +327,13 @@ export class SitasiaStore {
         list = keyed.map((entry) => entry.item);
         break;
       }
+      case 'added':
+        // ISO-8601 UTC timestamps sort chronologically with direct string comparison.
+        list.sort(
+          (a, b) =>
+            (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) * dir
+        );
+        break;
       case 'updated':
       default:
         // ISO-8601 UTC timestamps sort chronologically with direct string comparison.
@@ -306,13 +414,30 @@ export class SitasiaStore {
   setAiConfig(next: AiConfig): void {
     this.aiConfig = {
       provider: next.provider,
+      provider_name: next.provider_name?.trim() || undefined,
       base_url: next.base_url?.trim() || undefined,
+      chat_path: next.chat_path?.trim() || undefined,
+      embeddings_path: next.embeddings_path?.trim() || undefined,
+      api_key_header: next.api_key_header?.trim() || undefined,
       model: next.model.trim() || 'llama3.2',
       api_key: next.api_key?.trim() || '',
       embedding_model: next.embedding_model?.trim() || undefined
     };
     try {
       localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(this.aiConfig));
+    } catch {
+      // ignore
+    }
+  }
+
+  setSemanticScholarApiKey(key: string): void {
+    this.semanticScholarApiKey = key.trim();
+    try {
+      if (this.semanticScholarApiKey) {
+        localStorage.setItem(S2_API_KEY_STORAGE_KEY, this.semanticScholarApiKey);
+      } else {
+        localStorage.removeItem(S2_API_KEY_STORAGE_KEY);
+      }
     } catch {
       // ignore
     }
@@ -392,13 +517,19 @@ export class SitasiaStore {
       if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
       const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
       if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedS2Key = localStorage.getItem(S2_API_KEY_STORAGE_KEY);
+      if (savedS2Key) this.semanticScholarApiKey = savedS2Key;
       const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
       if (savedAi) {
         const parsed = JSON.parse(savedAi) as Partial<AiConfig>;
         if (parsed.provider && parsed.model) {
           this.aiConfig = {
             provider: parsed.provider,
+            provider_name: parsed.provider_name,
             base_url: parsed.base_url,
+            chat_path: parsed.chat_path,
+            embeddings_path: parsed.embeddings_path,
+            api_key_header: parsed.api_key_header,
             model: parsed.model,
             api_key: parsed.api_key ?? '',
             embedding_model: parsed.embedding_model
@@ -481,6 +612,7 @@ export class SitasiaStore {
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.checkedIds = [];
   }
 
   async loadWorkspaces(preferredId?: string): Promise<void> {
@@ -493,11 +625,60 @@ export class SitasiaStore {
     await this.selectWorkspace(nextId);
   }
 
+  openSettings(tab?: SettingsTab): void {
+    if (tab) this.settingsTab = tab;
+    this.settingsOpen = true;
+  }
+
   async createWorkspace(name: string): Promise<void> {
     const ws = await this.api.createWorkspace(name, 'group');
     this.workspaces = [...this.workspaces, ws];
     await this.selectWorkspace(ws.id);
-    this.notify(`Created workspace "${ws.name}"`, 'success');
+    this.notify(`Created group "${ws.name}"`, 'success');
+  }
+
+  private claimedProfileStorageKey(wid: string): string {
+    return `sitasia.claimedProfile.${wid}`;
+  }
+
+  private loadClaimedProfile(wid: string): void {
+    try {
+      const raw = localStorage.getItem(this.claimedProfileStorageKey(wid));
+      this.claimedProfile = raw ? (JSON.parse(raw) as ClaimedResearcherProfile) : null;
+    } catch {
+      this.claimedProfile = null;
+    }
+  }
+
+  setClaimedProfile(profile: ClaimedResearcherProfile | null): void {
+    this.claimedProfile = profile;
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      if (profile) {
+        localStorage.setItem(this.claimedProfileStorageKey(wid), JSON.stringify(profile));
+      } else {
+        localStorage.removeItem(this.claimedProfileStorageKey(wid));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async toggleMyPublication(itemId: string): Promise<void> {
+    const item = this.itemsById.get(itemId);
+    if (!item) return;
+    const nextFlag = item.extra_json?.my_publication !== true;
+    await this.updateItem(itemId, {
+      extra_json: {
+        ...item.extra_json,
+        my_publication: nextFlag
+      }
+    });
+    this.notify(
+      nextFlag ? 'Marked as My Publication' : 'Removed from My Publications',
+      'success'
+    );
   }
 
   private smartStorageKey(wid: string): string {
@@ -532,41 +713,57 @@ export class SitasiaStore {
           .filter((id): id is string => Boolean(id))
       )
     );
+    const colIds = Array.from(
+      new Set(
+        this.smartCollections
+          .map((s) => s.collection_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
     if (tagIds.length === 0) {
       this.smartTagItemIds = {};
-      return;
+    } else {
+      const entries = await Promise.all(
+        tagIds.map(async (tid) => {
+          try {
+            const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
+            return [tid, rows.map((r) => r.id)] as const;
+          } catch {
+            return [tid, [] as string[]] as const;
+          }
+        })
+      );
+      this.smartTagItemIds = Object.fromEntries(entries);
     }
-    const entries = await Promise.all(
-      tagIds.map(async (tid) => {
-        try {
-          const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
-          return [tid, rows.map((r) => r.id)] as const;
-        } catch {
-          return [tid, [] as string[]] as const;
-        }
-      })
-    );
-    this.smartTagItemIds = Object.fromEntries(entries);
+
+    if (colIds.length === 0) {
+      this.smartCollectionItemIds = {};
+    } else {
+      const entries = await Promise.all(
+        colIds.map(async (cid) => {
+          try {
+            const rows = await this.api.listItems(wid, {
+              collection_id: cid,
+              is_trashed: false,
+              limit: 500
+            });
+            return [cid, rows.map((r) => r.id)] as const;
+          } catch {
+            return [cid, [] as string[]] as const;
+          }
+        })
+      );
+      this.smartCollectionItemIds = Object.fromEntries(entries);
+    }
   }
 
   matchesSmartCollection(item: Item, rule: Omit<SmartCollection, 'id'>): boolean {
-    if (rule.item_type && item.item_type !== rule.item_type) return false;
-    if (rule.year_from != null && (item.year == null || item.year < rule.year_from)) return false;
-    if (rule.year_to != null && (item.year == null || item.year > rule.year_to)) return false;
-    if (rule.is_favorite && !item.is_favorite) return false;
-    if (rule.unread_only && item.is_read) return false;
-    if (rule.has_doi && !item.doi?.trim()) return false;
-    if (rule.has_pdf && !this.pdfItemIds.has(item.id)) return false;
-    if (rule.tag_id) {
-      const taggedIds = this.smartTagItemIds[rule.tag_id];
-      if (!taggedIds || !taggedIds.includes(item.id)) return false;
-    }
-    const q = rule.query?.trim().toLowerCase();
-    if (q) {
-      const hay = `${item.title} ${formatAuthorsShort(item.authors)} ${item.venue ?? ''} ${item.doi ?? ''} ${item.citation_key}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+    return evaluateSmartCollection(item, rule, {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    });
   }
 
   countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {
@@ -632,6 +829,48 @@ export class SitasiaStore {
     this.notify('Smart collection deleted', 'info');
   }
 
+  async setFilterCollection(collectionId: string): Promise<void> {
+    this.listFilters.collectionId = collectionId;
+    if (!collectionId || !this.activeWorkspaceId) {
+      this.filterCollectionItemIds = null;
+      return;
+    }
+    try {
+      const rows = await this.api.listItems(this.activeWorkspaceId, {
+        collection_id: collectionId,
+        is_trashed: false,
+        limit: 500
+      });
+      this.filterCollectionItemIds = new Set(rows.map((r) => r.id));
+    } catch {
+      this.filterCollectionItemIds = new Set();
+    }
+  }
+
+  async setFilterTag(tagId: string): Promise<void> {
+    this.listFilters.tagId = tagId;
+    if (!tagId || !this.activeWorkspaceId) {
+      this.filterTagItemIds = null;
+      return;
+    }
+    try {
+      const rows = await this.api.listItems(this.activeWorkspaceId, {
+        tag_id: tagId,
+        is_trashed: false,
+        limit: 500
+      });
+      this.filterTagItemIds = new Set(rows.map((r) => r.id));
+    } catch {
+      this.filterTagItemIds = new Set();
+    }
+  }
+
+  resetListFilters(): void {
+    this.listFilters = defaultListFilters();
+    this.filterCollectionItemIds = null;
+    this.filterTagItemIds = null;
+  }
+
   async selectWorkspace(wid: string): Promise<void> {
     this.activeWorkspaceId = wid;
     this.view = 'all';
@@ -641,11 +880,14 @@ export class SitasiaStore {
     this.scopedItemIds = null;
     this.searchQuery = '';
     this.searchHitIds = null;
+    this.resetListFilters();
     this.openTabs = [];
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.checkedIds = [];
     this.loadSmartCollections(wid);
+    this.loadClaimedProfile(wid);
     await this.refreshWorkspaceData();
   }
 
@@ -764,6 +1006,33 @@ export class SitasiaStore {
     }, this.semanticSearchEnabled ? 350 : 180);
   }
 
+  toggleChecked(itemId: string): void {
+    if (this.checkedIds.includes(itemId)) {
+      this.checkedIds = this.checkedIds.filter((id) => id !== itemId);
+    } else {
+      this.checkedIds = [...this.checkedIds, itemId];
+    }
+  }
+
+  setCheckedIds(ids: string[]): void {
+    this.checkedIds = Array.from(new Set(ids));
+  }
+
+  toggleCheckAll(visibleIds: string[]): void {
+    if (visibleIds.length === 0) return;
+    const allChecked = visibleIds.every((id) => this.checkedIds.includes(id));
+    if (allChecked) {
+      const drop = new Set(visibleIds);
+      this.checkedIds = this.checkedIds.filter((id) => !drop.has(id));
+    } else {
+      this.checkedIds = Array.from(new Set([...this.checkedIds, ...visibleIds]));
+    }
+  }
+
+  clearChecked(): void {
+    this.checkedIds = [];
+  }
+
   async selectItem(itemId: string | null, opts: { multi?: boolean; openDrawer?: boolean } = {}): Promise<void> {
     if (!itemId) {
       this.selectedItemId = null;
@@ -868,11 +1137,31 @@ export class SitasiaStore {
     const wid = this.activeWorkspaceId;
     if (!wid || files.length === 0) return;
 
+    const parseHintAuthors = (raw?: string | null) => {
+      if (!raw?.trim()) return [];
+      return raw
+        .split(/[;]|,\s+(?=[A-Z][a-z]+\s+[A-Z])/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const parts = entry.split(/\s+/);
+          return {
+            family: parts[parts.length - 1],
+            given: parts.length > 1 ? parts.slice(0, -1).join(' ') : undefined
+          };
+        });
+    };
+
+    if (files.length > 1 && !targetItemId) {
+      this.notify(`Importing ${files.length} PDF files & extracting metadata…`, 'info');
+    }
+
     for (const file of files) {
       try {
         let itemId = targetItemId ?? null;
+        const cleanTitle =
+          file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
         if (!itemId) {
-          const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
           const created = await this.api.createItem(wid, {
             item_type: 'article-journal',
             title: cleanTitle,
@@ -882,6 +1171,11 @@ export class SitasiaStore {
           itemId = created.id;
           if (this.activeCollectionId) {
             await this.api.addItemToCollection(wid, this.activeCollectionId, itemId);
+            if (this.scopedItemIds) {
+              const nextScope = new Set(this.scopedItemIds);
+              nextScope.add(itemId);
+              this.scopedItemIds = nextScope;
+            }
           }
         }
 
@@ -904,26 +1198,77 @@ export class SitasiaStore {
         const nextPdfIds = new Set(this.pdfItemIds);
         nextPdfIds.add(itemId);
         this.pdfItemIds = nextPdfIds;
-        if (res.detected_doi && !targetItemId) {
-          try {
-            const enriched = await this.api.lookupIdentifier(res.detected_doi);
+
+        if (!targetItemId) {
+          let enriched: ItemDraft | null = null;
+          let sourceLabel = '';
+
+          if (res.detected_doi) {
+            try {
+              enriched = await this.api.lookupIdentifier(res.detected_doi);
+              sourceLabel = `DOI ${res.detected_doi}`;
+            } catch {
+              enriched = null;
+            }
+          }
+          if (!enriched && res.detected_arxiv_id) {
+            try {
+              enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
+              sourceLabel = `arXiv:${res.detected_arxiv_id}`;
+            } catch {
+              enriched = null;
+            }
+          }
+          const titleCandidate = res.title_hint?.trim() || cleanTitle;
+          if (!enriched && titleCandidate.length >= 6) {
+            try {
+              enriched = await this.api.lookupByTitle(titleCandidate);
+              if (enriched) sourceLabel = 'Crossref title match';
+            } catch {
+              enriched = null;
+            }
+          }
+
+          if (enriched) {
             const updated = await this.api.updateItem(wid, itemId, {
-              title: enriched.title,
-              authors: enriched.authors,
+              item_type: enriched.item_type,
+              title: enriched.title || titleCandidate,
+              authors: enriched.authors.length > 0 ? enriched.authors : parseHintAuthors(res.author_hint),
               year: enriched.year ?? undefined,
+              date_issued: enriched.date_issued ?? undefined,
               venue: enriched.venue ?? undefined,
               volume: enriched.volume ?? undefined,
               issue: enriched.issue ?? undefined,
               pages: enriched.pages ?? undefined,
-              doi: enriched.doi ?? res.detected_doi,
+              publisher: enriched.publisher ?? undefined,
+              doi: enriched.doi ?? res.detected_doi ?? undefined,
+              isbn: enriched.isbn ?? undefined,
+              issn: enriched.issn ?? undefined,
+              arxiv_id: enriched.arxiv_id ?? res.detected_arxiv_id ?? undefined,
+              url: enriched.url ?? undefined,
               abstract_text: enriched.abstract_text ?? undefined
             });
             this.items = this.items.map((i) => (i.id === itemId ? updated : i));
-            this.notify(`Uploaded & enriched "${updated.title}"`, 'success');
-          } catch {
+            this.notify(`Imported & extracted "${updated.title}" (${sourceLabel})`, 'success');
+          } else if (res.title_hint || res.author_hint || res.detected_doi || res.detected_arxiv_id) {
+            const hintAuthors = parseHintAuthors(res.author_hint);
+            const updated = await this.api.updateItem(wid, itemId, {
+              title: res.title_hint?.trim() || cleanTitle,
+              authors: hintAuthors.length > 0 ? hintAuthors : undefined,
+              doi: res.detected_doi ?? undefined,
+              arxiv_id: res.detected_arxiv_id ?? undefined
+            });
+            this.items = this.items.map((i) => (i.id === itemId ? updated : i));
             this.notify(
-              `Uploaded "${file.name}" (DOI detected: ${res.detected_doi})`,
-              res.deduplicated ? 'info' : 'success'
+              `Imported "${updated.title}" using PDF metadata hints${res.deduplicated ? ' · deduplicated' : ''}`,
+              'success'
+            );
+          } else {
+            this.notify(
+              res.deduplicated
+                ? `Attached "${file.name}" (deduplicated via SHA-256)`
+                : `Uploaded "${file.name}"`,
+              'success'
             );
           }
         } else {
@@ -960,6 +1305,41 @@ export class SitasiaStore {
     this.activeTabId = tab.id;
   }
 
+  async openPrimaryPdfForItem(itemId: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    const item = this.itemsById.get(itemId);
+    if (!wid || !item || this.openingPdfItemId === itemId) return;
+
+    this.openingPdfItemId = itemId;
+    try {
+      const attachments =
+        this.selectedItemId === itemId && this.selectedAttachments.length > 0
+          ? this.selectedAttachments
+          : await this.api.listAttachments(wid, itemId);
+
+      const pdf =
+        attachments.find(
+          (a) =>
+            a.mime_type === 'application/pdf' ||
+            a.file_name.toLowerCase().endsWith('.pdf')
+        ) ?? attachments[0];
+
+      if (!pdf) {
+        const next = new Set(this.pdfItemIds);
+        next.delete(itemId);
+        this.pdfItemIds = next;
+        this.notify('No attached PDF found for this reference', 'info');
+        return;
+      }
+
+      this.openPdfTab(pdf, item.title);
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Failed to open PDF', 'error');
+    } finally {
+      this.openingPdfItemId = null;
+    }
+  }
+
   closePdfTab(tabId: string): void {
     const idx = this.openTabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
@@ -972,11 +1352,13 @@ export class SitasiaStore {
   async quickCopyCitation(itemIds?: string[]): Promise<void> {
     const ids = itemIds && itemIds.length > 0
       ? itemIds
-      : this.selectedIds.length > 0
-        ? this.selectedIds
-        : this.selectedItemId
-          ? [this.selectedItemId]
-          : [];
+      : this.checkedIds.length > 0
+        ? this.checkedIds
+        : this.selectedIds.length > 0
+          ? this.selectedIds
+          : this.selectedItemId
+            ? [this.selectedItemId]
+            : [];
     if (ids.length === 0) {
       this.notify('Select a reference first to copy a citation', 'info');
       return;
@@ -1017,6 +1399,156 @@ export class SitasiaStore {
     const col = await this.api.createCollection(wid, { name, parent_id: parentId });
     this.collections = [...this.collections, col];
     this.notify(`Created collection "${col.name}"`, 'success');
+  }
+
+  async bulkAddToCollection(itemIds: string[], collectionId: string): Promise<number> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !collectionId || itemIds.length === 0) return 0;
+    let added = 0;
+    for (const itemId of itemIds) {
+      try {
+        await this.api.addItemToCollection(wid, collectionId, itemId);
+        added += 1;
+      } catch {
+        // continue adding remaining items
+      }
+    }
+    if (this.activeCollectionId === collectionId && this.scopedItemIds) {
+      const next = new Set(this.scopedItemIds);
+      for (const id of itemIds) next.add(id);
+      this.scopedItemIds = next;
+    }
+    const colName = this.collections.find((c) => c.id === collectionId)?.name ?? 'collection';
+    this.notify(`Added ${added} paper(s) to "${colName}"`, 'success');
+    return added;
+  }
+
+  async bulkAddToTag(itemIds: string[], tagId: string): Promise<number> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !tagId || itemIds.length === 0) return 0;
+    let added = 0;
+    for (const itemId of itemIds) {
+      try {
+        await this.api.addTagToItem(wid, tagId, itemId);
+        added += 1;
+      } catch {
+        // continue tagging remaining items
+      }
+    }
+    await this.refreshSmartTagCaches(wid);
+    const tagName = this.tags.find((t) => t.id === tagId)?.name ?? 'tag';
+    this.notify(`Tagged ${added} paper(s) with "${tagName}"`, 'success');
+    return added;
+  }
+
+  async bulkAddToGroup(
+    itemIds: string[],
+    targetWorkspaceId: string
+  ): Promise<{ added: number; skipped: number }> {
+    const sourceWid = this.activeWorkspaceId;
+    if (!sourceWid || !targetWorkspaceId || sourceWid === targetWorkspaceId || itemIds.length === 0) {
+      return { added: 0, skipped: 0 };
+    }
+    const groupName = this.workspaces.find((w) => w.id === targetWorkspaceId)?.name ?? 'group';
+    let existingDois = new Set<string>();
+    let existingTitles = new Set<string>();
+    try {
+      const existing = await this.api.listItems(targetWorkspaceId, {
+        is_trashed: false,
+        limit: 500
+      });
+      existingDois = new Set(
+        existing
+          .map((e) => e.doi?.trim().toLowerCase())
+          .filter((d): d is string => Boolean(d))
+      );
+      existingTitles = new Set(existing.map((e) => e.title.trim().toLowerCase()));
+    } catch {
+      // proceed without pre-dedup if list fails
+    }
+
+    let added = 0;
+    let skipped = 0;
+    for (const itemId of itemIds) {
+      const item = this.itemsById.get(itemId);
+      if (!item) continue;
+      const doiKey = item.doi?.trim().toLowerCase() ?? '';
+      const titleKey = item.title.trim().toLowerCase();
+      if ((doiKey && existingDois.has(doiKey)) || (titleKey && existingTitles.has(titleKey))) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const created = await this.api.createItem(targetWorkspaceId, {
+          item_type: item.item_type,
+          citation_key: item.citation_key,
+          title: item.title,
+          abstract_text: item.abstract_text ?? undefined,
+          authors: item.authors,
+          year: item.year ?? undefined,
+          date_issued: item.date_issued ?? undefined,
+          venue: item.venue ?? undefined,
+          volume: item.volume ?? undefined,
+          issue: item.issue ?? undefined,
+          pages: item.pages ?? undefined,
+          publisher: item.publisher ?? undefined,
+          doi: item.doi ?? undefined,
+          isbn: item.isbn ?? undefined,
+          issn: item.issn ?? undefined,
+          arxiv_id: item.arxiv_id ?? undefined,
+          pmid: item.pmid ?? undefined,
+          url: item.url ?? undefined,
+          language: item.language ?? undefined,
+          extra_json: item.extra_json
+        });
+        if (doiKey) existingDois.add(doiKey);
+        if (titleKey) existingTitles.add(titleKey);
+
+        // Copy attached PDFs (server deduplicates storage automatically via SHA-256)
+        if (this.pdfItemIds.has(item.id)) {
+          try {
+            const atts = await this.api.listAttachments(sourceWid, item.id);
+            for (const att of atts) {
+              const bytes = await this.api.fetchAttachmentBytes(sourceWid, att.id);
+              const file = new File([bytes as BlobPart], att.file_name, {
+                type: att.mime_type || 'application/pdf'
+              });
+              await this.api.uploadAttachment(targetWorkspaceId, created.id, file);
+            }
+          } catch {
+            // metadata copy succeeded even if attachment transfer failed
+          }
+        }
+        added += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+
+    this.notify(
+      `Added ${added} paper(s) to group "${groupName}"${skipped > 0 ? ` (${skipped} skipped/duplicate)` : ''}`,
+      added > 0 ? 'success' : 'info'
+    );
+    return { added, skipped };
+  }
+
+  async bulkUpdateItems(itemIds: string[], patch: UpdateItemInput): Promise<void> {
+    if (itemIds.length === 0) return;
+    for (const id of itemIds) {
+      try {
+        await this.updateItem(id, patch);
+      } catch {
+        // continue updating remaining selected items
+      }
+    }
+    if (patch.is_trashed) {
+      this.clearChecked();
+      this.notify(`Moved ${itemIds.length} paper(s) to trash`, 'info');
+    } else if (patch.is_read === true) {
+      this.notify(`Marked ${itemIds.length} paper(s) as read`, 'success');
+    } else if (patch.is_favorite === true) {
+      this.notify(`Starred ${itemIds.length} paper(s)`, 'success');
+    }
   }
 
   async deleteCollection(cid: string): Promise<void> {

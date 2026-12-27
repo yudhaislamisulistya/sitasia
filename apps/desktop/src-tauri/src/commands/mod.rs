@@ -8,13 +8,16 @@ use sitasia_core::ai::{
     StructuredPaperSummary,
 };
 use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::lookup::author_profile::{AuthorProfileSummary, AuthorWorksResponse};
 use sitasia_core::lookup::citation_graph::CitationGraph;
+use sitasia_core::lookup::paper_search::{PaperSearchQuery, PaperSearchResponse};
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
     Workspace, WorkspaceType, DEFAULT_PDF_FILENAME_TEMPLATE,
 };
 use sitasia_core::parsers::{render_obsidian_note_markdown, ReferenceFormat};
+use sitasia_core::plugins::{google_docs_bundle, GoogleDocsBundle};
 use sitasia_sync::{SyncReport, SyncStatus};
 use tauri::State;
 use uuid::Uuid;
@@ -25,6 +28,13 @@ use crate::db::{
     ImportResult, ListItemsParams, SearchParams, SearchResponse, UpdateAnnotationInput,
     UpdateCollectionInput, UpdateItemInput, UpdateNoteInput, UpdateTagInput,
     UploadAttachmentResponse, UploadStyleInput,
+};
+use crate::plugin_installer::{
+    get_plugin_install_status as read_plugin_status,
+    install_libreoffice_plugin as run_install_libreoffice,
+    install_word_plugin as run_install_word,
+    uninstall_word_plugin as run_uninstall_word,
+    PluginActionResult, PluginInstallStatus,
 };
 use crate::state::DesktopState;
 use crate::updater::{check_github_updates, UpdateInfo};
@@ -208,6 +218,60 @@ pub async fn lookup_identifier(
     state
         .lookup
         .lookup_identifier(&identifier)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn lookup_by_title(
+    state: State<'_, DesktopState>,
+    title: String,
+) -> Result<Option<ItemDraft>, String> {
+    state
+        .lookup
+        .lookup_by_title(&title)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn search_papers(
+    state: State<'_, DesktopState>,
+    query: PaperSearchQuery,
+) -> Result<PaperSearchResponse, String> {
+    state
+        .lookup
+        .search_papers(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn search_author_profiles(
+    state: State<'_, DesktopState>,
+    query: String,
+) -> Result<Vec<AuthorProfileSummary>, String> {
+    state
+        .lookup
+        .search_author_profiles(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fetch_author_works(
+    state: State<'_, DesktopState>,
+    openalex_id: Option<String>,
+    orcid: Option<String>,
+    sinta_id: Option<String>,
+) -> Result<AuthorWorksResponse, String> {
+    state
+        .lookup
+        .fetch_author_works(
+            openalex_id.as_deref(),
+            orcid.as_deref(),
+            sinta_id.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())
 }
@@ -1109,4 +1173,44 @@ pub async fn ai_semantic_search(
         limit.unwrap_or(25).clamp(1, 100),
     )
     .await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_plugin_install_status(
+    state: State<'_, DesktopState>,
+) -> Result<PluginInstallStatus, String> {
+    let data_dir = state.db.data_dir();
+    Ok(read_plugin_status(&data_dir))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn install_word_plugin(
+    state: State<'_, DesktopState>,
+    server_origin: Option<String>,
+) -> Result<PluginActionResult, String> {
+    let data_dir = state.db.data_dir();
+    run_install_word(&data_dir, server_origin.as_deref())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn uninstall_word_plugin(
+    state: State<'_, DesktopState>,
+) -> Result<PluginActionResult, String> {
+    let data_dir = state.db.data_dir();
+    run_uninstall_word(&data_dir)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn install_libreoffice_plugin(
+    state: State<'_, DesktopState>,
+) -> Result<PluginActionResult, String> {
+    let data_dir = state.db.data_dir();
+    tokio::task::spawn_blocking(move || run_install_libreoffice(&data_dir))
+        .await
+        .map_err(|e| format!("Plugin installer task failed: {e}"))?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_google_docs_bundle() -> Result<GoogleDocsBundle, String> {
+    Ok(google_docs_bundle())
 }

@@ -1,0 +1,257 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top" />
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --bg: #f6f8f8;
+        --surface: #ffffff;
+        --border: #d9e2e2;
+        --text: #162426;
+        --muted: #526769;
+        --accent: #0e5a5f;
+        --accent-soft: #e6f2f2;
+        --danger: #b42318;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-size: 12px;
+        color: var(--text);
+        background: var(--bg);
+        padding: 12px;
+      }
+      h1 { margin: 0 0 2px; font-size: 14px; }
+      .sub { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
+      label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin: 8px 0 3px; }
+      input, select {
+        width: 100%;
+        padding: 6px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        font-size: 12px;
+      }
+      .btn {
+        width: 100%;
+        margin-top: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-primary { background: var(--accent); color: #fff; }
+      .btn-secondary { background: var(--surface); border-color: var(--border); color: var(--text); }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+        margin-bottom: 10px;
+      }
+      .row { display: flex; gap: 6px; }
+      .list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
+      .item {
+        width: 100%;
+        text-align: left;
+        padding: 7px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        cursor: pointer;
+      }
+      .item.selected { border-color: var(--accent); background: var(--accent-soft); }
+      .status { margin-top: 6px; font-size: 11px; color: var(--accent); }
+      .status.err { color: var(--danger); }
+      .hidden { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>Sitasia Cite</h1>
+    <p class="sub">Google Docs Add-on (Self-Hosted Server API)</p>
+
+    <div class="card">
+      <button type="button" class="btn btn-secondary" style="margin-top:0" onclick="toggleSettings()">Server Settings</button>
+      <div id="settings-box" class="hidden">
+        <label for="server-url">Sitasia Server URL</label>
+        <input id="server-url" type="url" placeholder="https://sitasia.example.com" />
+        <label for="api-key">API Key (sit_*)</label>
+        <input id="api-key" type="password" placeholder="sit_..." />
+        <button type="button" class="btn btn-primary" onclick="saveSettings()">Save &amp; Connect</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <label for="workspace-select">Workspace</label>
+      <select id="workspace-select" onchange="loadStyles()"></select>
+      <label for="style-select">Citation Style</label>
+      <select id="style-select">
+        <option value="apa">APA 7th Edition</option>
+        <option value="ieee">IEEE</option>
+        <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
+        <option value="indonesia-ieee">Indonesia Numerik (IEEE / SINTA)</option>
+      </select>
+      <label for="search-input">Search Library</label>
+      <div class="row">
+        <input id="search-input" type="search" placeholder="Title, author, DOI..." />
+        <button type="button" class="btn btn-primary" style="width:auto;margin-top:0" onclick="doSearch()">Find</button>
+      </div>
+      <ul id="results" class="list"></ul>
+      <button type="button" id="insert-btn" class="btn btn-primary" disabled onclick="insertCite()">Insert Citation</button>
+      <button type="button" class="btn btn-secondary" onclick="insertBib()">Insert Bibliography (<span id="cited-count">0</span>)</button>
+      <button type="button" class="btn btn-secondary" onclick="clearCited()">Clear Document Citation List</button>
+      <div id="status" class="status"></div>
+    </div>
+
+    <script>
+      var selectedId = null;
+
+      function setStatus(msg, isErr) {
+        var el = document.getElementById('status');
+        el.textContent = msg || '';
+        el.className = isErr ? 'status err' : 'status';
+      }
+
+      function toggleSettings() {
+        document.getElementById('settings-box').classList.toggle('hidden');
+      }
+
+      function renderCitedCount(ids) {
+        document.getElementById('cited-count').textContent = String((ids || []).length);
+      }
+
+      function init() {
+        google.script.run.withSuccessHandler(function (cfg) {
+          document.getElementById('server-url').value = cfg.serverUrl || '';
+          document.getElementById('api-key').value = cfg.apiKey || '';
+          if (cfg.style) document.getElementById('style-select').value = cfg.style;
+          if (cfg.serverUrl && cfg.apiKey) {
+            refreshMeta(cfg.workspaceId);
+          } else {
+            document.getElementById('settings-box').classList.remove('hidden');
+          }
+        }).getConfig();
+        google.script.run.withSuccessHandler(renderCitedCount).getCitedIds();
+      }
+
+      function saveSettings() {
+        var url = document.getElementById('server-url').value.trim();
+        var key = document.getElementById('api-key').value.trim();
+        var wid = document.getElementById('workspace-select').value;
+        var style = document.getElementById('style-select').value;
+        setStatus('Connecting...', false);
+        google.script.run
+          .withSuccessHandler(function () {
+            setStatus('Connected to Sitasia Server.', false);
+            document.getElementById('settings-box').classList.add('hidden');
+            refreshMeta(wid);
+          })
+          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
+          .saveConfig(url, key, wid, style);
+      }
+
+      function refreshMeta(preferredWid) {
+        google.script.run
+          .withSuccessHandler(function (workspaces) {
+            var sel = document.getElementById('workspace-select');
+            sel.innerHTML = '';
+            (workspaces || []).forEach(function (w) {
+              var opt = document.createElement('option');
+              opt.value = w.id;
+              opt.textContent = w.name;
+              if (w.id === preferredWid) opt.selected = true;
+              sel.appendChild(opt);
+            });
+            loadStyles();
+            doSearch();
+          })
+          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
+          .listWorkspaces();
+      }
+
+      function loadStyles() {
+        var wid = document.getElementById('workspace-select').value;
+        google.script.run.withSuccessHandler(function (styles) {
+          if (!styles || !styles.length) return;
+          var sel = document.getElementById('style-select');
+          var prev = sel.value;
+          sel.innerHTML = '';
+          styles.forEach(function (s) {
+            var opt = document.createElement('option');
+            opt.value = s.id;
+            opt.textContent = s.name;
+            if (s.id === prev) opt.selected = true;
+            sel.appendChild(opt);
+          });
+        }).listStyles(wid);
+      }
+
+      function doSearch() {
+        var q = document.getElementById('search-input').value;
+        var wid = document.getElementById('workspace-select').value;
+        setStatus('Searching...', false);
+        google.script.run
+          .withSuccessHandler(function (hits) {
+            var ul = document.getElementById('results');
+            ul.innerHTML = '';
+            selectedId = null;
+            document.getElementById('insert-btn').disabled = true;
+            (hits || []).forEach(function (hit) {
+              var item = hit.item || hit;
+              var li = document.createElement('li');
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'item';
+              btn.textContent = item.title + (item.year ? ' (' + item.year + ')' : '');
+              btn.onclick = function () {
+                selectedId = item.id;
+                Array.prototype.forEach.call(ul.querySelectorAll('.item'), function (n) { n.classList.remove('selected'); });
+                btn.classList.add('selected');
+                document.getElementById('insert-btn').disabled = false;
+              };
+              li.appendChild(btn);
+              ul.appendChild(li);
+            });
+            setStatus((hits || []).length + ' references found.', false);
+          })
+          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
+          .searchLibrary(q, wid);
+      }
+
+      function insertCite() {
+        if (!selectedId) return;
+        var style = document.getElementById('style-select').value;
+        var wid = document.getElementById('workspace-select').value;
+        google.script.run
+          .withSuccessHandler(function (res) {
+            renderCitedCount(res.citedIds);
+            setStatus('Inserted: ' + res.inserted, false);
+          })
+          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
+          .insertCitationAtCursor(selectedId, style, wid);
+      }
+
+      function insertBib() {
+        var style = document.getElementById('style-select').value;
+        var wid = document.getElementById('workspace-select').value;
+        google.script.run
+          .withSuccessHandler(function (n) { setStatus('Inserted bibliography (' + n + ' entries).', false); })
+          .withFailureHandler(function (e) { setStatus(e.message || String(e), true); })
+          .insertBibliography(style, wid);
+      }
+
+      function clearCited() {
+        google.script.run.withSuccessHandler(function (ids) {
+          renderCitedCount(ids);
+          setStatus('Cleared cited list.', false);
+        }).clearCitedIds();
+      }
+
+      document.addEventListener('DOMContentLoaded', init);
+    </script>
+  </body>
+</html>

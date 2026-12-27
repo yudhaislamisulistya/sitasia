@@ -30,6 +30,7 @@ pub struct Config {
     pub max_upload_bytes: usize,
     pub auth_rate_limit_per_min: usize,
     pub trust_proxy_headers: bool,
+    pub semantic_scholar_api_key: Option<String>,
 }
 
 impl Config {
@@ -124,6 +125,11 @@ impl Config {
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
             .unwrap_or(false);
 
+        let semantic_scholar_api_key = env::var("SEMANTIC_SCHOLAR_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+
         Ok(Self {
             port,
             database_url,
@@ -136,6 +142,7 @@ impl Config {
             max_upload_bytes,
             auth_rate_limit_per_min,
             trust_proxy_headers,
+            semantic_scholar_api_key,
         })
     }
 }

@@ -1213,3 +1213,350 @@ fn indonesian_csl_presets_format_dkk_and_numeric() {
     assert_eq!(id_num.in_text[1], "[2]");
     assert!(id_num.bibliography[0].contains("[1]"));
 }
+
+#[test]
+fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
+    use sitasia_core::plugins::{
+        build_libreoffice_oxt_bytes, crc32_ieee, google_docs_bundle, render_word_manifest_xml,
+        sanitize_plugin_origin, GOOGLE_DOCS_APPSSCRIPT_JSON, GOOGLE_DOCS_CODE_GS,
+        GOOGLE_DOCS_SIDEBAR_HTML, LIBREOFFICE_ADDONS_XCU, LIBREOFFICE_DESCRIPTION_XML,
+        LIBREOFFICE_MANIFEST_XML, LIBREOFFICE_WRITER_PY, WORD_ADDIN_CSS, WORD_ADDIN_HTML,
+        WORD_ADDIN_JS,
+    };
+
+    assert_eq!(
+        sanitize_plugin_origin("http://127.0.0.1:23119").unwrap(),
+        "http://127.0.0.1:23119"
+    );
+    assert_eq!(
+        sanitize_plugin_origin("https://sitasia.example.com/").unwrap(),
+        "https://sitasia.example.com"
+    );
+    assert!(sanitize_plugin_origin("javascript:alert(1)").is_err());
+    assert!(sanitize_plugin_origin("https://evil.example/<script>").is_err());
+
+    let manifest = render_word_manifest_xml(
+        "https://sitasia.example.com/word-addin/index.html?a=1&b=2",
+        "0.2.0",
+    );
+    assert!(manifest.contains("<Version>0.2.0.0</Version>"));
+    assert!(manifest.contains(
+        r#"<SourceLocation DefaultValue="https://sitasia.example.com/word-addin/index.html?a=1&amp;b=2" />"#
+    ));
+
+    // Standard IEEE CRC-32 check vector ("123456789" -> 0xCBF43926).
+    assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+
+    let oxt = build_libreoffice_oxt_bytes();
+    assert!(oxt.starts_with(b"PK\x03\x04"));
+    assert!(oxt.len() > 100);
+    let eocd_pos = oxt.len() - 22;
+    assert_eq!(&oxt[eocd_pos..eocd_pos + 4], b"PK\x05\x06");
+    let total_entries = u16::from_le_bytes([oxt[eocd_pos + 10], oxt[eocd_pos + 11]]);
+    assert_eq!(total_entries, 4);
+    let oxt_lossy = String::from_utf8_lossy(&oxt);
+    for entry in [
+        "META-INF/manifest.xml",
+        "description.xml",
+        "Addons.xcu",
+        "python/sitasia_writer.py",
+    ] {
+        assert!(oxt_lossy.contains(entry), "missing entry {entry} in .oxt");
+    }
+
+    let bundle = google_docs_bundle();
+    assert!(bundle.appsscript_json.contains("\"V8\""));
+    assert!(bundle.code_gs.contains("function onOpen("));
+    assert!(bundle.sidebar_html.contains("google.script.run"));
+
+    // Guard against drift between embedded assets in sitasia-core and extensions/ when present.
+    let ext_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+    if ext_root.exists() {
+        let pairs: &[(&str, &str)] = &[
+            ("word-addin/index.html", WORD_ADDIN_HTML),
+            ("word-addin/taskpane.css", WORD_ADDIN_CSS),
+            ("word-addin/taskpane.js", WORD_ADDIN_JS),
+            (
+                "libreoffice-writer/META-INF/manifest.xml",
+                LIBREOFFICE_MANIFEST_XML,
+            ),
+            (
+                "libreoffice-writer/description.xml",
+                LIBREOFFICE_DESCRIPTION_XML,
+            ),
+            ("libreoffice-writer/Addons.xcu", LIBREOFFICE_ADDONS_XCU),
+            (
+                "libreoffice-writer/python/sitasia_writer.py",
+                LIBREOFFICE_WRITER_PY,
+            ),
+            (
+                "google-docs-addon/appsscript.json",
+                GOOGLE_DOCS_APPSSCRIPT_JSON,
+            ),
+            ("google-docs-addon/Code.gs", GOOGLE_DOCS_CODE_GS),
+            ("google-docs-addon/Sidebar.html", GOOGLE_DOCS_SIDEBAR_HTML),
+        ];
+        for (rel, embedded) in pairs {
+            let disk = std::fs::read_to_string(ext_root.join(rel))
+                .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+            assert_eq!(
+                *embedded, disk,
+                "embedded plugin asset {rel} drifted from extensions/{rel}"
+            );
+        }
+    }
+
+    // Verify ZIP archive integrity (CRC-32, central directory, offsets) via Python zipfile if available.
+    let tmp_path = std::env::temp_dir().join(format!("sitasia-oxt-test-{}.oxt", Uuid::now_v7()));
+    std::fs::write(&tmp_path, &oxt).expect("write temp oxt");
+    let py_result = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'python/sitasia_writer.py'], names",
+        ])
+        .arg(&tmp_path)
+        .output();
+    let _ = std::fs::remove_file(&tmp_path);
+        if let Ok(output) = py_result {
+        assert!(
+            output.status.success(),
+            "python3 zipfile validation failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn crossref_title_search_similarity_guard() {
+    use sitasia_core::lookup::crossref::parse_crossref_search_json;
+
+    let body = r#"{
+        "message": {
+            "items": [
+                {
+                    "type": "journal-article",
+                    "title": ["Attention Is All You Need"],
+                    "author": [{"given": "Ashish", "family": "Vaswani"}],
+                    "issued": {"date-parts": [[2017]]},
+                    "DOI": "10.48550/arXiv.1706.03762"
+                }
+            ]
+        }
+    }"#;
+
+    let matched = parse_crossref_search_json(body, "Attention is all you need!")
+        .expect("parse match")
+        .expect("should match close title");
+    assert_eq!(matched.title, "Attention Is All You Need");
+    assert_eq!(matched.year, Some(2017));
+
+    let rejected = parse_crossref_search_json(body, "Quantum Computing in Healthcare Systems")
+        .expect("parse non-match");
+    assert!(rejected.is_none());
+}
+
+#[test]
+fn ai_custom_provider_validation_and_paths() {
+    use sitasia_core::ai::{resolve_custom_endpoint, validate_ai_endpoint_url, AiProvider};
+
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "https://openrouter.ai/api").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://127.0.0.1:1234").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://remote.example.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://169.254.169.254/latest").is_err());
+
+    assert_eq!(
+        resolve_custom_endpoint("https://api.deepseek.com", None, "chat/completions"),
+        "https://api.deepseek.com/v1/chat/completions"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://openrouter.ai/api/v1", None, "chat/completions"),
+        "https://openrouter.ai/api/v1/chat/completions"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://my-gateway.example", Some("/custom/chat"), "chat/completions"),
+        "https://my-gateway.example/custom/chat"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://my-gateway.example/v1/chat/completions", None, "chat/completions"),
+        "https://my-gateway.example/v1/chat/completions"
+    );
+}
+
+#[test]
+fn bibtex_duplicate_keys_auto_disambiguate_and_dedup_detects_true_duplicates() {
+    use sitasia_core::dedup::{find_duplicates, DedupConfig};
+    use sitasia_core::parsers::parse_bibtex;
+
+    let bib = r#"
+@article{sulistya2024,
+  title = {Optimasi Jaringan Komputer Kampus},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Informatika},
+  note = {contact: test@example.org}
+}
+
+@article{sulistya2024,
+  title = {Analisis Keamanan Sistem Informasi Modern},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Teknologi}
+}
+
+@article{sulistya2024,
+  title = {Optimasi Jaringan Komputer Kampus},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Informatika}
+}
+"#;
+
+    let drafts = parse_bibtex(bib).expect("duplicate keys must not fail parsing");
+    assert_eq!(drafts.len(), 3);
+    assert_eq!(drafts[0].citation_key.as_deref(), Some("sulistya2024"));
+    assert_eq!(drafts[1].citation_key.as_deref(), Some("sulistya2024a"));
+    assert_eq!(drafts[2].citation_key.as_deref(), Some("sulistya2024b"));
+
+    let ws = Uuid::now_v7();
+    let items: Vec<sitasia_core::Item> = drafts.into_iter().map(|d| d.into_item(ws, None)).collect();
+    let dups = find_duplicates(&items, &DedupConfig::default());
+    assert!(
+        !dups.is_empty(),
+        "true duplicate paper imported with disambiguated key must be flagged by Duplicates detector"
+    );
+    assert!(dups
+        .iter()
+        .any(|c| (c.primary_id == items[0].id && c.duplicate_id == items[2].id)
+            || (c.primary_id == items[2].id && c.duplicate_id == items[0].id)));
+}
+
+#[test]
+fn paper_search_parsers_and_dedup_merge() {
+    use sitasia_core::lookup::paper_search::{
+        merge_and_deduplicate_paper_results, parse_arxiv_search_atom,
+        parse_crossref_works_search_json, parse_openalex_search_json,
+        parse_semantic_scholar_search_json,
+    };
+
+    let oa_json = r#"{
+        "results": [{
+            "id": "https://openalex.org/W1",
+            "title": "Attention Is All You Need",
+            "type": "article",
+            "publication_year": 2017,
+            "cited_by_count": 100000,
+            "doi": "https://doi.org/10.48550/arXiv.1706.03762",
+            "authorships": [{"author": {"display_name": "Ashish Vaswani"}}],
+            "primary_location": {"source": {"display_name": "NeurIPS"}},
+            "open_access": {"oa_url": "https://arxiv.org/pdf/1706.03762.pdf"},
+            "abstract_inverted_index": {"Transformers": [0], "use": [1], "attention.": [2]}
+        }]
+    }"#;
+    let oa = parse_openalex_search_json(oa_json).expect("parse openalex");
+    assert_eq!(oa.len(), 1);
+    assert_eq!(oa[0].abstract_text.as_deref(), Some("Transformers use attention."));
+
+    let s2_json = r#"{
+        "data": [{
+            "paperId": "s2-1",
+            "title": "Attention Is All You Need",
+            "year": 2017,
+            "venue": "NeurIPS",
+            "citationCount": 125000,
+            "abstract": "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms.",
+            "externalIds": {"DOI": "10.48550/arXiv.1706.03762", "ArXiv": "1706.03762"},
+            "authors": [{"name": "Ashish Vaswani"}]
+        }]
+    }"#;
+    let s2 = parse_semantic_scholar_search_json(s2_json).expect("parse s2");
+    assert_eq!(s2.len(), 1);
+    assert_eq!(s2[0].arxiv_id.as_deref(), Some("1706.03762"));
+
+    let cr_json = r#"{
+        "message": {
+            "items": [{
+                "type": "journal-article",
+                "title": ["Deep Learning"],
+                "author": [{"given": "Yann", "family": "LeCun"}],
+                "issued": {"date-parts": [[2015]]},
+                "DOI": "10.1038/nature14539",
+                "is-referenced-by-count": 70000
+            }]
+        }
+    }"#;
+    let cr = parse_crossref_works_search_json(cr_json).expect("parse crossref");
+    assert_eq!(cr.len(), 1);
+
+    let ax_xml = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+            <id>http://arxiv.org/abs/1706.03762v7</id>
+            <published>2017-06-12T17:57:34Z</published>
+            <title>Attention Is All You Need</title>
+            <summary>Short summary</summary>
+            <author><name>Ashish Vaswani</name></author>
+        </entry>
+    </feed>"#;
+    let ax = parse_arxiv_search_atom(ax_xml).expect("parse arxiv");
+    assert_eq!(ax.len(), 1);
+    assert_eq!(ax[0].year, Some(2017));
+
+    let merged = merge_and_deduplicate_paper_results(vec![oa, s2, cr, ax], None, None, false, 10);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0].title, "Attention Is All You Need");
+    assert_eq!(merged[0].citation_count, Some(125000));
+    assert!(merged[0].sources.contains(&"openalex".to_string()));
+    assert!(merged[0].sources.contains(&"semantic_scholar".to_string()));
+    assert!(merged[0].oa_pdf_url.is_some());
+}
+
+#[test]
+fn author_profile_openalex_orcid_and_sinta_parsers() {
+    use sitasia_core::lookup::author_profile::{
+        parse_openalex_authors_json, parse_orcid_works_json, parse_sinta_author_html,
+    };
+
+    let oa = r#"{
+        "results": [{
+            "id": "https://openalex.org/A5001234567",
+            "display_name": "Yudha Islami Sulistya",
+            "orcid": "https://orcid.org/0000-0002-1234-5678",
+            "works_count": 24,
+            "cited_by_count": 180,
+            "last_known_institutions": [{"display_name": "Universitas Indonesia"}],
+            "summary_stats": {"h_index": 7, "i10_index": 5}
+        }]
+    }"#;
+    let profiles = parse_openalex_authors_json(oa).expect("parse authors");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, "A5001234567");
+    assert_eq!(profiles[0].orcid.as_deref(), Some("0000-0002-1234-5678"));
+    assert_eq!(profiles[0].h_index, Some(7));
+
+    let orcid = r#"{
+        "group": [{
+            "work-summary": [{
+                "put-code": 42,
+                "title": {"title": {"value": "Adaptive Routing for Campus Networks"}},
+                "publication-date": {"year": {"value": "2024"}},
+                "journal-title": {"value": "Jurnal Jaringan"},
+                "external-ids": {"external-id": [{"external-id-type": "doi", "external-id-value": "10.1234/jj.2024.42"}]}
+            }]
+        }]
+    }"#;
+    let works = parse_orcid_works_json(orcid).expect("parse orcid works");
+    assert_eq!(works.len(), 1);
+    assert_eq!(works[0].doi.as_deref(), Some("10.1234/jj.2024.42"));
+    assert_eq!(works[0].year, Some(2024));
+
+    let sinta_html = r##"
+        <h3><a href="#">Yudha Islami Sulistya</a></h3>
+        <div class="meta-profile"><a href="#">Universitas Contoh</a></div>
+        <div class="stat-num">412</div><div class="stat-text">SINTA Score Overall</div>
+        <div class="stat-num">185</div><div class="stat-text">SINTA Score 3Yr</div>
+    "##;
+    let sinta = parse_sinta_author_html(sinta_html, "6123456");
+    assert_eq!(sinta.name.as_deref(), Some("Yudha Islami Sulistya"));
+    assert_eq!(sinta.affiliation.as_deref(), Some("Universitas Contoh"));
+    assert_eq!(sinta.sinta_score_overall.as_deref(), Some("412"));
+    assert_eq!(sinta.sinta_score_3yr.as_deref(), Some("185"));
+}

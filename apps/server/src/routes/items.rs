@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
@@ -9,7 +11,8 @@ use serde_json::Value;
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
-    generate_citation_key, normalize_doi, Author, Item, ItemDraft, ItemType, WorkspaceRole,
+    disambiguate_citation_key, generate_citation_key, normalize_doi, Author, Item, ItemDraft,
+    ItemType, WorkspaceRole,
 };
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use uuid::Uuid;
@@ -589,9 +592,26 @@ async fn import_items(
     }
 
     let mut tx = state.pool.begin().await?;
+    let existing_keys: Vec<String> = sqlx::query_scalar(
+        "SELECT citation_key FROM items WHERE workspace_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(wid)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut used_keys: HashSet<String> = existing_keys
+        .into_iter()
+        .map(|k| k.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+
     let mut created = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let mut item = draft.into_item(wid, Some(auth.id));
+        let unique_key = disambiguate_citation_key(&item.citation_key, &mut used_keys);
+        if unique_key != item.citation_key {
+            item.citation_key = unique_key;
+            item.refresh_csl_json();
+        }
         insert_item_tx(&mut tx, &mut item).await?;
 
         if let Some(cid) = req.collection_id {

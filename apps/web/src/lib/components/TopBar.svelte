@@ -2,11 +2,16 @@
   import {
     BookOpen,
     Command,
+    Compass,
+    ExternalLink,
     FileText,
+    HelpCircle,
+    Info,
     LogOut,
     Menu,
     Moon,
     Plus,
+    Puzzle,
     RefreshCw,
     Settings,
     Sun,
@@ -16,8 +21,20 @@
   import { app } from '$lib/stores/app.svelte';
 
   let workspaceMenuOpen = $state(false);
+  let helpMenuOpen = $state(false);
+  let workspaceFilter = $state('');
   let creatingWorkspace = $state(false);
   let newWorkspaceName = $state('');
+
+  const filteredPersonalWorkspaces = $derived.by(() => {
+    const q = workspaceFilter.trim().toLowerCase();
+    return app.personalWorkspaces.filter((w) => !q || w.name.toLowerCase().includes(q));
+  });
+
+  const filteredGroupWorkspaces = $derived.by(() => {
+    const q = workspaceFilter.trim().toLowerCase();
+    return app.groupWorkspaces.filter((w) => !q || w.name.toLowerCase().includes(q));
+  });
 
   async function handleCreateWorkspace(event: SubmitEvent) {
     event.preventDefault();
@@ -73,8 +90,19 @@
           }}
         ></button>
         <div class="absolute left-0 top-9 z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg">
-          <div class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Workspaces</div>
-          {#each app.workspaces as ws (ws.id)}
+          {#if app.workspaces.length > 3}
+            <div class="px-1 pb-1.5">
+              <input
+                type="search"
+                bind:value={workspaceFilter}
+                placeholder="Search libraries or groups…"
+                class="box-border h-[30px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          {/if}
+
+          <div class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Personal</div>
+          {#each filteredPersonalWorkspaces as ws (ws.id)}
             <button
               type="button"
               class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
@@ -82,13 +110,36 @@
                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
               onclick={async () => {
                 workspaceMenuOpen = false;
+                workspaceFilter = '';
                 await app.selectWorkspace(ws.id);
               }}
             >
               <span class="truncate">{ws.name}</span>
-              <span class="text-[10px] capitalize text-[var(--text-muted)]">{ws.type}</span>
+              <span class="text-[10px] text-[var(--text-muted)]">personal</span>
             </button>
           {/each}
+
+          <div class="mt-1 px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Groups</div>
+          {#if filteredGroupWorkspaces.length === 0}
+            <p class="px-2 py-1 text-[11px] text-[var(--text-muted)]">No groups found.</p>
+          {:else}
+            {#each filteredGroupWorkspaces as ws (ws.id)}
+              <button
+                type="button"
+                class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
+                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                  : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+                onclick={async () => {
+                  workspaceMenuOpen = false;
+                  workspaceFilter = '';
+                  await app.selectWorkspace(ws.id);
+                }}
+              >
+                <span class="truncate">{ws.name}</span>
+                <span class="text-[10px] text-[var(--text-muted)]">group</span>
+              </button>
+            {/each}
+          {/if}
 
           <div class="my-1 border-t border-[var(--border)]"></div>
           {#if creatingWorkspace}
@@ -145,6 +196,17 @@
       >
         <BookOpen class="h-3.5 w-3.5" />
         Library
+      </button>
+
+      <button
+        type="button"
+        class="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {app.activeTabId === 'discover'
+          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => (app.activeTabId = 'discover')}
+      >
+        <Compass class="h-3.5 w-3.5" />
+        Discover
       </button>
 
       <button
@@ -236,12 +298,80 @@
       </button>
     {/if}
 
+    <div class="relative">
+      <button
+        type="button"
+        aria-label="Help menu"
+        aria-expanded={helpMenuOpen}
+        title="Help & About"
+        class="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        onclick={() => (helpMenuOpen = !helpMenuOpen)}
+      >
+        <HelpCircle class="h-4 w-4" />
+        <span class="hidden sm:inline">Help</span>
+      </button>
+
+      {#if helpMenuOpen}
+        <button
+          type="button"
+          aria-label="Close help menu"
+          class="fixed inset-0 z-30 cursor-default"
+          onclick={() => (helpMenuOpen = false)}
+        ></button>
+        <div class="absolute right-0 top-9 z-40 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg text-xs">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onclick={() => {
+              helpMenuOpen = false;
+              app.aboutOpen = true;
+            }}
+          >
+            <Info class="h-3.5 w-3.5 text-[var(--accent)]" />
+            About Sitasia
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onclick={() => {
+              helpMenuOpen = false;
+              app.openSettings('plugins');
+            }}
+          >
+            <Puzzle class="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            Office Plugins &amp; Setup
+          </button>
+          <div class="my-1 border-t border-[var(--border)]"></div>
+          <a
+            href="https://github.com/yudhaislamisulistya/sitasia"
+            target="_blank"
+            rel="noopener noreferrer"
+            onclick={() => (helpMenuOpen = false)}
+            class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>GitHub Repository</span>
+            <ExternalLink class="h-3 w-3" />
+          </a>
+          <a
+            href="https://github.com/yudhaislamisulistya/sitasia/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            onclick={() => (helpMenuOpen = false)}
+            class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>Report an Issue</span>
+            <ExternalLink class="h-3 w-3" />
+          </a>
+        </div>
+      {/if}
+    </div>
+
     <button
       type="button"
       aria-label="Open settings"
       title="Settings"
       class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-      onclick={() => (app.settingsOpen = true)}
+      onclick={() => app.openSettings('general')}
     >
       <Settings class="h-4 w-4" />
     </button>

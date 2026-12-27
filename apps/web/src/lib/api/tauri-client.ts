@@ -6,6 +6,8 @@ import type {
   AnnotationPosition,
   AnnotationType,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -17,11 +19,16 @@ import type {
   DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
+  PluginActionResult,
+  PluginInstallStatus,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -166,6 +173,30 @@ export class TauriApiClient implements SitasiaApiClient {
 
   lookupIdentifier(identifier: string): Promise<ItemDraft> {
     return tauriInvoke<ItemDraft>('lookup_identifier', { identifier });
+  }
+
+  lookupByTitle(title: string): Promise<ItemDraft | null> {
+    return tauriInvoke<ItemDraft | null>('lookup_by_title', { title });
+  }
+
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
+    return tauriInvoke<PaperSearchResponse>('search_papers', { query: input });
+  }
+
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]> {
+    return tauriInvoke<AuthorProfileSummary[]>('search_author_profiles', { query });
+  }
+
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse> {
+    return tauriInvoke<AuthorWorksResponse>('fetch_author_works', {
+      openalex_id: input.openalex_id || null,
+      orcid: input.orcid || null,
+      sinta_id: input.sinta_id || null
+    });
   }
 
   fetchCitationGraph(input: {
@@ -464,5 +495,38 @@ export class TauriApiClient implements SitasiaApiClient {
 
   getSyncStatus(wid: string): Promise<SyncStatus> {
     return tauriInvoke<SyncStatus>('get_sync_status', { workspace_id: wid });
+  }
+
+  // Office Plugins & 1-Click Installer
+  getPluginInstallStatus(): Promise<PluginInstallStatus> {
+    return tauriInvoke<PluginInstallStatus>('get_plugin_install_status');
+  }
+
+  installWordPlugin(serverOrigin?: string | null): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('install_word_plugin', {
+      server_origin: serverOrigin?.trim() || null
+    });
+  }
+
+  uninstallWordPlugin(): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('uninstall_word_plugin');
+  }
+
+  installLibreOfficePlugin(): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('install_libreoffice_plugin');
+  }
+
+  getGoogleDocsBundle(): Promise<GoogleDocsBundle> {
+    return tauriInvoke<GoogleDocsBundle>('get_google_docs_bundle');
+  }
+
+  getWordManifestDownloadUrl(origin?: string | null): string {
+    const trimmed = origin?.trim();
+    const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';
+    return `http://127.0.0.1:23119/word-addin/manifest.xml${qs}`;
+  }
+
+  getLibreOfficeOxtDownloadUrl(): string {
+    return 'http://127.0.0.1:23119/plugins/sitasia-writer.oxt';
   }
 }

@@ -8,6 +8,8 @@ import type {
   AnnotationType,
   ApiKeyInfo,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -19,11 +21,14 @@ import type {
   CreateApiKeyResponse,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -311,6 +316,38 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<ItemDraft>('/lookup/identifier', {
       method: 'POST',
       body: JSON.stringify({ identifier })
+    });
+  }
+
+  lookupByTitle(title: string): Promise<ItemDraft | null> {
+    return this.requestJson<ItemDraft | null>('/lookup/title', {
+      method: 'POST',
+      body: JSON.stringify({ title })
+    });
+  }
+
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
+    return this.requestJson<PaperSearchResponse>('/lookup/search', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]> {
+    return this.requestJson<AuthorProfileSummary[]>('/lookup/authors/search', {
+      method: 'POST',
+      body: JSON.stringify({ query })
+    });
+  }
+
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse> {
+    return this.requestJson<AuthorWorksResponse>('/lookup/authors/works', {
+      method: 'POST',
+      body: JSON.stringify(input)
     });
   }
 
@@ -716,5 +753,20 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<void>(`/workspaces/${wid}/members/${userId}`, {
       method: 'DELETE'
     });
+  }
+
+  // Office Plugins & Hosted Downloads
+  getGoogleDocsBundle(): Promise<GoogleDocsBundle> {
+    return this.requestJson<GoogleDocsBundle>('/plugins/google-docs');
+  }
+
+  getWordManifestDownloadUrl(origin?: string | null): string {
+    const trimmed = origin?.trim();
+    const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';
+    return `${this.baseUrl}/plugins/word/manifest.xml${qs}`;
+  }
+
+  getLibreOfficeOxtDownloadUrl(): string {
+    return `${this.baseUrl}/plugins/libreoffice/sitasia-writer.oxt`;
   }
 }

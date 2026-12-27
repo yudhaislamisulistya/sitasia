@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description
+  xmlns="http://openoffice.org/extensions/description/2006"
+  xmlns:d="http://openoffice.org/extensions/description/2006"
+  xmlns:l="http://libreoffice.org/extensions/description/2011">
+  <identifier value="org.sitasia.writer" />
+  <version value="0.3.0" />
+  <display-name>
+    <name lang="en">Sitasia Citation Plugin for LibreOffice Writer</name>
+  </display-name>
+  <publisher>
+    <name lang="en">Sitasia</name>
+  </publisher>
+  <dependencies>
+    <l:LibreOffice-minimal-version value="7.0" d:name="LibreOffice 7.0" />
+  </dependencies>
+</description>

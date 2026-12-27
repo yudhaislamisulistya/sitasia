@@ -11,10 +11,11 @@ pub mod lookup;
 pub mod models;
 pub mod parsers;
 pub mod pdf;
+pub mod plugins;
 
 pub use error::{CoreError, CoreResult};
 pub use models::{
-    generate_citation_key, normalize_doi, normalize_title, Annotation, AnnotationType,
-    Attachment, Author, Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace,
-    WorkspaceMember, WorkspaceRole, WorkspaceType,
+    disambiguate_citation_key, generate_citation_key, normalize_doi, normalize_title, Annotation,
+    AnnotationType, Attachment, Author, Collection, Item, ItemDraft, ItemType, Note, Tag, User,
+    Workspace, WorkspaceMember, WorkspaceRole, WorkspaceType,
 };

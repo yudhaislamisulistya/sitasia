@@ -7,6 +7,8 @@ import type {
   AnnotationType,
   ApiKeyInfo,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -19,11 +21,16 @@ import type {
   DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
+  PluginActionResult,
+  PluginInstallStatus,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -93,6 +100,14 @@ export interface SitasiaApiClient {
 
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
+  lookupByTitle(title: string): Promise<ItemDraft | null>;
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse>;
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]>;
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse>;
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;
@@ -229,6 +244,15 @@ export interface SitasiaApiClient {
   configureSyncServer?(serverUrl: string, token: string): Promise<void>;
   triggerSyncNow?(wid: string): Promise<SyncReport>;
   getSyncStatus?(wid: string): Promise<SyncStatus>;
+
+  // Office Plugins & 1-Click Installer
+  getPluginInstallStatus?(): Promise<PluginInstallStatus>;
+  installWordPlugin?(serverOrigin?: string | null): Promise<PluginActionResult>;
+  uninstallWordPlugin?(): Promise<PluginActionResult>;
+  installLibreOfficePlugin?(): Promise<PluginActionResult>;
+  getGoogleDocsBundle?(): Promise<GoogleDocsBundle>;
+  getWordManifestDownloadUrl?(origin?: string | null): string;
+  getLibreOfficeOxtDownloadUrl?(): string;
 }
 
 /** Detect whether the frontend is executing inside the Tauri v2 desktop shell. */

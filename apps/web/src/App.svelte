@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Loader2 } from 'lucide-svelte';
+  import AboutModal from '$lib/components/AboutModal.svelte';
   import AddIdentifierModal from '$lib/components/AddIdentifierModal.svelte';
   import AuthScreen from '$lib/components/AuthScreen.svelte';
   import CitationGraphModal from '$lib/components/CitationGraphModal.svelte';
@@ -8,7 +9,9 @@
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import ImportExportModal from '$lib/components/ImportExportModal.svelte';
   import Inspector from '$lib/components/Inspector.svelte';
+  import MyPublicationsView from '$lib/components/MyPublicationsView.svelte';
   import NewItemModal from '$lib/components/NewItemModal.svelte';
+  import PaperDiscoveryView from '$lib/components/PaperDiscoveryView.svelte';
   import PdfReader from '$lib/components/PdfReader.svelte';
   import SettingsModal from '$lib/components/SettingsModal.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -60,8 +63,14 @@
     <main class="relative flex min-h-0 flex-1 overflow-hidden">
       {#if app.activeTabId === 'library'}
         <Sidebar />
-        <VirtualItemList />
+        {#if app.view === 'my-publications'}
+          <MyPublicationsView />
+        {:else}
+          <VirtualItemList />
+        {/if}
         <Inspector />
+      {:else if app.activeTabId === 'discover'}
+        <PaperDiscoveryView />
       {:else if app.activeTabId === 'slr'}
         <SlrMatrixView />
       {:else if app.activePdfTab}
@@ -78,6 +87,7 @@
   <CitationGraphModal />
   <SettingsModal />
   <SmartCollectionModal />
+  <AboutModal />
 {/if}
 
 <ToastHost />

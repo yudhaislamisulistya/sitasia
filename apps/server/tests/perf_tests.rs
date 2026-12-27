@@ -78,6 +78,7 @@ async fn postgres_gin_search_10k_items_under_50ms() {
         max_upload_bytes: 10 * 1024 * 1024,
         auth_rate_limit_per_min: 1000,
         trust_proxy_headers: false,
+        semantic_scholar_api_key: None,
     };
     let state = AppState::new(pool.clone(), blobs, config);
     let app = build_router(state);

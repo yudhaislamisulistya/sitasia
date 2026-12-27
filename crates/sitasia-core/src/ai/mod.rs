@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr};
 
-use reqwest::{Client, Url};
+use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -15,6 +16,7 @@ pub enum AiProvider {
     Ollama,
     OpenaiCompatible,
     Gemini,
+    Custom,
 }
 
 /// Runtime AI configuration supplied by the user (never persisted server-side).
@@ -22,7 +24,15 @@ pub enum AiProvider {
 pub struct AiConfig {
     pub provider: AiProvider,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embeddings_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_header: Option<String>,
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
@@ -288,7 +298,7 @@ pub fn validate_ai_endpoint_url(provider: AiProvider, raw_url: &str) -> CoreResu
                 ));
             }
         }
-        AiProvider::Ollama | AiProvider::OpenaiCompatible => match parsed.scheme() {
+        AiProvider::Ollama | AiProvider::OpenaiCompatible | AiProvider::Custom => match parsed.scheme() {
             "https" => {}
             "http" if is_loopback_host(host) => {}
             "http" => {
@@ -403,6 +413,49 @@ pub fn parse_structured_summary_text(raw: &str) -> StructuredPaperSummary {
     }
 }
 
+/// Resolve a custom AI endpoint URL from a base URL, optional explicit path, and default `/v1/{suffix}`.
+pub fn resolve_custom_endpoint(
+    base_url: &str,
+    custom_path: Option<&str>,
+    default_v1_suffix: &str,
+) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if let Some(path) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("{trimmed}/{}", path.trim_start_matches('/'));
+    }
+    let suffix = default_v1_suffix.trim_start_matches('/');
+    if trimmed.ends_with(&format!("/{suffix}")) {
+        return trimmed.to_string();
+    }
+    if trimmed.ends_with("/v1") {
+        format!("{trimmed}/{suffix}")
+    } else {
+        format!("{trimmed}/v1/{suffix}")
+    }
+}
+
+fn apply_ai_auth_header(
+    req: RequestBuilder,
+    api_key: Option<&str>,
+    custom_header: Option<&str>,
+) -> CoreResult<RequestBuilder> {
+    let Some(key) = api_key.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(req);
+    };
+    if let Some(header_raw) = custom_header.map(str::trim).filter(|s| !s.is_empty()) {
+        if header_raw.eq_ignore_ascii_case("authorization") {
+            return Ok(req.bearer_auth(key));
+        }
+        let name = HeaderName::from_bytes(header_raw.as_bytes()).map_err(|_| {
+            CoreError::Ai(format!("Invalid custom API key header name '{header_raw}'"))
+        })?;
+        let val = HeaderValue::from_str(key)
+            .map_err(|_| CoreError::Ai("Invalid characters in API key header value".to_string()))?;
+        return Ok(req.header(name, val));
+    }
+    Ok(req.bearer_auth(key))
+}
+
 async fn call_chat_completion(
     client: &Client,
     config: &AiConfig,
@@ -440,19 +493,30 @@ async fn call_chat_completion(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| CoreError::Ai("Ollama returned an empty response".to_string()))
         }
-        AiProvider::OpenaiCompatible => {
+        AiProvider::OpenaiCompatible | AiProvider::Custom => {
             let base = config
                 .base_url
                 .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("https://api.openai.com");
-            let valid = validate_ai_endpoint_url(AiProvider::OpenaiCompatible, base)?;
-            let trimmed = valid.as_str().trim_end_matches('/');
-            let endpoint = if trimmed.ends_with("/v1") {
-                format!("{trimmed}/chat/completions")
-            } else {
-                format!("{trimmed}/v1/chat/completions")
-            };
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if config.provider == AiProvider::Custom {
+                        ""
+                    } else {
+                        "https://api.openai.com"
+                    }
+                });
+            if base.is_empty() {
+                return Err(CoreError::Ai(
+                    "Custom AI provider requires an endpoint URL".to_string(),
+                ));
+            }
+            let valid = validate_ai_endpoint_url(config.provider, base)?;
+            let endpoint = resolve_custom_endpoint(
+                valid.as_str(),
+                config.chat_path.as_deref(),
+                "chat/completions",
+            );
             let body = json!({
                 "model": model,
                 "messages": [
@@ -460,10 +524,11 @@ async fn call_chat_completion(
                     { "role": "user", "content": user_prompt }
                 ]
             });
-            let mut req = client.post(endpoint).json(&body);
-            if let Some(key) = config.api_key.as_deref().filter(|s| !s.trim().is_empty()) {
-                req = req.bearer_auth(key.trim());
-            }
+            let req = apply_ai_auth_header(
+                client.post(endpoint).json(&body),
+                config.api_key.as_deref(),
+                config.api_key_header.as_deref(),
+            )?;
             let resp = req.send().await?.error_for_status()?;
             let data: Value = resp.json().await?;
             data.get("choices")
@@ -475,7 +540,7 @@ async fn call_chat_completion(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    CoreError::Ai("OpenAI-compatible endpoint returned an empty response".to_string())
+                    CoreError::Ai("AI endpoint returned an empty response".to_string())
                 })
         }
         AiProvider::Gemini => {
@@ -736,7 +801,7 @@ pub fn rank_semantic_candidates_with_embeddings(
 fn default_embedding_model(provider: AiProvider) -> &'static str {
     match provider {
         AiProvider::Ollama => "nomic-embed-text",
-        AiProvider::OpenaiCompatible => "text-embedding-3-small",
+        AiProvider::OpenaiCompatible | AiProvider::Custom => "text-embedding-3-small",
         AiProvider::Gemini => "text-embedding-004",
     }
 }
@@ -814,26 +879,38 @@ pub async fn embed_texts(
             }
             Ok(out)
         }
-        AiProvider::OpenaiCompatible => {
+        AiProvider::OpenaiCompatible | AiProvider::Custom => {
             let base = config
                 .base_url
                 .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("https://api.openai.com");
-            let valid = validate_ai_endpoint_url(AiProvider::OpenaiCompatible, base)?;
-            let trimmed = valid.as_str().trim_end_matches('/');
-            let endpoint = if trimmed.ends_with("/v1") {
-                format!("{trimmed}/embeddings")
-            } else {
-                format!("{trimmed}/v1/embeddings")
-            };
-            let mut req = client.post(endpoint).json(&json!({
-                "model": embed_model,
-                "input": texts
-            }));
-            if let Some(key) = config.api_key.as_deref().filter(|s| !s.trim().is_empty()) {
-                req = req.bearer_auth(key.trim());
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if config.provider == AiProvider::Custom {
+                        ""
+                    } else {
+                        "https://api.openai.com"
+                    }
+                });
+            if base.is_empty() {
+                return Err(CoreError::Ai(
+                    "Custom AI provider requires an endpoint URL".to_string(),
+                ));
             }
+            let valid = validate_ai_endpoint_url(config.provider, base)?;
+            let endpoint = resolve_custom_endpoint(
+                valid.as_str(),
+                config.embeddings_path.as_deref(),
+                "embeddings",
+            );
+            let req = apply_ai_auth_header(
+                client.post(endpoint).json(&json!({
+                    "model": embed_model,
+                    "input": texts
+                })),
+                config.api_key.as_deref(),
+                config.api_key_header.as_deref(),
+            )?;
             let data: Value = req.send().await?.error_for_status()?.json().await?;
             let items = data
                 .get("data")

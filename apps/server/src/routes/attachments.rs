@@ -296,6 +296,10 @@ pub struct UploadAttachmentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detected_arxiv_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub grobid_tei_xml: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_source: Option<String>,
@@ -409,6 +413,8 @@ async fn upload_attachment(
     let mut page_count = None;
     let mut detected_doi = None;
     let mut detected_arxiv_id = None;
+    let mut title_hint = None;
+    let mut author_hint = None;
     let mut grobid_tei_xml = None;
 
     if is_pdf {
@@ -422,6 +428,8 @@ async fn upload_attachment(
             page_count = Some(extraction.page_count as i32);
             detected_doi = extraction.detected_doi;
             detected_arxiv_id = extraction.detected_arxiv_id;
+            title_hint = extraction.title_hint;
+            author_hint = extraction.author_hint;
         }
 
         if let Some(grobid_url) = &state.config.grobid_url {
@@ -498,6 +506,8 @@ async fn upload_attachment(
             deduplicated,
             detected_doi,
             detected_arxiv_id,
+            title_hint,
+            author_hint,
             grobid_tei_xml,
             oa_source: None,
             oa_url: None,
@@ -658,6 +668,8 @@ async fn fetch_open_access_pdf(
             deduplicated,
             detected_doi,
             detected_arxiv_id,
+            title_hint: None,
+            author_hint: None,
             grobid_tei_xml: None,
             oa_source: Some(candidate.source),
             oa_url: Some(candidate.url),

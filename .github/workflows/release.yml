@@ -5,17 +5,40 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform to build"
+        type: choice
+        default: "all"
+        options:
+          - all
+          - macos
+          - macos-aarch64
+          - macos-x86_64
+          - windows
+          - linux
+          - docker
+      publish_tag:
+        description: "Optional existing release tag (e.g. v0.3.0) to attach desktop bundles to"
+        type: string
+        required: false
+        default: ""
 
 jobs:
   prepare-release:
-    name: Prepare GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Prepare Release & Matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      has_desktop: ${{ steps.matrix.outputs.has_desktop }}
     steps:
       - uses: actions/checkout@v7
+        if: startsWith(github.ref, 'refs/tags/v')
       - name: Create release if missing
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -25,9 +48,51 @@ jobs:
               --title "Sitasia $TAG" \
               --generate-notes
           fi
+      - name: Package and upload Office plugin artifacts
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          node extensions/libreoffice-writer/scripts/package-oxt.mjs
+          cp extensions/word-addin/manifest.xml /tmp/sitasia-word-manifest.xml
+          gh release upload "$TAG" \
+            extensions/libreoffice-writer/dist/sitasia-writer.oxt \
+            /tmp/sitasia-word-manifest.xml \
+            --clobber
+      - name: Select desktop build matrix
+        id: matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const all = [
+              { os: "windows-latest", target: "x86_64-pc-windows-msvc", bundles: "msi,nsis", artifact_name: "windows-x86_64", group: "windows" },
+              { os: "macos-15", target: "aarch64-apple-darwin", bundles: "dmg", artifact_name: "macos-aarch64", group: "macos" },
+              { os: "macos-15-intel", target: "x86_64-apple-darwin", bundles: "dmg", artifact_name: "macos-x86_64", group: "macos" },
+              { os: "ubuntu-22.04", target: "x86_64-unknown-linux-gnu", bundles: "appimage,deb", artifact_name: "linux-x86_64", group: "linux" },
+            ];
+            const eventName = process.env.EVENT_NAME;
+            const platform = process.env.PLATFORM || "all";
+            let selected;
+            if (eventName === "push" || platform === "all") {
+              selected = all;
+            } else if (platform === "docker") {
+              selected = [];
+            } else {
+              selected = all.filter((entry) => entry.artifact_name === platform || entry.group === platform);
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `matrix=${JSON.stringify({ include: selected })}\n`);
+            fs.appendFileSync(out, `has_desktop=${selected.length > 0 ? "true" : "false"}\n`);
+          '
 
   docker-build:
     name: Build Docker Image (${{ matrix.arch }})
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'docker'
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +144,7 @@ jobs:
     name: Merge & Push Multi-Arch Docker Manifest
     if: github.event_name == 'push'
     needs: docker-build
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,31 +177,13 @@ jobs:
   desktop:
     name: Build Desktop (${{ matrix.artifact_name }})
     needs: prepare-release
-    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
+    if: needs.prepare-release.outputs.has_desktop == 'true'
+    timeout-minutes: 45
     permissions:
       contents: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            targets: x86_64-pc-windows-msvc
-            primary_target: x86_64-pc-windows-msvc
-            secondary_target: ""
-            bundles: msi,nsis
-            artifact_name: windows-x86_64
-          - os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            primary_target: aarch64-apple-darwin
-            secondary_target: x86_64-apple-darwin
-            bundles: dmg
-            artifact_name: macos-arm64-and-x64
-          - os: ubuntu-22.04
-            targets: x86_64-unknown-linux-gnu
-            primary_target: x86_64-unknown-linux-gnu
-            secondary_target: ""
-            bundles: appimage,deb
-            artifact_name: linux-x86_64
+      matrix: ${{ fromJson(needs.prepare-release.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -146,7 +194,7 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.targets }}
+          targets: ${{ matrix.target }}
       - name: Install Linux dependencies
         if: matrix.os == 'ubuntu-22.04'
         run: |
@@ -160,48 +208,35 @@ jobs:
             libxdo-dev \
             libssl-dev
       - name: Set macOS deployment target
-        if: matrix.os == 'macos-latest'
+        if: startsWith(matrix.os, 'macos-')
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "desktop-${{ matrix.artifact_name }}"
+          env-vars: "MACOSX_DEPLOYMENT_TARGET"
+          cache-on-failure: "true"
       - run: pnpm install --frozen-lockfile
-      - name: Build and publish release bundle (${{ matrix.primary_target }})
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Build and publish release bundle (${{ matrix.target }})
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_tag != '')
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NO_STRIP: "true"
         with:
           projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: "Sitasia ${{ github.ref_name }}"
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}
+          releaseName: "Sitasia ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}"
           releaseDraft: false
           retryAttempts: 3
-          args: --target ${{ matrix.primary_target }} --bundles ${{ matrix.bundles }}
-      - name: Build and publish release bundle (${{ matrix.secondary_target }})
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.secondary_target != ''
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NO_STRIP: "true"
-        with:
-          projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: "Sitasia ${{ github.ref_name }}"
-          releaseDraft: false
-          retryAttempts: 3
-          args: --target ${{ matrix.secondary_target }} --bundles ${{ matrix.bundles }}
-      - name: Build bundle (workflow dispatch - ${{ matrix.primary_target }})
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Build bundle (workflow dispatch - ${{ matrix.target }})
+        if: "!startsWith(github.ref, 'refs/tags/v') && inputs.publish_tag == ''"
         env:
           NO_STRIP: "true"
-        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.primary_target }} --bundles ${{ matrix.bundles }}
-      - name: Build bundle (workflow dispatch - ${{ matrix.secondary_target }})
-        if: "!startsWith(github.ref, 'refs/tags/v') && matrix.secondary_target != ''"
-        env:
-          NO_STRIP: "true"
-        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.secondary_target }} --bundles ${{ matrix.bundles }}
+        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - name: Upload bundle artifacts
         uses: actions/upload-artifact@v7
         with:
           name: sitasia-${{ matrix.artifact_name }}
-          path: target/*/release/bundle/**/*
+          path: target/${{ matrix.target }}/release/bundle/**/*
           if-no-files-found: warn

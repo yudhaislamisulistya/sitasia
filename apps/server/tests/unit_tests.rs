@@ -119,6 +119,7 @@ async fn security_headers_and_strict_cors_defaults() {
             max_upload_bytes: 1024 * 1024,
             auth_rate_limit_per_min: 60,
             trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
         },
     ));
 
@@ -166,6 +167,7 @@ async fn security_headers_and_strict_cors_defaults() {
             max_upload_bytes: 1024 * 1024,
             auth_rate_limit_per_min: 60,
             trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
         },
     ));
 
@@ -322,4 +324,129 @@ fn annotation_event_broadcast_filters_and_serializes() {
     let json = serde_json::to_value(&ev).expect("serialize event");
     assert_eq!(json["deleted_id"], serde_json::json!(deleted.to_string()));
     assert!(json.get("annotation").is_none());
+}
+
+#[tokio::test]
+async fn hosted_word_addin_and_oxt_download_routes() {
+    use axum::body::to_bytes;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let blobs = Arc::new(
+        LocalFsBlobStore::new(dir.path().to_path_buf())
+            .await
+            .unwrap(),
+    );
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://sitasia:sitasia@127.0.0.1:5432/sitasia")
+        .unwrap();
+
+    let app = build_router(AppState::new(
+        pool,
+        blobs,
+        Config {
+            port: 0,
+            database_url: "postgres://unused".to_string(),
+            jwt_secret: "unit-test-jwt-secret-key-at-least-32-chars".to_string(),
+            storage: StorageBackend::Local {
+                path: dir.path().to_path_buf(),
+            },
+            grobid_url: None,
+            allow_registration: true,
+            cors_allowed_origins: vec![],
+            static_dir: None,
+            max_upload_bytes: 1024 * 1024,
+            auth_rate_limit_per_min: 60,
+            trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
+        },
+    ));
+
+    // Word Add-in HTML allows iframe framing (no X-Frame-Options: DENY).
+    let html_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/word-addin/index.html")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(html_resp.status(), StatusCode::OK);
+    assert!(html_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    assert!(html_resp.headers().get(header::X_FRAME_OPTIONS).is_none());
+    let html_body = to_bytes(html_resp.into_body(), 1024 * 1024).await.unwrap();
+    assert!(String::from_utf8_lossy(&html_body).contains("Sitasia Cite"));
+
+    // Dynamic manifest injects Host header origin.
+    let manifest_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/word-addin/manifest.xml")
+                .header(header::HOST, "sitasia.campus.edu")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(manifest_resp.status(), StatusCode::OK);
+    let manifest_body = to_bytes(manifest_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let manifest_text = String::from_utf8_lossy(&manifest_body);
+    assert!(manifest_text.contains(
+        r#"<SourceLocation DefaultValue="https://sitasia.campus.edu/word-addin/index.html" />"#
+    ));
+
+    // Pure-Rust LibreOffice .oxt download returns valid ZIP bytes.
+    let oxt_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/plugins/libreoffice/sitasia-writer.oxt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(oxt_resp.status(), StatusCode::OK);
+    assert_eq!(
+        oxt_resp.headers().get(header::X_FRAME_OPTIONS).unwrap(),
+        "DENY"
+    );
+    let oxt_bytes = to_bytes(oxt_resp.into_body(), 5 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(oxt_bytes.starts_with(b"PK\x03\x04"));
+
+    // Google Docs Apps Script JSON bundle.
+    let gd_resp = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/plugins/google-docs")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gd_resp.status(), StatusCode::OK);
+    let gd_bytes = to_bytes(gd_resp.into_body(), 1024 * 1024).await.unwrap();
+    let gd_json: serde_json::Value = serde_json::from_slice(&gd_bytes).unwrap();
+    assert!(gd_json["code_gs"].as_str().unwrap().contains("onOpen"));
+    assert!(gd_json["sidebar_html"]
+        .as_str()
+        .unwrap()
+        .contains("google.script.run"));
+    assert!(gd_json["appsscript_json"].as_str().unwrap().contains("V8"));
 }

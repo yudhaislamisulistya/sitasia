@@ -22,6 +22,7 @@ pub mod collections;
 pub mod items;
 pub mod lookup;
 pub mod notes;
+pub mod plugins;
 pub mod search;
 pub mod sync;
 pub mod tags;
@@ -36,13 +37,16 @@ async fn health() -> Json<Value> {
 }
 
 async fn security_headers(req: Request, next: Next) -> Response {
+    let allow_framing = req.uri().path().starts_with("/word-addin");
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if !allow_framing {
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("strict-origin-when-cross-origin"),
@@ -110,13 +114,15 @@ pub fn build_router(state: AppState) -> Router {
         .merge(citations::router())
         .merge(search::router())
         .merge(sync::router())
-        .merge(ai::router());
+        .merge(ai::router())
+        .merge(plugins::api_router());
 
     let body_limit = state.config.max_upload_bytes.saturating_add(1024 * 1024);
     let cors = build_cors(&state.config.cors_allowed_origins);
     let static_dir = state.config.static_dir.clone();
 
     let mut router = Router::new()
+        .merge(plugins::word_addin_router())
         .nest("/api/v1", api_v1)
         .layer(DefaultBodyLimit::max(body_limit))
         .layer(

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Copy, Loader2, Quote, Upload, X } from 'lucide-svelte';
+  import SearchableSelect from './SearchableSelect.svelte';
   import { app } from '$lib/stores/app.svelte';
   import { copyToClipboard } from '$lib/utils/format';
 
@@ -15,11 +16,13 @@
   let customXml = $state('');
 
   const targetIds = $derived(
-    app.selectedIds.length > 0
-      ? app.selectedIds
-      : app.selectedItemId
-        ? [app.selectedItemId]
-        : []
+    app.checkedIds.length > 0
+      ? app.checkedIds
+      : app.selectedIds.length > 0
+        ? app.selectedIds
+        : app.selectedItemId
+          ? [app.selectedItemId]
+          : []
   );
 
   $effect(() => {
@@ -103,16 +106,18 @@
 
       <div class="mb-3 flex flex-wrap items-center gap-2 text-xs">
         <label for="cite-modal-style" class="sr-only">Citation style</label>
-        <select
+        <SearchableSelect
           id="cite-modal-style"
+          ariaLabel="Citation style"
           bind:value={style}
+          options={app.citationStyles.map((s) => ({
+            value: s.id,
+            label: `${s.name}${s.custom ? ' (custom)' : ''}`
+          }))}
+          searchPlaceholder="Search citation style…"
+          class="min-w-0 flex-1"
           onchange={() => void renderCitations()}
-          class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)]"
-        >
-          {#each app.citationStyles as s (s.id)}
-            <option value={s.id}>{s.name}{s.custom ? ' (custom)' : ''}</option>
-          {/each}
-        </select>
+        />
 
         <div class="flex rounded-md bg-[var(--bg-subtle)] p-0.5 text-[11px]">
           <button

@@ -212,6 +212,8 @@ export interface UploadAttachmentResponse {
   deduplicated: boolean;
   detected_doi?: string;
   detected_arxiv_id?: string;
+  title_hint?: string | null;
+  author_hint?: string | null;
   grobid_tei_xml?: string;
   oa_source?: string;
   oa_url?: string;
@@ -433,9 +435,11 @@ export interface CitationGraph {
 }
 
 export type SlrDecision = 'unscreened' | 'include' | 'exclude' | 'maybe';
+export type SlrStage = 'title_abstract' | 'full_text' | 'completed';
 
 export interface SlrRecord {
   decision: SlrDecision;
+  stage?: SlrStage;
   exclusion_reason?: string;
   method?: string;
   dataset?: string;
@@ -443,13 +447,33 @@ export interface SlrRecord {
   findings?: string;
   gap?: string;
   sinta_quartile?: string;
+  qa_scores?: Record<string, 0 | 0.5 | 1>;
+  custom_fields?: Record<string, string>;
 }
 
-export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini';
+export interface SlrNamedItem {
+  id: string;
+  label: string;
+}
+
+export interface SlrProtocol {
+  title: string;
+  research_questions: string[];
+  inclusion_criteria: string[];
+  exclusion_criteria: string[];
+  qa_criteria: SlrNamedItem[];
+  custom_columns: SlrNamedItem[];
+}
+
+export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini' | 'custom';
 
 export interface AiConfig {
   provider: AiProvider;
+  provider_name?: string;
   base_url?: string;
+  chat_path?: string;
+  embeddings_path?: string;
+  api_key_header?: string;
   model: string;
   api_key?: string;
   embedding_model?: string;
@@ -496,12 +520,124 @@ export interface SmartCollection {
   id: string;
   name: string;
   query?: string;
+  match_mode?: 'phrase' | 'all_words' | 'any_word';
+  search_scope?: 'title_abstract' | 'title_only' | 'all_metadata';
   item_type?: ItemType | '';
   year_from?: number | null;
   year_to?: number | null;
   tag_id?: string | null;
+  collection_id?: string | null;
   is_favorite?: boolean;
   unread_only?: boolean;
   has_doi?: boolean;
   has_pdf?: boolean;
+}
+
+export interface PluginInstallStatus {
+  os: string;
+  bridge_word_url: string;
+  word_manifest_path: string;
+  word_installed: boolean;
+  word_source_url: string | null;
+  word_auto_sideload_supported: boolean;
+  libreoffice_oxt_path: string;
+  libreoffice_oxt_saved: boolean;
+  libreoffice_unopkg_path: string | null;
+  libreoffice_installed: boolean;
+}
+
+export interface PluginActionResult {
+  ok: boolean;
+  installed: boolean;
+  path: string;
+  source_url: string | null;
+  message: string;
+  next_step: string;
+}
+
+export interface GoogleDocsBundle {
+  appsscript_json: string;
+  code_gs: string;
+  sidebar_html: string;
+}
+
+export interface PaperSearchQuery {
+  query: string;
+  sources?: string[];
+  year_from?: number | null;
+  year_to?: number | null;
+  oa_only?: boolean;
+  limit?: number;
+  refresh?: boolean;
+  s2_api_key?: string;
+}
+
+export interface PaperSearchResult {
+  id: string;
+  item_type: ItemType;
+  title: string;
+  authors: Author[];
+  year?: number | null;
+  venue?: string | null;
+  publisher?: string | null;
+  doi?: string | null;
+  arxiv_id?: string | null;
+  url?: string | null;
+  abstract_text?: string | null;
+  citation_count?: number | null;
+  oa_pdf_url?: string | null;
+  sources: string[];
+}
+
+export interface PaperSearchResponse {
+  query: string;
+  results: PaperSearchResult[];
+  sources_queried: string[];
+  warnings: string[];
+  cached: boolean;
+}
+
+export interface AuthorProfileSummary {
+  id: string;
+  display_name: string;
+  affiliation?: string | null;
+  orcid?: string | null;
+  sinta_id?: string | null;
+  works_count: number;
+  cited_by_count: number;
+  h_index?: number | null;
+  i10_index?: number | null;
+  source: string;
+  profile_url?: string | null;
+}
+
+export interface SintaProfileSummary {
+  sinta_id: string;
+  name?: string | null;
+  affiliation?: string | null;
+  sinta_score_overall?: string | null;
+  sinta_score_3yr?: string | null;
+  profile_url: string;
+}
+
+export interface AuthorWorksResponse {
+  profile: AuthorProfileSummary;
+  sinta?: SintaProfileSummary | null;
+  works: PaperSearchResult[];
+  warnings: string[];
+}
+
+export interface ClaimedResearcherProfile {
+  openalex_id?: string | null;
+  display_name: string;
+  affiliation?: string | null;
+  orcid?: string | null;
+  sinta_id?: string | null;
+  scholar_url?: string | null;
+  cited_by_count?: number;
+  h_index?: number | null;
+  i10_index?: number | null;
+  sinta_score_overall?: string | null;
+  sinta_score_3yr?: string | null;
+  last_synced_at?: string | null;
 }

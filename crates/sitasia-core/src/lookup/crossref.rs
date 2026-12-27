@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use reqwest::Client;
 use serde_json::Value;
 
 use crate::error::{CoreError, CoreResult};
-use crate::models::{normalize_doi, Author, ItemDraft, ItemType};
+use crate::models::{normalize_doi, normalize_title, Author, ItemDraft, ItemType};
 
 fn map_crossref_type(raw: &str) -> ItemType {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -202,4 +204,63 @@ pub async fn fetch_doi(client: &Client, doi: &str) -> CoreResult<ItemDraft> {
     let resp = client.get(url).send().await?.error_for_status()?;
     let body = resp.text().await?;
     parse_crossref_json(&body)
+}
+
+fn title_jaccard_similarity(a: &str, b: &str) -> f64 {
+    let norm_a = normalize_title(a);
+    let norm_b = normalize_title(b);
+    if norm_a.is_empty() || norm_b.is_empty() {
+        return 0.0;
+    }
+    if norm_a == norm_b {
+        return 1.0;
+    }
+    let set_a: HashSet<&str> = norm_a.split_whitespace().collect();
+    let set_b: HashSet<&str> = norm_b.split_whitespace().collect();
+    let inter = set_a.intersection(&set_b).count() as f64;
+    let union = set_a.union(&set_b).count() as f64;
+    if union == 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+/// Parse a Crossref `/works?query.title=...` search response and return the first item
+/// only when its normalized title closely matches `expected_title` (Jaccard >= 0.72).
+pub fn parse_crossref_search_json(body: &str, expected_title: &str) -> CoreResult<Option<ItemDraft>> {
+    let root: Value =
+        serde_json::from_str(body).map_err(|e| CoreError::Lookup(format!("Crossref JSON: {e}")))?;
+    let Some(first) = root
+        .get("message")
+        .and_then(|m| m.get("items"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+    else {
+        return Ok(None);
+    };
+
+    let candidate_title = first_string_array(first.get("title")).unwrap_or_default();
+    if title_jaccard_similarity(&candidate_title, expected_title) < 0.72 {
+        return Ok(None);
+    }
+
+    let wrapped = serde_json::json!({ "message": first });
+    let draft = parse_crossref_json(&wrapped.to_string())?;
+    Ok(Some(draft))
+}
+
+/// Search Crossref for a scholarly work by title and return a match only on high similarity.
+pub async fn search_by_title(client: &Client, title: &str) -> CoreResult<Option<ItemDraft>> {
+    let clean = title.trim();
+    if clean.len() < 6 {
+        return Ok(None);
+    }
+    let url = format!(
+        "https://api.crossref.org/works?query.title={}&rows=1",
+        urlencoding::encode(clean)
+    );
+    let resp = client.get(url).send().await?.error_for_status()?;
+    let body = resp.text().await?;
+    parse_crossref_search_json(&body, clean)
 }
