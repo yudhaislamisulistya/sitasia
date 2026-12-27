@@ -126,7 +126,8 @@ impl From<sitasia_core::CoreError> for ApiError {
             | sitasia_core::CoreError::CslJsonParse(m)
             | sitasia_core::CoreError::EndNoteXmlParse(m)
             | sitasia_core::CoreError::CitationStyleParse(m)
-            | sitasia_core::CoreError::InvalidIdentifier(m) => Self::BadRequest(m),
+            | sitasia_core::CoreError::InvalidIdentifier(m)
+            | sitasia_core::CoreError::Ai(m) => Self::BadRequest(m),
             sitasia_core::CoreError::CitationStyleNotFound(m) => Self::NotFound(m),
             sitasia_core::CoreError::Pdf(m) => Self::BadRequest(format!("Invalid PDF: {m}")),
             other => Self::Internal(other.to_string()),

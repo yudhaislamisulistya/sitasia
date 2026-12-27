@@ -1,4 +1,6 @@
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
   AnnotationType,
@@ -24,6 +26,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  StructuredPaperSummary,
   SyncReport,
   SyncStatus,
   Tag,
@@ -179,6 +182,20 @@ export interface SitasiaApiClient {
 
   // Search
   search(wid: string, params: SearchParams): Promise<SearchResponse>;
+
+  // AI Research Assistant (Local Ollama / BYOK)
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer>;
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote?: boolean
+  ): Promise<StructuredPaperSummary>;
 
   // Server API Keys & Members
   listApiKeys?(): Promise<ApiKeyInfo[]>;

@@ -14,6 +14,7 @@
     X
   } from 'lucide-svelte';
   import type {
+    AiProvider,
     ApiKeyInfo,
     WorkspaceMember,
     WorkspaceRole
@@ -44,9 +45,15 @@
     formatPdfFilenameFromTemplate(app.pdfFilenameTemplate, SAMPLE_PAPER)
   );
 
-  type SettingsTab = 'general' | 'desktop' | 'api-keys' | 'members';
+  type SettingsTab = 'general' | 'ai' | 'desktop' | 'api-keys' | 'members';
 
   let activeTab = $state<SettingsTab>('general');
+
+  // AI Research Assistant local preferences
+  let aiProvider = $state<AiProvider>('ollama');
+  let aiBaseUrl = $state('http://127.0.0.1:11434');
+  let aiModel = $state('llama3.2');
+  let aiApiKey = $state('');
 
   // Custom CSL upload
   let cslName = $state('');
@@ -78,9 +85,30 @@
 
   $effect(() => {
     if (app.settingsOpen) {
+      aiProvider = app.aiConfig.provider;
+      aiBaseUrl =
+        app.aiConfig.base_url ??
+        (app.aiConfig.provider === 'ollama'
+          ? 'http://127.0.0.1:11434'
+          : app.aiConfig.provider === 'gemini'
+            ? 'https://generativelanguage.googleapis.com'
+            : 'https://api.openai.com');
+      aiModel = app.aiConfig.model;
+      aiApiKey = app.aiConfig.api_key ?? '';
       void loadTabData();
     }
   });
+
+  function saveAiPreferences(event: SubmitEvent) {
+    event.preventDefault();
+    app.setAiConfig({
+      provider: aiProvider,
+      base_url: aiBaseUrl.trim() || undefined,
+      model: aiModel.trim() || 'llama3.2',
+      api_key: aiApiKey.trim() || undefined
+    });
+    app.notify('AI assistant settings saved locally', 'success');
+  }
 
   async function loadTabData() {
     const wid = app.activeWorkspaceId;
@@ -332,6 +360,18 @@
           General &amp; CSL
         </button>
 
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ai'}
+          class="rounded-t-md border-b-2 px-3 py-2 text-xs font-medium transition-colors {activeTab === 'ai'
+            ? 'border-[var(--accent)] text-[var(--accent)]'
+            : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (activeTab = 'ai')}
+        >
+          AI Assistant
+        </button>
+
         {#if app.isTauri}
           <button
             type="button"
@@ -523,6 +563,91 @@
               </form>
             </div>
           </div>
+
+        {:else if activeTab === 'ai'}
+          <form onsubmit={saveAiPreferences} class="space-y-4">
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-3">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">Private AI Research Assistant (Local Ollama / BYOK)</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  Connect to a 100% offline local Ollama server or supply your own API key (BYOK). Keys are stored only in this browser/desktop app.
+                </p>
+              </div>
+
+              <div>
+                <label for="ai-provider" class="mb-1 block font-medium text-[var(--text-secondary)]">Provider</label>
+                <select
+                  id="ai-provider"
+                  bind:value={aiProvider}
+                  onchange={() => {
+                    if (aiProvider === 'ollama') {
+                      aiBaseUrl = 'http://127.0.0.1:11434';
+                      aiModel = 'llama3.2';
+                    } else if (aiProvider === 'gemini') {
+                      aiBaseUrl = 'https://generativelanguage.googleapis.com';
+                      aiModel = 'gemini-2.0-flash';
+                    } else {
+                      aiBaseUrl = 'https://api.openai.com';
+                      aiModel = 'gpt-4o-mini';
+                    }
+                  }}
+                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <option value="ollama">Ollama (Local Offline)</option>
+                  <option value="openai_compatible">OpenAI-Compatible (OpenAI / LM Studio / vLLM)</option>
+                  <option value="gemini">Google Gemini (BYOK)</option>
+                </select>
+              </div>
+
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label for="ai-base-url" class="mb-1 block font-medium text-[var(--text-secondary)]">Endpoint URL</label>
+                  <input
+                    id="ai-base-url"
+                    type="url"
+                    required
+                    bind:value={aiBaseUrl}
+                    placeholder="http://127.0.0.1:11434"
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label for="ai-model" class="mb-1 block font-medium text-[var(--text-secondary)]">Model name</label>
+                  <input
+                    id="ai-model"
+                    type="text"
+                    required
+                    bind:value={aiModel}
+                    placeholder="llama3.2"
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {#if aiProvider !== 'ollama'}
+                <div>
+                  <label for="ai-key" class="mb-1 block font-medium text-[var(--text-secondary)]">API Key (BYOK)</label>
+                  <input
+                    id="ai-key"
+                    type="password"
+                    autocomplete="off"
+                    bind:value={aiApiKey}
+                    placeholder={aiProvider === 'gemini' ? 'AIza...' : 'sk-...'}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              {/if}
+
+              <div class="flex justify-end">
+                <button
+                  type="submit"
+                  class="rounded-md bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Save AI Settings
+                </button>
+              </div>
+            </div>
+          </form>
 
         {:else if activeTab === 'desktop' && app.isTauri}
           <div class="space-y-5">

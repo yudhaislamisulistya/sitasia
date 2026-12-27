@@ -1,5 +1,7 @@
 import { ApiRequestError, type SitasiaApiClient } from './client';
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
   AnnotationType,
@@ -24,6 +26,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  StructuredPaperSummary,
   Tag,
   UpdateItemInput,
   UploadAttachmentResponse,
@@ -556,6 +559,34 @@ export class HttpApiClient implements SitasiaApiClient {
       offset: params.offset ?? 0
     });
     return this.requestJson<SearchResponse>(`/workspaces/${wid}/search${q}`);
+  }
+
+  // AI Research Assistant
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer> {
+    return this.requestJson<AiAnswer>(`/workspaces/${wid}/items/${itemId}/ai/ask`, {
+      method: 'POST',
+      body: JSON.stringify({ question, config })
+    });
+  }
+
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote = false
+  ): Promise<StructuredPaperSummary> {
+    return this.requestJson<StructuredPaperSummary>(
+      `/workspaces/${wid}/items/${itemId}/ai/summarize`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ config, save_as_note: saveAsNote })
+      }
+    );
   }
 
   // Server API Keys

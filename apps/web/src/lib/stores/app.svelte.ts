@@ -1,5 +1,6 @@
 import { createApiClient, isTauriRuntime, type SitasiaApiClient } from '$lib/api/client';
 import type {
+  AiConfig,
   Attachment,
   CitationStyle,
   Collection,
@@ -55,6 +56,14 @@ const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
 const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
 const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
+const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
+
+const DEFAULT_AI_CONFIG: AiConfig = {
+  provider: 'ollama',
+  base_url: 'http://127.0.0.1:11434',
+  model: 'llama3.2',
+  api_key: ''
+};
 
 export class SitasiaStore {
   readonly api: SitasiaApiClient = createApiClient();
@@ -72,6 +81,7 @@ export class SitasiaStore {
   citationKeyTemplate = $state<string>(DEFAULT_CITATION_KEY_TEMPLATE);
   pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
   autoRenamePdf = $state<boolean>(false);
+  aiConfig = $state<AiConfig>({ ...DEFAULT_AI_CONFIG });
 
   // Workspace entities
   workspaces = $state<Workspace[]>([]);
@@ -284,6 +294,20 @@ export class SitasiaStore {
     }
   }
 
+  setAiConfig(next: AiConfig): void {
+    this.aiConfig = {
+      provider: next.provider,
+      base_url: next.base_url?.trim() || undefined,
+      model: next.model.trim() || 'llama3.2',
+      api_key: next.api_key?.trim() || ''
+    };
+    try {
+      localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(this.aiConfig));
+    } catch {
+      // ignore
+    }
+  }
+
   async triggerSync(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
@@ -321,6 +345,18 @@ export class SitasiaStore {
       if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
       const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
       if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+      if (savedAi) {
+        const parsed = JSON.parse(savedAi) as Partial<AiConfig>;
+        if (parsed.provider && parsed.model) {
+          this.aiConfig = {
+            provider: parsed.provider,
+            base_url: parsed.base_url,
+            model: parsed.model,
+            api_key: parsed.api_key ?? ''
+          };
+        }
+      }
     } catch {
       // ignore
     }

@@ -13,13 +13,14 @@
     RotateCcw,
     Save,
     ShieldAlert,
+    Sparkles,
     Star,
     Trash2,
     Upload,
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
-  import type { Author, ItemType } from '$lib/api/types';
+  import type { AiAnswer, Author, ItemType, StructuredPaperSummary } from '$lib/api/types';
   import {
     copyToClipboard,
     downloadTextFile,
@@ -31,7 +32,7 @@
   } from '$lib/utils/format';
   import { extractWikilinks, renderMarkdownWithLatex } from '$lib/utils/markdown';
 
-  let tab = $state<'info' | 'notes' | 'pdfs'>('info');
+  let tab = $state<'info' | 'notes' | 'pdfs' | 'ai'>('info');
 
   // Editable form state synced with selected item
   let formTitle = $state('');
@@ -66,6 +67,14 @@
   let checkingRetraction = $state(false);
   let pdfInputEl = $state<HTMLInputElement | null>(null);
 
+  // AI Research Assistant state
+  let aiQuestion = $state('');
+  let aiAsking = $state(false);
+  let aiAnswer = $state<AiAnswer | null>(null);
+  let aiSummarizing = $state(false);
+  let aiSaveAsNote = $state(true);
+  let aiSummary = $state<StructuredPaperSummary | null>(null);
+
   const item = $derived(app.selectedItem);
   const isRetracted = $derived(item?.extra_json?.retracted === true);
   const retractionReason = $derived(
@@ -97,6 +106,8 @@
       formAbstract = current.abstract_text ?? '';
       formAuthors = current.authors.map((a) => ({ ...a }));
       citeStyle = app.defaultCitationStyle;
+      aiAnswer = null;
+      aiSummary = null;
     }
   });
 
@@ -355,6 +366,72 @@
     }
   }
 
+  async function handleAiAsk(event: SubmitEvent) {
+    event.preventDefault();
+    if (!item || !app.activeWorkspaceId || !aiQuestion.trim() || aiAsking) return;
+    aiAsking = true;
+    try {
+      aiAnswer = await app.api.askPaperAi(
+        app.activeWorkspaceId,
+        item.id,
+        aiQuestion.trim(),
+        app.aiConfig
+      );
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'AI request failed', 'error');
+    } finally {
+      aiAsking = false;
+    }
+  }
+
+  async function handleAiSummarize() {
+    if (!item || !app.activeWorkspaceId || aiSummarizing) return;
+    aiSummarizing = true;
+    try {
+      const res = await app.api.summarizePaperAi(
+        app.activeWorkspaceId,
+        item.id,
+        app.aiConfig,
+        aiSaveAsNote
+      );
+      aiSummary = res;
+      if (aiSaveAsNote) {
+        const refreshed = await app.api.listNotes(app.activeWorkspaceId, item.id);
+        app.selectedNotes = refreshed;
+        app.workspaceNotes = await app.api.listNotes(app.activeWorkspaceId).catch(() => app.workspaceNotes);
+        app.notify('Structured summary extracted & saved as note', 'success');
+      } else {
+        app.notify('Structured summary extracted', 'success');
+      }
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'AI summary failed', 'error');
+    } finally {
+      aiSummarizing = false;
+    }
+  }
+
+  async function copyAiSummaryToSlr() {
+    if (!item || !aiSummary) return;
+    const currentSlr = getItemSlr(item);
+    try {
+      await app.updateItem(item.id, {
+        extra_json: {
+          ...item.extra_json,
+          slr: {
+            ...currentSlr,
+            method: aiSummary.method,
+            dataset: aiSummary.dataset,
+            findings: aiSummary.results,
+            gap: aiSummary.limitations
+          }
+        }
+      });
+      app.notify('Copied summary fields to SLR Matrix', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to update SLR fields', 'error');
+    }
+  }
+
   async function assignCollection(cid: string) {
     if (!item || !app.activeWorkspaceId || !cid) return;
     try {
@@ -534,7 +611,7 @@
       </div>
 
       <!-- Tabs -->
-      <div class="mt-3 grid grid-cols-3 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
+      <div class="mt-3 grid grid-cols-4 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
         <button
           type="button"
           class="rounded-md py-1 transition-colors {tab === 'info'
@@ -561,6 +638,16 @@
           onclick={() => (tab = 'pdfs')}
         >
           PDFs ({app.selectedAttachments.length})
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-md py-1 transition-colors {tab === 'ai'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (tab = 'ai')}
+        >
+          <Sparkles class="h-3 w-3 text-[var(--accent)]" />
+          AI
         </button>
       </div>
     </div>
@@ -942,7 +1029,7 @@
             {/if}
           {/if}
         </div>
-      {:else}
+      {:else if tab === 'pdfs'}
         <!-- PDFs & Quick Citation -->
         <div class="space-y-4">
           <div>
@@ -1098,6 +1185,137 @@
                   <Copy class="h-3.5 w-3.5" />
                   Copy LaTeX key
                 </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {:else}
+        <!-- AI Research Assistant (Local Ollama / BYOK) -->
+        <div class="space-y-4 text-xs">
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="font-semibold text-[var(--text-primary)]">Structured Summary</h3>
+                <p class="truncate text-[10px] text-[var(--text-muted)]">
+                  Provider: {app.aiConfig.provider} · {app.aiConfig.model}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="shrink-0 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                onclick={() => (app.settingsOpen = true)}
+              >
+                Configure
+              </button>
+            </div>
+
+            <label class="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                bind:checked={aiSaveAsNote}
+                class="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              Save extracted summary as a Markdown note
+            </label>
+
+            <button
+              type="button"
+              disabled={aiSummarizing}
+              class="flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              onclick={handleAiSummarize}
+            >
+              {#if aiSummarizing}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                Extracting summary...
+              {:else}
+                <Sparkles class="h-3.5 w-3.5" />
+                Auto-extract summary
+              {/if}
+            </button>
+
+            {#if aiSummary}
+              <div class="space-y-1.5 border-t border-[var(--border)] pt-2.5 text-[11px] leading-relaxed">
+                <p><strong class="text-[var(--text-primary)]">Problem:</strong> {aiSummary.problem}</p>
+                <p><strong class="text-[var(--text-primary)]">Method:</strong> {aiSummary.method}</p>
+                <p><strong class="text-[var(--text-primary)]">Dataset:</strong> {aiSummary.dataset}</p>
+                <p><strong class="text-[var(--text-primary)]">Results:</strong> {aiSummary.results}</p>
+                <p><strong class="text-[var(--text-primary)]">Limitations:</strong> {aiSummary.limitations}</p>
+                <button
+                  type="button"
+                  class="mt-1 flex w-full items-center justify-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1.5 font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15"
+                  onclick={copyAiSummaryToSlr}
+                >
+                  Copy to SLR Matrix
+                </button>
+              </div>
+            {/if}
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3 space-y-2.5">
+            <div>
+              <h3 class="font-semibold text-[var(--text-primary)]">Ask this Paper (Grounded PDF Q&amp;A)</h3>
+              <p class="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                Retrieves relevant passages from the attached PDF, abstract, and notes using BM25 scoring.
+              </p>
+            </div>
+
+            <form onsubmit={handleAiAsk} class="space-y-2">
+              <label for="ai-question" class="sr-only">Question about this paper</label>
+              <textarea
+                id="ai-question"
+                rows="3"
+                required
+                bind:value={aiQuestion}
+                placeholder="e.g. What dataset and evaluation metric were used?"
+                class="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              ></textarea>
+              <button
+                type="submit"
+                disabled={aiAsking}
+                class="flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              >
+                {#if aiAsking}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  Thinking...
+                {:else}
+                  Ask with page citations
+                {/if}
+              </button>
+            </form>
+
+            {#if aiAnswer}
+              <div class="space-y-2 border-t border-[var(--border)] pt-2.5">
+                <div class="sitasia-prose text-xs">
+                  {@html renderMarkdownWithLatex(aiAnswer.answer)}
+                </div>
+                {#if aiAnswer.citations.length > 0}
+                  <div class="space-y-1">
+                    <span class="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                      Grounded Sources
+                    </span>
+                    <div class="flex flex-wrap gap-1">
+                      {#each aiAnswer.citations as c, idx (`${c.source}-${idx}`)}
+                        {#if c.page_number && app.selectedAttachments.length > 0}
+                          <button
+                            type="button"
+                            class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-text)] hover:underline"
+                            onclick={() => app.openPdfTab(app.selectedAttachments[0], item.title, c.page_number)}
+                            title={c.text.slice(0, 180)}
+                          >
+                            p. {c.page_number}
+                          </button>
+                        {:else}
+                          <span
+                            class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                            title={c.text.slice(0, 180)}
+                          >
+                            {c.source}
+                          </span>
+                        {/if}
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>

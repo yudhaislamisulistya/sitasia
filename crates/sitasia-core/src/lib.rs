@@ -3,6 +3,7 @@
 //! Shared by both the self-hosted Axum server (`apps/server`) and the
 //! Tauri v2 desktop application (`apps/desktop`).
 
+pub mod ai;
 pub mod citation;
 pub mod dedup;
 pub mod error;

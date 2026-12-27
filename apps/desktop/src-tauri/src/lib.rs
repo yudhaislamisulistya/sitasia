@@ -93,6 +93,8 @@ pub fn run() {
             commands::merge_items,
             commands::lookup_identifier,
             commands::fetch_citation_graph,
+            commands::ai_ask_paper,
+            commands::ai_summarize_paper,
             commands::list_collections,
             commands::create_collection,
             commands::update_collection,

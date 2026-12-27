@@ -424,6 +424,38 @@ export interface SlrRecord {
   sinta_quartile?: string;
 }
 
+export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini';
+
+export interface AiConfig {
+  provider: AiProvider;
+  base_url?: string;
+  model: string;
+  api_key?: string;
+}
+
+export interface ContextChunk {
+  source: string;
+  page_number?: number;
+  text: string;
+  score: number;
+}
+
+export interface AiAnswer {
+  answer: string;
+  citations: ContextChunk[];
+  model: string;
+  provider: AiProvider;
+}
+
+export interface StructuredPaperSummary {
+  problem: string;
+  method: string;
+  dataset: string;
+  results: string;
+  limitations: string;
+  markdown: string;
+}
+
 export interface SmartCollection {
   id: string;
   name: string;

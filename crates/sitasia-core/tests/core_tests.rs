@@ -2,6 +2,10 @@ use std::io::Cursor;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream, StringFormat};
+use sitasia_core::ai::{
+    build_grounded_prompt, chunk_pdf_pages, parse_structured_summary_text, rank_relevant_chunks,
+    validate_ai_endpoint_url, AiProvider,
+};
 use sitasia_core::citation::{
     format_citations, list_builtin_styles, CitationFormat, StyleSource,
 };
@@ -1094,4 +1098,53 @@ fn obsidian_markdown_export_frontmatter_and_highlights() {
     assert!(md.contains("### Page 3"));
     assert!(md.contains("> Multi-head attention allows the model to attend."));
     assert!(md.contains("- **Note**: Core mechanism"));
+}
+
+#[test]
+fn ai_chunking_bm25_retrieval_and_grounded_prompt() {
+    let pdf_text = "Introduction to classic recurrent networks and LSTMs.\x0c\
+        The Transformer architecture relies entirely on scaled dot-product multi-head self-attention mechanisms.\x0c\
+        Experiments on WMT 2014 English-to-German translation achieve 28.4 BLEU.";
+
+    let chunks = chunk_pdf_pages(pdf_text, 400);
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(chunks[0].page_number, Some(1));
+    assert_eq!(chunks[1].page_number, Some(2));
+    assert_eq!(chunks[2].page_number, Some(3));
+
+    let ranked = rank_relevant_chunks("multi-head self-attention scaled", &chunks, 2);
+    assert!(!ranked.is_empty());
+    assert_eq!(ranked[0].page_number, Some(2));
+    assert!(ranked[0].score > 0.0);
+
+    let prompt = build_grounded_prompt(
+        "What mechanism replaces recurrence?",
+        "Attention Is All You Need",
+        &ranked,
+    );
+    assert!(prompt.contains("[p. 2]"));
+    assert!(prompt.contains("Attention Is All You Need"));
+
+    // Endpoint SSRF / scheme validation
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://127.0.0.1:11434").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://localhost:11434").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "http://169.254.169.254/latest").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Ollama, "file:///etc/passwd").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::OpenaiCompatible, "http://example.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::OpenaiCompatible, "https://api.openai.com").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Gemini, "http://generativelanguage.googleapis.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Gemini, "https://generativelanguage.googleapis.com").is_ok());
+
+    // Structured JSON fenced block + plain text fallback
+    let json_raw = "```json\n{\"problem\":\"Seq2Seq bottleneck\",\"method\":\"Transformer\",\"dataset\":\"WMT14\",\"results\":\"28.4 BLEU\",\"limitations\":\"Quadratic attention\"}\n```";
+    let parsed_json = parse_structured_summary_text(json_raw);
+    assert_eq!(parsed_json.method, "Transformer");
+    assert_eq!(parsed_json.results, "28.4 BLEU");
+    assert!(parsed_json.markdown.contains("**Method**: Transformer"));
+
+    let text_raw = "- **Problem**: Slow RNN training\n- **Method**: Self-attention\n- **Dataset**: WMT-14\n- **Results**: SOTA\n- **Limitations**: Memory usage";
+    let parsed_text = parse_structured_summary_text(text_raw);
+    assert_eq!(parsed_text.problem, "Slow RNN training");
+    assert_eq!(parsed_text.dataset, "WMT-14");
+    assert_eq!(parsed_text.limitations, "Memory usage");
 }

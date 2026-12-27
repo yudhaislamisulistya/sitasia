@@ -1,5 +1,7 @@
 import { ApiRequestError, type SitasiaApiClient } from './client';
 import type {
+  AiAnswer,
+  AiConfig,
   Annotation,
   AnnotationPosition,
   AnnotationType,
@@ -23,6 +25,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  StructuredPaperSummary,
   SyncReport,
   SyncStatus,
   Tag,
@@ -375,6 +378,34 @@ export class TauriApiClient implements SitasiaApiClient {
 
   search(wid: string, params: SearchParams): Promise<SearchResponse> {
     return tauriInvoke<SearchResponse>('search_items', { workspace_id: wid, params });
+  }
+
+  askPaperAi(
+    wid: string,
+    itemId: string,
+    question: string,
+    config: AiConfig
+  ): Promise<AiAnswer> {
+    return tauriInvoke<AiAnswer>('ai_ask_paper', {
+      workspace_id: wid,
+      item_id: itemId,
+      question,
+      config
+    });
+  }
+
+  summarizePaperAi(
+    wid: string,
+    itemId: string,
+    config: AiConfig,
+    saveAsNote = false
+  ): Promise<StructuredPaperSummary> {
+    return tauriInvoke<StructuredPaperSummary>('ai_summarize_paper', {
+      workspace_id: wid,
+      item_id: itemId,
+      config,
+      save_as_note: saveAsNote
+    });
   }
 
   // Desktop Automation & Sync

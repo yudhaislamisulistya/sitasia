@@ -2,6 +2,10 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use serde_json::json;
+use sitasia_core::ai::{
+    ask_paper_question, chunk_pdf_pages, extract_structured_summary, AiAnswer, AiConfig,
+    ContextChunk, StructuredPaperSummary,
+};
 use sitasia_core::dedup::DuplicateCandidate;
 use sitasia_core::lookup::citation_graph::CitationGraph;
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
@@ -931,4 +935,108 @@ pub async fn fetch_citation_graph(
         )
         .await
         .map_err(|e| e.to_string())
+}
+
+async fn collect_item_ai_chunks(
+    state: &DesktopState,
+    workspace_id: Uuid,
+    item_id: Uuid,
+    abstract_text: Option<&str>,
+) -> Vec<ContextChunk> {
+    let mut chunks = Vec::new();
+    if let Some(abs) = abstract_text.filter(|s| !s.trim().is_empty()) {
+        chunks.push(ContextChunk {
+            source: "Abstract".to_string(),
+            page_number: None,
+            text: abs.trim().to_string(),
+            score: 0.0,
+        });
+    }
+
+    if let Ok(attachments) = state.db.list_attachments(workspace_id, item_id).await {
+        for att in attachments {
+            if let Some(text) = att.extracted_text.as_deref().filter(|s| !s.trim().is_empty()) {
+                chunks.extend(chunk_pdf_pages(text, 1400));
+            }
+        }
+    }
+
+    if let Ok(notes) = state.db.list_notes(workspace_id, Some(item_id)).await {
+        for note in notes {
+            if !note.content_md.trim().is_empty() {
+                chunks.push(ContextChunk {
+                    source: format!("Note: {}", note.title),
+                    page_number: None,
+                    text: note.content_md.trim().to_string(),
+                    score: 0.0,
+                });
+            }
+        }
+    }
+
+    chunks
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_ask_paper(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+    question: String,
+    config: AiConfig,
+) -> Result<AiAnswer, String> {
+    let item = state
+        .db
+        .get_item(workspace_id, item_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let chunks =
+        collect_item_ai_chunks(&state, workspace_id, item_id, item.abstract_text.as_deref()).await;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .unwrap_or_default();
+    ask_paper_question(&client, &config, &item.title, &question, &chunks)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_summarize_paper(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+    config: AiConfig,
+    save_as_note: Option<bool>,
+) -> Result<StructuredPaperSummary, String> {
+    let item = state
+        .db
+        .get_item(workspace_id, item_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let chunks =
+        collect_item_ai_chunks(&state, workspace_id, item_id, item.abstract_text.as_deref()).await;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .build()
+        .unwrap_or_default();
+    let summary = extract_structured_summary(&client, &config, &item.title, &chunks)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if save_as_note.unwrap_or(false) {
+        let _ = state
+            .db
+            .create_note(
+                workspace_id,
+                CreateNoteInput {
+                    item_id: Some(item_id),
+                    title: format!("AI Summary: {}", item.title.chars().take(48).collect::<String>()),
+                    content_md: summary.markdown.clone(),
+                },
+            )
+            .await;
+    }
+
+    Ok(summary)
 }

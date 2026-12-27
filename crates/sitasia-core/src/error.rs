@@ -30,6 +30,9 @@ pub enum CoreError {
     #[error("Metadata lookup failed: {0}")]
     Lookup(String),
 
+    #[error("AI assistant error: {0}")]
+    Ai(String),
+
     #[error("HTTP request failed: {0}")]
     Http(#[from] reqwest::Error),
 
