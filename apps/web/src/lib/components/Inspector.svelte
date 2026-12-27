@@ -654,7 +654,7 @@
   aria-label="Reference inspector"
   class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:translate-none lg:transform-none xl:w-[410px] {app.mobileInspectorOpen
     ? 'translate-x-0 shadow-xl'
-    : 'max-lg:translate-x-full'}"
+    : 'max-lg:translate-x-full'} {app.inspectorOpen ? 'lg:flex' : 'lg:hidden'}"
 >
   <div class="flex h-11 items-center justify-between border-b border-[var(--border)] px-3 lg:hidden">
     <span class="text-sm font-medium text-[var(--text-primary)]">Details</span>
@@ -669,6 +669,18 @@
   </div>
 
   {#if !item}
+    <div class="hidden items-center justify-between border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 lg:flex">
+      <span class="text-xs font-medium text-[var(--text-secondary)]">Details</span>
+      <button
+        type="button"
+        aria-label="Hide details panel"
+        title="Hide details panel"
+        class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        onclick={() => app.hideInspector()}
+      >
+        <X class="h-4 w-4" />
+      </button>
+    </div>
     <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">
       <FileText class="mb-2.5 h-7 w-7 text-[var(--text-muted)]" />
       <p class="text-sm font-medium text-[var(--text-secondary)]">No reference selected</p>
@@ -683,9 +695,20 @@
         <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
           {item.title}
         </h2>
-        {#if app.inspectorLoading}
-          <Loader2 class="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" aria-label="Loading item details" />
-        {/if}
+        <div class="flex shrink-0 items-center gap-1">
+          {#if app.inspectorLoading}
+            <Loader2 class="h-3.5 w-3.5 animate-spin text-[var(--accent)]" aria-label="Loading item details" />
+          {/if}
+          <button
+            type="button"
+            aria-label="Hide details panel"
+            title="Hide details panel"
+            class="hidden h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
+            onclick={() => app.hideInspector()}
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {#if isRetracted}

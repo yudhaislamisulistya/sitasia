@@ -90,4 +90,6 @@ test('Sidebar and Inspector reset Tailwind v4 translate property on desktop', ()
   assert.match(inspector, /lg:translate-none/);
   assert.match(inspector, /max-lg:translate-x-full/);
   assert.doesNotMatch(inspector, /'translate-x-full'/);
+  assert.match(inspector, /hideInspector/);
+  assert.match(inspector, /lg:hidden/);
 });

@@ -821,3 +821,92 @@ async fn desktop_workspaces_serialize_type_for_personal_and_group_switchers() {
     assert!(arr.iter().any(|w| w["type"] == "personal"));
     assert!(arr.iter().any(|w| w["type"] == "group" && w["name"] == "NLP Lab"));
 }
+
+#[tokio::test]
+async fn delete_group_workspace_cascades_and_protects_personal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = DesktopDb::open(dir.path()).await.expect("open db");
+    let initial = db.list_workspaces().await.expect("list initial");
+    let personal = initial
+        .iter()
+        .find(|w| w.workspace_type == sitasia_core::models::WorkspaceType::Personal)
+        .expect("personal workspace");
+
+    let err = db
+        .delete_workspace(personal.id)
+        .await
+        .expect_err("personal workspace must not be deletable");
+    assert!(err.to_string().to_lowercase().contains("personal"));
+
+    let group = db
+        .create_workspace("Temp Lab", sitasia_core::models::WorkspaceType::Group)
+        .await
+        .expect("create group");
+    let col = db
+        .create_collection(
+            group.id,
+            sitasia_desktop_lib::db::CreateCollectionInput {
+                name: "Readings".to_string(),
+                parent_id: None,
+                icon: None,
+            },
+        )
+        .await
+        .expect("create collection");
+    let tag = db
+        .create_tag(
+            group.id,
+            sitasia_desktop_lib::db::CreateTagInput {
+                name: "Draft".to_string(),
+                color_hex: "#0e5a5f".to_string(),
+            },
+        )
+        .await
+        .expect("create tag");
+    let item = db
+        .create_item(
+            group.id,
+            ItemDraft {
+                title: "Ephemeral Group Paper".to_string(),
+                item_type: ItemType::ArticleJournal,
+                year: Some(2026),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("create item");
+    db.add_item_to_collection(group.id, col.id, item.id)
+        .await
+        .expect("assign col");
+    db.add_tag_to_item(group.id, tag.id, item.id)
+        .await
+        .expect("assign tag");
+
+    db.delete_workspace(group.id)
+        .await
+        .expect("delete group workspace");
+
+    let after = db.list_workspaces().await.expect("list after");
+    assert!(!after.iter().any(|w| w.id == group.id));
+    let group_items = db
+        .list_items(group.id, Default::default())
+        .await
+        .expect("items empty");
+    assert!(group_items.is_empty());
+    let hits = db
+        .search_items(
+            group.id,
+            SearchParams {
+                q: "Ephemeral".to_string(),
+                collection_id: None,
+                tag_id: None,
+                year_from: None,
+                year_to: None,
+                limit: Some(10),
+                offset: Some(0),
+            },
+        )
+        .await
+        .expect("search empty");
+    assert!(hits.hits.is_empty());
+}

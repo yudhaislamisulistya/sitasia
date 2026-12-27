@@ -288,9 +288,35 @@ async fn remove_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn delete_workspace(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(wid): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Owner).await?;
+
+    let ws_type = sqlx::query_scalar::<_, String>("SELECT type FROM workspaces WHERE id = $1")
+        .bind(wid)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Workspace not found"))?;
+
+    if !ws_type.eq_ignore_ascii_case("group") {
+        return Err(ApiError::bad_request("Personal workspace cannot be deleted"));
+    }
+
+    sqlx::query("DELETE FROM workspaces WHERE id = $1")
+        .bind(wid)
+        .execute(&state.pool)
+        .await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/workspaces", get(list_workspaces).post(create_workspace))
+        .route("/workspaces/{wid}", delete(delete_workspace))
         .route("/workspaces/{wid}/members", get(list_members).post(add_member))
         .route(
             "/workspaces/{wid}/members/{uid}",

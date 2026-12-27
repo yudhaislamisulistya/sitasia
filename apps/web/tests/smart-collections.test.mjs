@@ -17,7 +17,12 @@ const { outputText } = ts.transpileModule(tsCode, {
 });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
-const { evaluateSmartCollection, hasExplicitSmartCriteria, generateSmartCollectionSuggestions } = mod;
+const {
+  evaluateSmartCollection,
+  filterItemsBySmartRule,
+  hasExplicitSmartCriteria,
+  generateSmartCollectionSuggestions
+} = mod;
 
 const baseCtx = {
   pdfItemIds: new Set(['p1']),
@@ -140,4 +145,41 @@ test('generateSmartCollectionSuggestions returns up to 20 deduplicated chips exc
   const uniqueNames = new Set(suggestions.map((s) => s.rule.name.toLowerCase()));
   assert.equal(uniqueNames.size, suggestions.length);
   assert.ok(suggestions.every((s) => s.matchCount >= 1));
+});
+
+test('filterItemsBySmartRule caches normalized item text across 2000 items x 20 rules', () => {
+  const largeLibrary = Array.from({ length: 2000 }, (_, i) =>
+    makeItem({
+      id: `perf-${i}`,
+      title: `Studi ${i % 2 === 0 ? 'Jaringan Komputer' : 'Deep Learning'} dan Optimasi ${i}`,
+      abstract_text: `Penelitian tentang ${i % 3 === 0 ? 'keamanan siber' : 'pemrosesan bahasa alami'} pada sistem terdistribusi.`,
+      venue: i % 4 === 0 ? 'IEEE Access' : 'Jurnal Informatika',
+      year: 2018 + (i % 9)
+    })
+  );
+  const rules = Array.from({ length: 20 }, (_, i) => ({
+    name: `Rule ${i}`,
+    query: i % 3 === 0 ? 'Jaringan Komputer' : i % 3 === 1 ? 'Deep Learning' : 'keamanan siber',
+    match_mode: i % 2 === 0 ? 'phrase' : 'all_words',
+    search_scope: 'title_abstract',
+    year_from: 2020
+  }));
+  const ctx = {
+    pdfItemIds: new Set(['perf-0']),
+    tagItemIds: {},
+    collectionItemIds: {}
+  };
+
+  const t0 = performance.now();
+  const coldCounts = rules.map((r) => filterItemsBySmartRule(largeLibrary, r, ctx).length);
+  const coldMs = performance.now() - t0;
+
+  const t1 = performance.now();
+  const warmCounts = rules.map((r) => filterItemsBySmartRule(largeLibrary, r, ctx).length);
+  const warmMs = performance.now() - t1;
+
+  assert.deepEqual(warmCounts, coldCounts);
+  assert.ok(coldCounts.every((c) => c > 0));
+  assert.ok(coldMs < 500, `Expected cold pass < 500ms, got ${coldMs.toFixed(1)}ms`);
+  assert.ok(warmMs < 150, `Expected warm pass < 150ms, got ${warmMs.toFixed(1)}ms`);
 });

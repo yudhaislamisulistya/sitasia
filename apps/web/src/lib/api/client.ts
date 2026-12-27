@@ -81,6 +81,7 @@ export interface SitasiaApiClient {
   // Workspaces
   listWorkspaces(): Promise<Workspace[]>;
   createWorkspace(name: string, type?: WorkspaceType): Promise<Workspace>;
+  deleteWorkspace(wid: string): Promise<void>;
 
   // Items
   listItems(wid: string, params?: ListItemsParams): Promise<Item[]>;

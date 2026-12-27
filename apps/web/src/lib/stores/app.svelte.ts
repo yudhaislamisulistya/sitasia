@@ -29,7 +29,7 @@ import {
   generateCitationKeyFromTemplate,
   getItemSlr
 } from '$lib/utils/format';
-import { evaluateSmartCollection } from '$lib/utils/smart-collections';
+import { evaluateSmartCollection, filterItemsBySmartRule } from '$lib/utils/smart-collections';
 import {
   LANGUAGE_OPTIONS,
   translate,
@@ -169,6 +169,7 @@ const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
 const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
 const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
 const S2_API_KEY_STORAGE_KEY = 'sitasia.s2ApiKey';
+const INSPECTOR_OPEN_KEY = 'sitasia.inspector_open';
 
 const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'ollama',
@@ -274,6 +275,7 @@ export class SitasiaStore {
   editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
+  inspectorOpen = $state(true);
 
   // Desktop Sync & Updater state
   syncStatus = $state<SyncStatus | null>(null);
@@ -297,14 +299,24 @@ export class SitasiaStore {
     this.items.filter((i) => i.extra_json?.my_publication === true)
   );
 
+  smartCollectionMatches = $derived.by(() => {
+    const map = new Map<string, Item[]>();
+    if (this.smartCollections.length === 0) return map;
+    const ctx = {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    };
+    for (const sc of this.smartCollections) {
+      map.set(sc.id, filterItemsBySmartRule(this.items, sc, ctx));
+    }
+    return map;
+  });
+
   smartCollectionCounts = $derived.by(() => {
     const counts: Record<string, number> = {};
-    for (const sc of this.smartCollections) {
-      let n = 0;
-      for (const item of this.items) {
-        if (this.matchesSmartCollection(item, sc)) n += 1;
-      }
-      counts[sc.id] = n;
+    for (const [id, matched] of this.smartCollectionMatches) {
+      counts[id] = matched.length;
     }
     return counts;
   });
@@ -342,7 +354,14 @@ export class SitasiaStore {
   });
 
   filteredItems = $derived.by(() => {
-    let list: Item[] = this.view === 'trash' ? [...this.trashItems] : [...this.items];
+    let list: Item[];
+    if (this.view === 'trash') {
+      list = [...this.trashItems];
+    } else if (this.view === 'smart' && this.activeSmartId) {
+      list = [...(this.smartCollectionMatches.get(this.activeSmartId) ?? [])];
+    } else {
+      list = [...this.items];
+    }
 
     if (this.view === 'favorites') {
       list = list.filter((i) => i.is_favorite);
@@ -352,11 +371,6 @@ export class SitasiaStore {
       list = list.filter((i) => i.extra_json?.my_publication === true);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
-    } else if (this.view === 'smart' && this.activeSmartId) {
-      const rule = this.smartCollections.find((s) => s.id === this.activeSmartId);
-      if (rule) {
-        list = list.filter((i) => this.matchesSmartCollection(i, rule));
-      }
     }
 
     if (this.searchQuery.trim() && this.searchHitIds !== null && this.view !== 'trash') {
@@ -675,6 +689,8 @@ export class SitasiaStore {
       if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
       const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
       if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedInspector = localStorage.getItem(INSPECTOR_OPEN_KEY);
+      if (savedInspector === 'false') this.inspectorOpen = false;
       const savedS2Key = localStorage.getItem(S2_API_KEY_STORAGE_KEY);
       if (savedS2Key) this.semanticScholarApiKey = savedS2Key;
       const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
@@ -792,6 +808,40 @@ export class SitasiaStore {
     await this.selectWorkspace(nextId);
   }
 
+  hideInspector(): void {
+    this.inspectorOpen = false;
+    this.mobileInspectorOpen = false;
+    try {
+      localStorage.setItem(INSPECTOR_OPEN_KEY, 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  showInspector(): void {
+    this.inspectorOpen = true;
+    try {
+      localStorage.setItem(INSPECTOR_OPEN_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      this.mobileInspectorOpen = true;
+    }
+  }
+
+  toggleInspector(): void {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      this.mobileInspectorOpen = !this.mobileInspectorOpen;
+      return;
+    }
+    if (this.inspectorOpen) {
+      this.hideInspector();
+    } else {
+      this.showInspector();
+    }
+  }
+
   openSettings(tab?: SettingsTab): void {
     if (tab) this.settingsTab = tab;
     this.settingsOpen = true;
@@ -805,6 +855,36 @@ export class SitasiaStore {
     this.workspaces = [...this.workspaces.filter((w) => w.id !== ws.id), ws];
     await this.selectWorkspace(ws.id);
     this.notify(`Created group "${ws.name}"`, 'success');
+  }
+
+  async deleteWorkspace(wid: string): Promise<void> {
+    const ws = this.workspaces.find((w) => w.id === wid);
+    if (!ws) return;
+    if (ws.type !== 'group') {
+      this.notify('Personal workspace cannot be deleted', 'error');
+      return;
+    }
+    await this.api.deleteWorkspace(wid);
+    this.workspaces = this.workspaces.filter((w) => w.id !== wid);
+    try {
+      localStorage.removeItem(this.smartStorageKey(wid));
+      localStorage.removeItem(this.claimedProfileStorageKey(wid));
+    } catch {
+      // ignore storage errors
+    }
+    if (this.activeWorkspaceId === wid) {
+      const fallback = this.personalWorkspaces[0] ?? this.workspaces[0] ?? null;
+      if (fallback) {
+        await this.selectWorkspace(fallback.id);
+      } else {
+        this.activeWorkspaceId = null;
+        this.items = [];
+        this.trashItems = [];
+        this.collections = [];
+        this.tags = [];
+      }
+    }
+    this.notify(`Group "${ws.name}" deleted`, 'info');
   }
 
   private claimedProfileStorageKey(wid: string): string {
@@ -892,7 +972,9 @@ export class SitasiaStore {
     );
 
     if (tagIds.length === 0) {
-      this.smartTagItemIds = {};
+      if (Object.keys(this.smartTagItemIds).length > 0) {
+        this.smartTagItemIds = {};
+      }
     } else {
       const entries = await Promise.all(
         tagIds.map(async (tid) => {
@@ -908,7 +990,9 @@ export class SitasiaStore {
     }
 
     if (colIds.length === 0) {
-      this.smartCollectionItemIds = {};
+      if (Object.keys(this.smartCollectionItemIds).length > 0) {
+        this.smartCollectionItemIds = {};
+      }
     } else {
       const entries = await Promise.all(
         colIds.map(async (cid) => {
@@ -937,7 +1021,11 @@ export class SitasiaStore {
   }
 
   countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {
-    return this.items.filter((i) => this.matchesSmartCollection(i, rule)).length;
+    return filterItemsBySmartRule(this.items, rule, {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    }).length;
   }
 
   openCreateSmartCollection(): void {
@@ -1143,7 +1231,14 @@ export class SitasiaStore {
       const scoped = await this.api.listItems(wid, { tag_id: id, is_trashed: false, limit: 500 });
       this.scopedItemIds = new Set(scoped.map((i) => i.id));
     } else if (view === 'smart' && id) {
-      await this.refreshSmartTagCaches(wid);
+      const rule = this.smartCollections.find((s) => s.id === id);
+      const missingTag = Boolean(rule?.tag_id && !(rule.tag_id in this.smartTagItemIds));
+      const missingCol = Boolean(
+        rule?.collection_id && !(rule.collection_id in this.smartCollectionItemIds)
+      );
+      if (missingTag || missingCol) {
+        await this.refreshSmartTagCaches(wid);
+      }
     } else if (view === 'duplicates') {
       this.duplicateCandidates = await this.api.findDuplicates(wid);
     }

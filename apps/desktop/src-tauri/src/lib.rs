@@ -93,6 +93,7 @@ pub fn run() {
             commands::auth_register,
             commands::list_workspaces,
             commands::create_workspace,
+            commands::delete_workspace,
             commands::list_items,
             commands::create_item,
             commands::get_item,

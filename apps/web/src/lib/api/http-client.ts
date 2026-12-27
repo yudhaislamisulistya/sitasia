@@ -239,6 +239,10 @@ export class HttpApiClient implements SitasiaApiClient {
     });
   }
 
+  deleteWorkspace(wid: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}`, { method: 'DELETE' });
+  }
+
   // Items
   listItems(wid: string, params: ListItemsParams = {}): Promise<Item[]> {
     const q = buildQuery({
@@ -790,7 +794,7 @@ export class HttpApiClient implements SitasiaApiClient {
       // fall through to direct GitHub Releases check
     }
 
-    const currentVersion = '0.5.1';
+    const currentVersion = '0.5.2';
     const parseSemver = (raw: string): [number, number, number] | null => {
       const clean = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0] ?? '';
       const parts = clean.split('.').map((p) => Number.parseInt(p, 10));

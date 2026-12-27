@@ -12,6 +12,7 @@
     LogOut,
     Menu,
     Moon,
+    PanelRightOpen,
     Plus,
     Puzzle,
     RefreshCw,
@@ -310,6 +311,19 @@
         <Moon class="h-4 w-4" />
       {/if}
     </button>
+
+    {#if app.activeTabId === 'library' && app.view === 'my-publications' && !app.inspectorOpen}
+      <button
+        type="button"
+        aria-label="Show details panel"
+        title="Show details panel"
+        class="hidden items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/20 lg:inline-flex"
+        onclick={() => app.showInspector()}
+      >
+        <PanelRightOpen class="h-3.5 w-3.5" />
+        <span>Details</span>
+      </button>
+    {/if}
 
     {#if app.availableUpdate?.update_available}
       <button

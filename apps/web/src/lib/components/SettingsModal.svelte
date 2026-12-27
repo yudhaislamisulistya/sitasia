@@ -704,7 +704,7 @@
                 <div>
                   <h3 class="font-semibold text-[var(--text-primary)]">{app.t('settings.updatesTitle')}</h3>
                   <p class="mt-0.5 text-[var(--text-muted)]">
-                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.5.1'}</code>
+                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.5.2'}</code>
                     {#if app.availableUpdate?.update_available}
                       · <strong class="text-[var(--accent)]">v{app.availableUpdate.latest_version} available</strong>
                     {:else if app.availableUpdate}
