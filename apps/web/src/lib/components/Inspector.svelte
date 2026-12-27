@@ -721,7 +721,7 @@
           onclick={() => app.updateItem(item.id, { is_favorite: !item.is_favorite })}
         >
           <Star class="h-3 w-3 {item.is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
-          {item.is_favorite ? 'Favorited' : 'Favorite'}
+          {item.is_favorite ? app.t('inspector.favorited') : app.t('inspector.favorite')}
         </button>
 
         <button
@@ -732,7 +732,7 @@
           onclick={() => app.updateItem(item.id, { is_read: !item.is_read })}
         >
           <Check class="h-3 w-3" />
-          {item.is_read ? 'Read' : 'Mark read'}
+          {item.is_read ? app.t('inspector.read') : app.t('inspector.markRead')}
         </button>
 
         <button
@@ -742,7 +742,7 @@
           title="Quick Copy Citation (Ctrl/Cmd+Shift+C)"
         >
           <Copy class="h-3 w-3" />
-          Copy cite
+          {app.t('inspector.copyCite')}
         </button>
 
         <button
@@ -756,7 +756,7 @@
           title={app.isOnline ? 'Explore OpenAlex citation graph & journal metrics' : 'Offline — citation graph requires internet'}
         >
           <Network class="h-3 w-3" />
-          Graph
+          {app.t('inspector.graph')}
         </button>
 
         {#if item.doi}
@@ -814,7 +814,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'info')}
         >
-          Info
+          {app.t('inspector.info')}
         </button>
         <button
           type="button"
@@ -823,7 +823,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'notes')}
         >
-          Notes ({app.selectedNotes.length})
+          {app.t('inspector.notes')} ({app.selectedNotes.length})
         </button>
         <button
           type="button"
@@ -832,7 +832,7 @@
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (tab = 'pdfs')}
         >
-          PDFs ({app.selectedAttachments.length})
+          {app.t('inspector.pdfs')} ({app.selectedAttachments.length})
         </button>
         <button
           type="button"
@@ -842,7 +842,7 @@
           onclick={() => (tab = 'ai')}
         >
           <Sparkles class="h-3 w-3 text-[var(--accent)]" />
-          AI
+          {app.t('inspector.ai')}
         </button>
       </div>
     </div>
@@ -857,7 +857,7 @@
             : 'border-amber-500/35 bg-amber-500/8'}">
             <div class="flex items-center justify-between gap-2">
               <span class="font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}">
-                {completeness.complete ? 'Citation metadata complete' : 'Complete metadata for cleaner citations'}
+                {completeness.complete ? app.t('inspector.metadataComplete') : app.t('inspector.metadataIncomplete')}
               </span>
               <span class="tabular-nums text-[11px] font-semibold {completeness.complete ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}">
                 {completeness.score}%
@@ -930,7 +930,7 @@
 
           <div class="grid grid-cols-2 gap-2.5">
             <div>
-              <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
+              <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.type')}</label>
               <SearchableSelect
                 id="ins-type"
                 ariaLabel="Reference type"
@@ -941,7 +941,7 @@
               />
             </div>
             <div>
-              <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
+              <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.year')}</label>
               <input
                 id="ins-year"
                 type="number"
@@ -953,7 +953,7 @@
           </div>
 
           <div>
-            <label for="ins-title" class="mb-1 block font-medium text-[var(--text-secondary)]">Title</label>
+            <label for="ins-title" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.title')}</label>
             <textarea
               id="ins-title"
               rows="2"
@@ -963,7 +963,7 @@
           </div>
 
           <div>
-            <label for="ins-new-author" class="mb-1 block font-medium text-[var(--text-secondary)]">Authors</label>
+            <label for="ins-new-author" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('inspector.authors')}</label>
             <div class="mb-1.5 flex flex-wrap gap-1">
               {#each formAuthors as author, idx (`${author.family}-${idx}`)}
                 <span class="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-primary)]">

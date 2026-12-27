@@ -26,7 +26,7 @@
     WorkspaceRole
   } from '$lib/api/types';
   import SearchableSelect from './SearchableSelect.svelte';
-  import { app, COLOR_THEME_OPTIONS, type ColorTheme } from '$lib/stores/app.svelte';
+  import { app, COLOR_THEME_OPTIONS, LANGUAGE_OPTIONS, type ColorTheme, type Language } from '$lib/stores/app.svelte';
   import {
     CITATION_KEY_PRESETS,
     copyToClipboard,
@@ -532,7 +532,7 @@
       <div class="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
         <div class="flex items-center gap-2">
           <Sliders class="h-4 w-4 text-[var(--accent)]" />
-          <h2 class="text-sm font-semibold text-[var(--text-primary)]">Settings</h2>
+          <h2 class="text-sm font-semibold text-[var(--text-primary)]">{app.t('settings.title')}</h2>
         </div>
         <button type="button" aria-label="Close" class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]" onclick={close}>
           <X class="h-4 w-4" />
@@ -549,7 +549,7 @@
             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (activeTab = 'general')}
         >
-          General &amp; CSL
+          {app.t('settings.tabGeneral')} &amp; CSL
         </button>
 
         <button
@@ -561,7 +561,7 @@
             : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
           onclick={() => (activeTab = 'ai')}
         >
-          AI Assistant
+          {app.t('settings.tabAi')}
         </button>
 
         <button
@@ -576,7 +576,7 @@
             void loadPluginData();
           }}
         >
-          Plugins
+          {app.t('settings.tabPlugins')}
         </button>
 
         {#if app.isTauri}
@@ -589,7 +589,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'desktop')}
           >
-            Desktop &amp; Sync
+            {app.t('settings.tabDesktop')}
           </button>
         {:else}
           <button
@@ -601,7 +601,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'api-keys')}
           >
-            API Keys
+            {app.t('settings.tabApiKeys')}
           </button>
           <button
             type="button"
@@ -612,7 +612,7 @@
               : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
             onclick={() => (activeTab = 'members')}
           >
-            Members
+            {app.t('settings.tabMembers')}
           </button>
         {/if}
       </div>
@@ -622,40 +622,52 @@
           <div class="space-y-5">
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
-                <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">Appearance</label>
+                <label for="cfg-theme" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.appearance')}</label>
                 <SearchableSelect
                   id="cfg-theme"
                   ariaLabel="Appearance theme"
                   value={app.theme}
                   options={[
-                    { value: 'light', label: 'Light mode' },
-                    { value: 'dark', label: 'Dark mode' }
+                    { value: 'light', label: app.t('settings.lightMode') },
+                    { value: 'dark', label: app.t('settings.darkMode') }
                   ]}
                   searchPlaceholder="Search theme…"
                   onchange={(v) => app.setTheme(v as 'light' | 'dark')}
                 />
               </div>
               <div>
-                <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">Default Citation Style</label>
+                <label for="cfg-lang" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.language')}</label>
                 <SearchableSelect
-                  id="cfg-style"
-                  ariaLabel="Default citation style"
-                  value={app.defaultCitationStyle}
-                  options={app.citationStyles.map((s) => ({
-                    value: s.id,
-                    label: `${s.name}${s.custom ? ' (custom)' : ''}`
-                  }))}
-                  searchPlaceholder="Search citation style…"
-                  onchange={(v) => app.setDefaultCitationStyle(v)}
+                  id="cfg-lang"
+                  ariaLabel="Interface language"
+                  value={app.language}
+                  options={LANGUAGE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  searchPlaceholder="Search language…"
+                  onchange={(v) => app.setLanguage(v as Language)}
                 />
               </div>
             </div>
 
+            <div>
+              <label for="cfg-style" class="mb-1 block font-medium text-[var(--text-secondary)]">{app.t('settings.defaultStyle')}</label>
+              <SearchableSelect
+                id="cfg-style"
+                ariaLabel="Default citation style"
+                value={app.defaultCitationStyle}
+                options={app.citationStyles.map((s) => ({
+                  value: s.id,
+                  label: `${s.name}${s.custom ? ' (custom)' : ''}`
+                }))}
+                searchPlaceholder="Search citation style…"
+                onchange={(v) => app.setDefaultCitationStyle(v)}
+              />
+            </div>
+
             <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-2.5">
               <div>
-                <h3 class="font-semibold text-[var(--text-primary)]">Color Theme</h3>
+                <h3 class="font-semibold text-[var(--text-primary)]">{app.t('settings.colorTheme')}</h3>
                 <p class="mt-0.5 text-[var(--text-muted)]">
-                  Default palette matches the Sitasia V4 logo. Switch anytime for light and dark modes.
+                  {app.t('settings.colorThemeDesc')}
                 </p>
               </div>
               <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">

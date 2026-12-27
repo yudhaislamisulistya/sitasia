@@ -115,21 +115,21 @@
   const viewTitle = $derived.by(() => {
     switch (app.view) {
       case 'favorites':
-        return 'Favorites';
+        return app.t('list.favorites');
       case 'unread':
-        return 'Unread';
+        return app.t('list.unread');
       case 'trash':
-        return 'Trash';
+        return app.t('list.trash');
       case 'duplicates':
-        return 'Duplicate references';
+        return app.t('list.duplicates');
       case 'collection':
-        return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? 'Collection';
+        return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? app.t('list.collection');
       case 'tag':
-        return app.tags.find((t) => t.id === app.activeTagId)?.name ?? 'Tag';
+        return app.tags.find((t) => t.id === app.activeTagId)?.name ?? app.t('list.tag');
       case 'smart':
-        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? 'Smart Collection';
+        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? app.t('list.smartCollection');
       default:
-        return 'All papers';
+        return app.t('list.allPapers');
     }
   });
 
@@ -248,7 +248,7 @@
         onclick={() => (app.addIdentifierOpen = true)}
       >
         <Sparkles class="h-3.5 w-3.5" />
-        <span>Add DOI / ISBN</span>
+        <span>{app.t('list.addIdentifier')}</span>
       </button>
 
       <button
@@ -257,7 +257,7 @@
         onclick={() => (app.newItemOpen = true)}
       >
         <Plus class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Manual</span>
+        <span class="hidden sm:inline">{app.t('list.manual')}</span>
       </button>
 
       <input
@@ -280,7 +280,7 @@
         title="Upload PDF files and auto-extract article metadata"
       >
         <FileUp class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Upload PDF</span>
+        <span class="hidden sm:inline">{app.t('list.uploadPdf')}</span>
       </button>
 
       <button
@@ -289,7 +289,7 @@
         onclick={() => (app.importExportOpen = true)}
       >
         <Upload class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Import / Export</span>
+        <span class="hidden sm:inline">{app.t('list.importExport')}</span>
       </button>
 
       <button
@@ -299,7 +299,7 @@
         onclick={() => (app.citationModalOpen = true)}
       >
         <Quote class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">Cite</span>
+        <span class="hidden sm:inline">{app.t('list.cite')}</span>
       </button>
 
       {#if app.view === 'trash' && app.trashItems.length > 0}
@@ -325,7 +325,7 @@
           {:else}
             <Trash2 class="h-3.5 w-3.5" />
           {/if}
-          <span>Empty Trash</span>
+          <span>{app.t('list.emptyTrash')}</span>
         </button>
       {/if}
     </div>
@@ -377,7 +377,7 @@
           type="search"
           value={app.searchQuery}
           oninput={(e) => app.setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-          placeholder="Search title, author, venue, notes, or PDF text..."
+          placeholder={app.t('list.searchPlaceholder')}
           class="box-border h-[30px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
         />
         {#if app.searchQuery}
@@ -402,7 +402,7 @@
             : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
         >
           <SlidersHorizontal class="h-3 w-3" />
-          <span class="hidden sm:inline">Filters</span>
+          <span class="hidden sm:inline">{app.t('list.filters')}</span>
           {#if app.activeFilterCount > 0}
             <span class="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold leading-tight text-white">
               {app.activeFilterCount}
@@ -419,7 +419,7 @@
             : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
         >
           <Sparkles class="h-3 w-3" />
-          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : 'Semantic'}</span>
+          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : app.t('list.semantic')}</span>
         </button>
 
         <SearchableSelect
@@ -598,7 +598,7 @@
   {#if app.checkedIds.length > 0 && app.view !== 'duplicates'}
     <div class="flex flex-wrap items-center gap-2 border-b border-[var(--accent)]/30 bg-[var(--accent-soft)]/70 px-3.5 py-2 text-[11px]">
       <span class="font-semibold text-[var(--accent-text)]">
-        {app.checkedIds.length} selected
+        {app.checkedIds.length} {app.t('list.selected')}
       </span>
 
       {#if app.view !== 'trash'}
@@ -681,7 +681,7 @@
             class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
             <RotateCcw class="h-3 w-3" />
-            Restore
+            {app.t('list.restore')}
           </button>
           <button
             type="button"
@@ -705,7 +705,7 @@
             {:else}
               <Trash2 class="h-3 w-3" />
             {/if}
-            Delete forever
+            {app.t('list.deleteForever')}
           </button>
         {:else}
           <button
@@ -898,7 +898,7 @@
             onchange={() => app.toggleCheckAll(items.map((i) => i.id))}
             class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
           />
-          <span>Select all ({items.length})</span>
+          <span>{app.t('list.selectAll')} ({items.length})</span>
         </label>
         {#if app.checkedIds.length > 0}
           <span class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-[var(--accent-text)]">
@@ -1039,7 +1039,7 @@
                         {:else}
                           <BookOpen class="h-3 w-3" />
                         {/if}
-                        <span>Read</span>
+                        <span>{app.t('list.read')}</span>
                       </button>
                     {/if}
                   </div>

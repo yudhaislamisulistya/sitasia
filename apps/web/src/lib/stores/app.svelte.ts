@@ -28,6 +28,14 @@ import {
   getItemSlr
 } from '$lib/utils/format';
 import { evaluateSmartCollection } from '$lib/utils/smart-collections';
+import {
+  LANGUAGE_OPTIONS,
+  translate,
+  type Language,
+  type TranslationKey
+} from '$lib/i18n';
+
+export { LANGUAGE_OPTIONS, type Language, type TranslationKey };
 
 export type LibraryView =
   | 'all'
@@ -152,6 +160,7 @@ export interface ToastMessage {
 
 const THEME_STORAGE_KEY = 'sitasia.theme';
 const COLOR_THEME_STORAGE_KEY = 'sitasia.colorTheme';
+const LANGUAGE_STORAGE_KEY = 'sitasia.lang';
 const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
 const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
@@ -180,6 +189,7 @@ export class SitasiaStore {
   // Theme & preferences
   theme = $state<ThemeMode>('light');
   colorTheme = $state<ColorTheme>('sitasia');
+  language = $state<Language>('en');
   isOnline = $state<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   private connectivityBound = false;
   defaultCitationStyle = $state<string>('apa');
@@ -465,6 +475,22 @@ export class SitasiaStore {
     }
   }
 
+  setLanguage(lang: Language): void {
+    this.language = lang;
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+    try {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }
+
+  t(key: TranslationKey): string {
+    return translate(this.language, key);
+  }
+
   setDefaultCitationStyle(styleId: string): void {
     this.defaultCitationStyle = styleId;
     try {
@@ -609,10 +635,15 @@ export class SitasiaStore {
         if (savedColorTheme && COLOR_THEME_OPTIONS.some((o) => o.id === savedColorTheme)) {
           this.colorTheme = savedColorTheme;
         }
+        const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY) as Language | null;
+        if (savedLang === 'en' || savedLang === 'id') {
+          this.language = savedLang;
+        }
       } catch {
         // ignore
       }
       document.documentElement.dataset.colorTheme = this.colorTheme;
+      document.documentElement.lang = this.language;
     }
     if (typeof window !== 'undefined' && !this.connectivityBound) {
       this.connectivityBound = true;
