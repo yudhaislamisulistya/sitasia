@@ -647,7 +647,7 @@
 
 <aside
   aria-label="Reference inspector"
-  class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:translate-x-0 xl:w-[410px] {app.mobileInspectorOpen
+  class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:transform-none xl:w-[410px] {app.mobileInspectorOpen
     ? 'translate-x-0 shadow-xl'
     : 'translate-x-full'}"
 >
@@ -926,7 +926,7 @@
               <SearchableSelect
                 id="ins-type"
                 ariaLabel="Reference type"
-                value={formType}
+                bind:value={formType}
                 options={ITEM_TYPE_OPTIONS}
                 searchPlaceholder="Search reference type…"
                 onchange={(v) => (formType = v as ItemType)}

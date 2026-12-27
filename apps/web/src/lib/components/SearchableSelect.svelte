@@ -38,6 +38,17 @@
   let triggerEl = $state<HTMLButtonElement | null>(null);
   let searchEl = $state<HTMLInputElement | null>(null);
   let menuStyle = $state('');
+  let openedAt = 0;
+
+  function portal(node: HTMLElement) {
+    if (typeof document === 'undefined') return {};
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      }
+    };
+  }
 
   const selectedOption = $derived(options.find((opt) => opt.value === value) ?? null);
 
@@ -85,11 +96,12 @@
     query = '';
     const idx = options.findIndex((o) => o.value === value);
     highlightedIndex = idx >= 0 ? idx : 0;
+    openedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     updatePosition();
     open = true;
     queueMicrotask(() => {
       updatePosition();
-      searchEl?.focus();
+      searchEl?.focus({ preventScroll: true });
     });
   }
 
@@ -143,7 +155,19 @@
     const onScroll = (event: Event) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('[data-searchable-select-menu]')) return;
-      closeMenu(false);
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - openedAt < 150) {
+        updatePosition();
+        return;
+      }
+      if (triggerEl) {
+        const rect = triggerEl.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight) {
+          closeMenu(false);
+          return;
+        }
+      }
+      updatePosition();
     };
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, true);
@@ -187,18 +211,19 @@
   </button>
 
   {#if open}
-    <button
-      type="button"
-      aria-label="Close dropdown"
-      tabindex="-1"
-      class="fixed inset-0 z-[65] cursor-default bg-transparent"
-      onclick={() => closeMenu(false)}
-    ></button>
-    <div
-      data-searchable-select-menu
-      style={menuStyle}
-      class="fixed z-[70] flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] shadow-xl"
-    >
+    <div use:portal>
+      <button
+        type="button"
+        aria-label="Close dropdown"
+        tabindex="-1"
+        class="fixed inset-0 z-[115] cursor-default bg-transparent"
+        onclick={() => closeMenu(false)}
+      ></button>
+      <div
+        data-searchable-select-menu
+        style={menuStyle}
+        class="fixed z-[120] flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] shadow-xl"
+      >
       <div class="relative shrink-0 border-b border-[var(--border)] p-1.5">
         <Search class="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
         <input
@@ -259,6 +284,7 @@
           {/each}
         {/if}
       </div>
+    </div>
     </div>
   {/if}
 </div>
