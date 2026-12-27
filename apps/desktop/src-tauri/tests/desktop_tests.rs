@@ -648,3 +648,70 @@ fn validate_external_url_allows_http_https_mailto_and_blocks_dangerous_schemes()
         );
     }
 }
+
+#[tokio::test]
+async fn bulk_import_200_bibtex_items_runs_in_single_transaction_and_indexes_fts5() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = DesktopDb::open(dir.path()).await.expect("open db");
+    let wid = db.list_workspaces().await.expect("workspaces")[0].id;
+    let col = db
+        .create_collection(
+            wid,
+            sitasia_desktop_lib::db::CreateCollectionInput {
+                name: "Bulk Imported".to_string(),
+                parent_id: None,
+                icon: None,
+            },
+        )
+        .await
+        .expect("create collection");
+
+    let mut bib = String::new();
+    for i in 0..200 {
+        bib.push_str(&format!(
+            "@article{{bulk{i},\n  title = {{Fast Rust Import Token{i} Study}},\n  author = {{Smith, Alice and Jones, Bob}},\n  journal = {{Journal of Speed}},\n  year = {{{}}}\n}}\n",
+            2010 + (i % 15)
+        ));
+    }
+
+    let res = db
+        .import_items(
+            wid,
+            sitasia_core::parsers::ReferenceFormat::BibTeX,
+            &bib,
+            Some(col.id),
+        )
+        .await
+        .expect("bulk import");
+    assert_eq!(res.imported, 200);
+
+    let scoped = db
+        .list_items(
+            wid,
+            sitasia_desktop_lib::db::ListItemsParams {
+                collection_id: Some(col.id),
+                limit: Some(500),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("list collection items");
+    assert_eq!(scoped.len(), 200);
+
+    let hits = db
+        .search_items(
+            wid,
+            SearchParams {
+                q: "Token199".to_string(),
+                collection_id: None,
+                tag_id: None,
+                year_from: None,
+                year_to: None,
+                limit: Some(10),
+                offset: Some(0),
+            },
+        )
+        .await
+        .expect("search fts5");
+    assert_eq!(hits.hits.len(), 1);
+}

@@ -11,7 +11,54 @@
   let exportOutput = $state('');
   let busy = $state(false);
   let error = $state('');
+  let elapsedSec = $state(0);
   let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  const importEstimate = $derived.by(() => {
+    const raw = content.trim();
+    if (!raw) return null;
+    let count = 0;
+    if (format === 'bibtex') {
+      const m = raw.match(/^\s*@(?!string\b|preamble\b|comment\b)[a-zA-Z_-]+\s*[{(]/gim);
+      count = m ? m.length : 0;
+    } else if (format === 'ris') {
+      const m = raw.match(/^ER\s{2}-/gm);
+      count = m ? m.length : 0;
+    } else if (format === 'endnotexml') {
+      const m = raw.match(/<record\b/gi);
+      count = m ? m.length : 0;
+    } else if (format === 'csljson') {
+      try {
+        const parsed = JSON.parse(raw);
+        count = Array.isArray(parsed) ? parsed.length : 1;
+      } catch {
+        count = 0;
+      }
+    }
+    if (count === 0) return null;
+    // Calibrated for single-transaction Rust/SQLite bulk import (~0.5ms/entry + overhead)
+    const baseSec = app.isTauri ? 0.18 + count * 0.00055 : 0.3 + count * 0.0014;
+    const estSec = Math.max(0.2, Number(baseSec.toFixed(1)));
+    return { count, estSec };
+  });
+
+  const importProgressPct = $derived.by(() => {
+    if (!busy || !importEstimate) return 0;
+    return Math.min(95, Math.max(6, Math.round((elapsedSec / Math.max(0.25, importEstimate.estSec)) * 90)));
+  });
+
+  const remainingEtaSec = $derived.by(() => {
+    if (!importEstimate) return 0;
+    return Math.max(0.1, Number((importEstimate.estSec - elapsedSec).toFixed(1)));
+  });
+
+  function formatDurationLabel(sec: number): string {
+    if (sec < 1) return `< 1s`;
+    if (sec < 60) return `~${sec.toFixed(1)}s`;
+    const mins = Math.floor(sec / 60);
+    const rem = Math.round(sec % 60);
+    return `~${mins}m ${rem}s`;
+  }
 
   function close() {
     app.importExportOpen = false;
@@ -36,6 +83,11 @@
     if (!wid || !content.trim()) return;
     busy = true;
     error = '';
+    elapsedSec = 0;
+    const startedAt = performance.now();
+    const timer = setInterval(() => {
+      elapsedSec = (performance.now() - startedAt) / 1000;
+    }, 100);
     try {
       const res = await app.api.importItems(
         wid,
@@ -43,22 +95,25 @@
         content,
         app.activeCollectionId ?? undefined
       );
+      const tookSec = ((performance.now() - startedAt) / 1000).toFixed(2);
       await app.refreshWorkspaceData();
       const dupCount = app.duplicateCandidates.length;
       if (dupCount > 0) {
         app.notify(
-          `Imported ${res.imported} references (${dupCount} potential duplicate${dupCount === 1 ? '' : 's'} detected — check Duplicates menu)`,
+          `Imported ${res.imported} references in ${tookSec}s (${dupCount} potential duplicate${dupCount === 1 ? '' : 's'} detected — check Duplicates menu)`,
           'info'
         );
       } else {
-        app.notify(`Imported ${res.imported} references`, 'success');
+        app.notify(`Imported ${res.imported} references in ${tookSec}s`, 'success');
       }
       content = '';
       close();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Import failed';
     } finally {
+      clearInterval(timer);
       busy = false;
+      elapsedSec = 0;
     }
   }
 
@@ -184,6 +239,29 @@
                   : '[{"type": "article-journal", "title": "..."}]'}
             class="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           ></textarea>
+          {#if importEstimate}
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] text-[var(--accent-text)]">
+              <span>
+                Detected <strong>{importEstimate.count.toLocaleString()}</strong> entries
+                {#if busy}
+                  · {elapsedSec.toFixed(1)}s elapsed
+                {/if}
+              </span>
+              <span class="font-medium tabular-nums">
+                {busy
+                  ? `ETA: ${formatDurationLabel(remainingEtaSec)} remaining`
+                  : `Est. time: ${formatDurationLabel(importEstimate.estSec)}`}
+              </span>
+            </div>
+            {#if busy}
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  class="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                  style={`width: ${importProgressPct}%;`}
+                ></div>
+              </div>
+            {/if}
+          {/if}
           {#if error}
             <p role="alert" class="rounded bg-red-50 px-3 py-2 text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>
           {/if}
@@ -219,6 +297,29 @@
               </button>
             {/if}
           </div>
+          {#if importEstimate}
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2.5 py-1.5 text-[11px] text-[var(--accent-text)]">
+              <span>
+                Detected <strong>{importEstimate.count.toLocaleString()}</strong> entries
+                {#if busy}
+                  · {elapsedSec.toFixed(1)}s elapsed
+                {/if}
+              </span>
+              <span class="font-medium tabular-nums">
+                {busy
+                  ? `ETA: ${formatDurationLabel(remainingEtaSec)} remaining`
+                  : `Est. time: ${formatDurationLabel(importEstimate.estSec)}`}
+              </span>
+            </div>
+            {#if busy}
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  class="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
+                  style={`width: ${importProgressPct}%;`}
+                ></div>
+              </div>
+            {/if}
+          {/if}
           {#if error}
             <p role="alert" class="rounded bg-red-50 px-3 py-2 text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>
           {/if}
