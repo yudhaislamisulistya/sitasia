@@ -5,12 +5,17 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const esbuild = require(resolve(import.meta.dirname, '..', 'node_modules', 'esbuild'));
+const ts = require(resolve(import.meta.dirname, '..', 'node_modules', 'typescript'));
 
 const srcPath = resolve(import.meta.dirname, '..', 'src', 'lib', 'utils', 'smart-collections.ts');
 const tsCode = readFileSync(srcPath, 'utf8');
-const { code } = esbuild.transformSync(tsCode, { loader: 'ts', format: 'esm' });
-const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const { outputText } = ts.transpileModule(tsCode, {
+  compilerOptions: {
+    module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022
+  }
+});
+const mod = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
 const { evaluateSmartCollection, hasExplicitSmartCriteria } = mod;
 
