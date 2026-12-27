@@ -138,6 +138,7 @@ async fn end_to_end_server_workflow() {
         max_upload_bytes: 20 * 1024 * 1024,
         auth_rate_limit_per_min: 1000,
         trust_proxy_headers: false,
+        semantic_scholar_api_key: None,
     };
     let state = AppState::new(pool, blobs, config);
     let app = build_router(state);

@@ -9,6 +9,7 @@ use sitasia_core::ai::{
 };
 use sitasia_core::dedup::DuplicateCandidate;
 use sitasia_core::lookup::citation_graph::CitationGraph;
+use sitasia_core::lookup::paper_search::{PaperSearchQuery, PaperSearchResponse};
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
@@ -228,6 +229,18 @@ pub async fn lookup_by_title(
     state
         .lookup
         .lookup_by_title(&title)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn search_papers(
+    state: State<'_, DesktopState>,
+    query: PaperSearchQuery,
+) -> Result<PaperSearchResponse, String> {
+    state
+        .lookup
+        .search_papers(&query)
         .await
         .map_err(|e| e.to_string())
 }

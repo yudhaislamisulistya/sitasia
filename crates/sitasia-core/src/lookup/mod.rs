@@ -1,5 +1,6 @@
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use reqwest::Client;
@@ -13,8 +14,12 @@ pub mod citation_graph;
 pub mod crossref;
 pub mod open_access;
 pub mod openlibrary;
+pub mod paper_search;
 pub mod pubmed;
 pub mod retraction;
+
+const PAPER_SEARCH_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+const PAPER_SEARCH_CACHE_MAX: usize = 128;
 
 /// Detected scholarly identifier type.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -144,10 +149,11 @@ pub fn detect_identifier(raw: &str) -> CoreResult<Identifier> {
     )))
 }
 
-/// Async metadata lookup client backed by Crossref, arXiv, OpenLibrary, and PubMed.
+/// Async metadata lookup client backed by Crossref, arXiv, OpenLibrary, PubMed, OpenAlex, and Semantic Scholar.
 #[derive(Debug, Clone)]
 pub struct MetadataLookupClient {
     http: Client,
+    search_cache: Arc<Mutex<HashMap<String, (Instant, paper_search::PaperSearchResponse)>>>,
 }
 
 impl Default for MetadataLookupClient {
@@ -160,16 +166,22 @@ impl MetadataLookupClient {
     /// Construct a new lookup client with a polite scholarly User-Agent and timeout.
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("Sitasia/0.1 (https://github.com/sitasia/sitasia)")
+            .user_agent("Sitasia/0.2 (https://github.com/yudhaislamisulistya/sitasia)")
             .timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { http }
+        Self {
+            http,
+            search_cache: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     /// Construct a lookup client using an existing `reqwest::Client`.
     pub fn with_client(http: Client) -> Self {
-        Self { http }
+        Self {
+            http,
+            search_cache: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     /// Detect the identifier type and fetch bibliographic metadata as an `ItemDraft`.
@@ -221,5 +233,161 @@ impl MetadataLookupClient {
         max_per_group: usize,
     ) -> CoreResult<citation_graph::CitationGraph> {
         citation_graph::fetch_citation_graph(&self.http, doi, title, max_per_group).await
+    }
+
+    /// Search papers concurrently across OpenAlex, Semantic Scholar, Crossref, and arXiv
+    /// with a 15-minute in-memory TTL cache (bypassed when `req.refresh` is true).
+    pub async fn search_papers(
+        &self,
+        req: &paper_search::PaperSearchQuery,
+    ) -> CoreResult<paper_search::PaperSearchResponse> {
+        let trimmed = req.query.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::InvalidIdentifier("Search query cannot be empty".to_string()));
+        }
+
+        let mut sources: Vec<String> = if req.sources.is_empty() {
+            vec![
+                "openalex".to_string(),
+                "semantic_scholar".to_string(),
+                "crossref".to_string(),
+                "arxiv".to_string(),
+            ]
+        } else {
+            req.sources
+                .iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        sources.sort();
+        sources.dedup();
+
+        let limit = req.limit.clamp(1, 50);
+        let cache_key = format!(
+            "{}|{}|{:?}|{:?}|{}|{}",
+            trimmed.to_ascii_lowercase(),
+            sources.join(","),
+            req.year_from,
+            req.year_to,
+            req.oa_only,
+            limit
+        );
+
+        if !req.refresh {
+            if let Ok(guard) = self.search_cache.lock() {
+                if let Some((saved_at, cached)) = guard.get(&cache_key) {
+                    if saved_at.elapsed() < PAPER_SEARCH_CACHE_TTL {
+                        let mut resp = cached.clone();
+                        resp.cached = true;
+                        return Ok(resp);
+                    }
+                }
+            }
+        }
+
+        let mut lists = Vec::new();
+        let mut warnings = Vec::new();
+        let per_source = limit.min(20);
+
+        let want_oa = sources.iter().any(|s| s == "openalex");
+        let want_s2 = sources.iter().any(|s| s == "semantic_scholar");
+        let want_cr = sources.iter().any(|s| s == "crossref");
+        let want_ax = sources.iter().any(|s| s == "arxiv");
+
+        let (oa_res, s2_res, cr_res, ax_res) = tokio::join!(
+            async {
+                if want_oa {
+                    Some(
+                        paper_search::search_openalex_works(
+                            &self.http,
+                            trimmed,
+                            req.year_from,
+                            req.year_to,
+                            per_source,
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            },
+            async {
+                if want_s2 {
+                    Some(
+                        paper_search::search_semantic_scholar_works(
+                            &self.http,
+                            trimmed,
+                            per_source,
+                            req.s2_api_key.as_deref(),
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                }
+            },
+            async {
+                if want_cr {
+                    Some(paper_search::search_crossref_works(&self.http, trimmed, per_source).await)
+                } else {
+                    None
+                }
+            },
+            async {
+                if want_ax {
+                    Some(paper_search::search_arxiv_works(&self.http, trimmed, per_source).await)
+                } else {
+                    None
+                }
+            }
+        );
+
+        for (name, res) in [
+            ("OpenAlex", oa_res),
+            ("Semantic Scholar", s2_res),
+            ("Crossref", cr_res),
+            ("arXiv", ax_res),
+        ] {
+            if let Some(outcome) = res {
+                match outcome {
+                    Ok(items) => lists.push(items),
+                    Err(err) => warnings.push(format!("{name}: {err}")),
+                }
+            }
+        }
+
+        let results = paper_search::merge_and_deduplicate_paper_results(
+            lists,
+            req.year_from,
+            req.year_to,
+            req.oa_only,
+            limit,
+        );
+        let response = paper_search::PaperSearchResponse {
+            query: trimmed.to_string(),
+            results,
+            sources_queried: sources,
+            warnings,
+            cached: false,
+        };
+
+        if let Ok(mut guard) = self.search_cache.lock() {
+            if guard.len() >= PAPER_SEARCH_CACHE_MAX {
+                guard.retain(|_, (t, _)| t.elapsed() < PAPER_SEARCH_CACHE_TTL);
+                if guard.len() >= PAPER_SEARCH_CACHE_MAX {
+                    if let Some(oldest_key) = guard
+                        .iter()
+                        .min_by_key(|(_, (t, _))| *t)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest_key);
+                    }
+                }
+            }
+            guard.insert(cache_key, (Instant::now(), response.clone()));
+        }
+
+        Ok(response)
     }
 }

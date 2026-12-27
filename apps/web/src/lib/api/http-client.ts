@@ -25,6 +25,8 @@ import type {
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -319,6 +321,13 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<ItemDraft | null>('/lookup/title', {
       method: 'POST',
       body: JSON.stringify({ title })
+    });
+  }
+
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
+    return this.requestJson<PaperSearchResponse>('/lookup/search', {
+      method: 'POST',
+      body: JSON.stringify(input)
     });
   }
 

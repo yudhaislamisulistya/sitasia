@@ -25,6 +25,8 @@ import type {
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
   PluginActionResult,
   PluginInstallStatus,
   ReferenceFormat,
@@ -97,6 +99,7 @@ export interface SitasiaApiClient {
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
   lookupByTitle(title: string): Promise<ItemDraft | null>;
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse>;
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;

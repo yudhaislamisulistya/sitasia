@@ -2,6 +2,7 @@
   import {
     BookOpen,
     Command,
+    Compass,
     ExternalLink,
     FileText,
     HelpCircle,
@@ -195,6 +196,17 @@
       >
         <BookOpen class="h-3.5 w-3.5" />
         Library
+      </button>
+
+      <button
+        type="button"
+        class="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {app.activeTabId === 'discover'
+          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => (app.activeTabId = 'discover')}
+      >
+        <Compass class="h-3.5 w-3.5" />
+        Discover
       </button>
 
       <button

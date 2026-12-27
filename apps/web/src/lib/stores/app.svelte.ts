@@ -93,6 +93,7 @@ const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
 const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
 const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
+const S2_API_KEY_STORAGE_KEY = 'sitasia.s2ApiKey';
 
 const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'ollama',
@@ -119,6 +120,7 @@ export class SitasiaStore {
   pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
   autoRenamePdf = $state<boolean>(false);
   aiConfig = $state<AiConfig>({ ...DEFAULT_AI_CONFIG });
+  semanticScholarApiKey = $state<string>('');
 
   // Workspace entities
   workspaces = $state<Workspace[]>([]);
@@ -420,6 +422,19 @@ export class SitasiaStore {
     }
   }
 
+  setSemanticScholarApiKey(key: string): void {
+    this.semanticScholarApiKey = key.trim();
+    try {
+      if (this.semanticScholarApiKey) {
+        localStorage.setItem(S2_API_KEY_STORAGE_KEY, this.semanticScholarApiKey);
+      } else {
+        localStorage.removeItem(S2_API_KEY_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   toggleSemanticSearch(): void {
     this.semanticSearchEnabled = !this.semanticSearchEnabled;
     if (this.searchQuery.trim()) {
@@ -494,6 +509,8 @@ export class SitasiaStore {
       if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
       const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
       if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedS2Key = localStorage.getItem(S2_API_KEY_STORAGE_KEY);
+      if (savedS2Key) this.semanticScholarApiKey = savedS2Key;
       const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
       if (savedAi) {
         const parsed = JSON.parse(savedAi) as Partial<AiConfig>;

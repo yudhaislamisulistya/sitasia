@@ -3,6 +3,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 use sitasia_core::lookup::citation_graph::CitationGraph;
+use sitasia_core::lookup::paper_search::{PaperSearchQuery, PaperSearchResponse};
 use sitasia_core::models::ItemDraft;
 
 use crate::error::{ApiError, ApiResult};
@@ -75,9 +76,31 @@ async fn fetch_citation_graph(
     Ok(Json(graph))
 }
 
+async fn search_papers(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Json(mut req): Json<PaperSearchQuery>,
+) -> ApiResult<Json<PaperSearchResponse>> {
+    if req.query.trim().is_empty() {
+        return Err(ApiError::bad_request("Search query cannot be empty"));
+    }
+    if req
+        .s2_api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        req.s2_api_key = state.config.semantic_scholar_api_key.clone();
+    }
+    let resp = state.lookup.search_papers(&req).await?;
+    Ok(Json(resp))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/lookup/identifier", post(lookup_identifier))
         .route("/lookup/title", post(lookup_by_title))
+        .route("/lookup/search", post(search_papers))
         .route("/lookup/citation-graph", post(fetch_citation_graph))
 }

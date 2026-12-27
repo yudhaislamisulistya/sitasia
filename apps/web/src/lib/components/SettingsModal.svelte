@@ -775,6 +775,24 @@
                 </div>
               </form>
             </div>
+
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-2">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">Discovery &amp; Semantic Scholar API Key (Optional)</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  Increases Semantic Scholar rate limits in the <strong>Discover</strong> tab. Stored only locally on this device.
+                </p>
+              </div>
+              <input
+                type="password"
+                autocomplete="off"
+                aria-label="Semantic Scholar API Key"
+                value={app.semanticScholarApiKey}
+                oninput={(e) => app.setSemanticScholarApiKey((e.currentTarget as HTMLInputElement).value)}
+                placeholder="Paste your Semantic Scholar API key (optional)"
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
           </div>
 
         {:else if activeTab === 'ai'}

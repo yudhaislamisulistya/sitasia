@@ -542,3 +542,39 @@ export interface GoogleDocsBundle {
   code_gs: string;
   sidebar_html: string;
 }
+
+export interface PaperSearchQuery {
+  query: string;
+  sources?: string[];
+  year_from?: number | null;
+  year_to?: number | null;
+  oa_only?: boolean;
+  limit?: number;
+  refresh?: boolean;
+  s2_api_key?: string;
+}
+
+export interface PaperSearchResult {
+  id: string;
+  item_type: ItemType;
+  title: string;
+  authors: Author[];
+  year?: number | null;
+  venue?: string | null;
+  publisher?: string | null;
+  doi?: string | null;
+  arxiv_id?: string | null;
+  url?: string | null;
+  abstract_text?: string | null;
+  citation_count?: number | null;
+  oa_pdf_url?: string | null;
+  sources: string[];
+}
+
+export interface PaperSearchResponse {
+  query: string;
+  results: PaperSearchResult[];
+  sources_queried: string[];
+  warnings: string[];
+  cached: boolean;
+}

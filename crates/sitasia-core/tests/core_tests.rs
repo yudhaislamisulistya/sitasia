@@ -1429,3 +1429,82 @@ fn bibtex_duplicate_keys_auto_disambiguate_and_dedup_detects_true_duplicates() {
         .any(|c| (c.primary_id == items[0].id && c.duplicate_id == items[2].id)
             || (c.primary_id == items[2].id && c.duplicate_id == items[0].id)));
 }
+
+#[test]
+fn paper_search_parsers_and_dedup_merge() {
+    use sitasia_core::lookup::paper_search::{
+        merge_and_deduplicate_paper_results, parse_arxiv_search_atom,
+        parse_crossref_works_search_json, parse_openalex_search_json,
+        parse_semantic_scholar_search_json,
+    };
+
+    let oa_json = r#"{
+        "results": [{
+            "id": "https://openalex.org/W1",
+            "title": "Attention Is All You Need",
+            "type": "article",
+            "publication_year": 2017,
+            "cited_by_count": 100000,
+            "doi": "https://doi.org/10.48550/arXiv.1706.03762",
+            "authorships": [{"author": {"display_name": "Ashish Vaswani"}}],
+            "primary_location": {"source": {"display_name": "NeurIPS"}},
+            "open_access": {"oa_url": "https://arxiv.org/pdf/1706.03762.pdf"},
+            "abstract_inverted_index": {"Transformers": [0], "use": [1], "attention.": [2]}
+        }]
+    }"#;
+    let oa = parse_openalex_search_json(oa_json).expect("parse openalex");
+    assert_eq!(oa.len(), 1);
+    assert_eq!(oa[0].abstract_text.as_deref(), Some("Transformers use attention."));
+
+    let s2_json = r#"{
+        "data": [{
+            "paperId": "s2-1",
+            "title": "Attention Is All You Need",
+            "year": 2017,
+            "venue": "NeurIPS",
+            "citationCount": 125000,
+            "abstract": "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms.",
+            "externalIds": {"DOI": "10.48550/arXiv.1706.03762", "ArXiv": "1706.03762"},
+            "authors": [{"name": "Ashish Vaswani"}]
+        }]
+    }"#;
+    let s2 = parse_semantic_scholar_search_json(s2_json).expect("parse s2");
+    assert_eq!(s2.len(), 1);
+    assert_eq!(s2[0].arxiv_id.as_deref(), Some("1706.03762"));
+
+    let cr_json = r#"{
+        "message": {
+            "items": [{
+                "type": "journal-article",
+                "title": ["Deep Learning"],
+                "author": [{"given": "Yann", "family": "LeCun"}],
+                "issued": {"date-parts": [[2015]]},
+                "DOI": "10.1038/nature14539",
+                "is-referenced-by-count": 70000
+            }]
+        }
+    }"#;
+    let cr = parse_crossref_works_search_json(cr_json).expect("parse crossref");
+    assert_eq!(cr.len(), 1);
+
+    let ax_xml = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+            <id>http://arxiv.org/abs/1706.03762v7</id>
+            <published>2017-06-12T17:57:34Z</published>
+            <title>Attention Is All You Need</title>
+            <summary>Short summary</summary>
+            <author><name>Ashish Vaswani</name></author>
+        </entry>
+    </feed>"#;
+    let ax = parse_arxiv_search_atom(ax_xml).expect("parse arxiv");
+    assert_eq!(ax.len(), 1);
+    assert_eq!(ax[0].year, Some(2017));
+
+    let merged = merge_and_deduplicate_paper_results(vec![oa, s2, cr, ax], None, None, false, 10);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0].title, "Attention Is All You Need");
+    assert_eq!(merged[0].citation_count, Some(125000));
+    assert!(merged[0].sources.contains(&"openalex".to_string()));
+    assert!(merged[0].sources.contains(&"semantic_scholar".to_string()));
+    assert!(merged[0].oa_pdf_url.is_some());
+}

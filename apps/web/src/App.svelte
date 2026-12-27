@@ -10,6 +10,7 @@
   import ImportExportModal from '$lib/components/ImportExportModal.svelte';
   import Inspector from '$lib/components/Inspector.svelte';
   import NewItemModal from '$lib/components/NewItemModal.svelte';
+  import PaperDiscoveryView from '$lib/components/PaperDiscoveryView.svelte';
   import PdfReader from '$lib/components/PdfReader.svelte';
   import SettingsModal from '$lib/components/SettingsModal.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -63,6 +64,8 @@
         <Sidebar />
         <VirtualItemList />
         <Inspector />
+      {:else if app.activeTabId === 'discover'}
+        <PaperDiscoveryView />
       {:else if app.activeTabId === 'slr'}
         <SlrMatrixView />
       {:else if app.activePdfTab}

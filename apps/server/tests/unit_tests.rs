@@ -119,6 +119,7 @@ async fn security_headers_and_strict_cors_defaults() {
             max_upload_bytes: 1024 * 1024,
             auth_rate_limit_per_min: 60,
             trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
         },
     ));
 
@@ -166,6 +167,7 @@ async fn security_headers_and_strict_cors_defaults() {
             max_upload_bytes: 1024 * 1024,
             auth_rate_limit_per_min: 60,
             trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
         },
     ));
 
@@ -355,6 +357,7 @@ async fn hosted_word_addin_and_oxt_download_routes() {
             max_upload_bytes: 1024 * 1024,
             auth_rate_limit_per_min: 60,
             trust_proxy_headers: false,
+            semantic_scholar_api_key: None,
         },
     ));
 

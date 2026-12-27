@@ -23,6 +23,8 @@ import type {
   ItemDraft,
   ListItemsParams,
   Note,
+  PaperSearchQuery,
+  PaperSearchResponse,
   PluginActionResult,
   PluginInstallStatus,
   ReferenceFormat,
@@ -173,6 +175,10 @@ export class TauriApiClient implements SitasiaApiClient {
 
   lookupByTitle(title: string): Promise<ItemDraft | null> {
     return tauriInvoke<ItemDraft | null>('lookup_by_title', { title });
+  }
+
+  searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
+    return tauriInvoke<PaperSearchResponse>('search_papers', { query: input });
   }
 
   fetchCitationGraph(input: {
