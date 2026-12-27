@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sitasia_core::models::{Author, ItemDraft, ItemType};
 use sitasia_desktop_lib::bridge::build_bridge_router;
 use sitasia_desktop_lib::db::{CreateNoteInput, DesktopDb, SearchParams};
-use sitasia_desktop_lib::sync_client::SqliteSyncStore;
+use sitasia_desktop_lib::sync_client::{SqliteSyncStore, SyncWorker};
 use sitasia_desktop_lib::watcher::{export_workspace_bibtex_to_file, import_pdf_path};
 use sitasia_sync::{
     AcceptedMutation, ConflictStrategy, PullResponse, PushRequest, PushResponse, SyncConflict,
@@ -346,4 +346,18 @@ async fn sqlite_fts5_watcher_auto_bib_bridge_and_two_way_sync() {
         db.get_item(wid, remote_item.id).await.unwrap().title,
         "Remote Synced Handbook"
     );
+}
+
+#[test]
+fn sync_background_loop_safe_outside_tokio_runtime() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = tauri::async_runtime::block_on(DesktopDb::open(dir.path())).expect("open db");
+    let worker = SyncWorker::new(db);
+
+    // Mirror Tauri's synchronous `.setup()` closure running on a non-Tokio thread.
+    std::thread::spawn(move || {
+        worker.spawn_background_loop(300);
+    })
+    .join()
+    .expect("spawn_background_loop must not panic outside a Tokio runtime");
 }
