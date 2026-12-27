@@ -1,7 +1,7 @@
 {
   "name": "@sitasia/desktop",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tauri v2 desktop application shell for Sitasia",
   "scripts": {
     "tauri": "tauri",

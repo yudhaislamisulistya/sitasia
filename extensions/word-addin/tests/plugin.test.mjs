@@ -34,7 +34,7 @@ print("ok")
 
   const loDesc = readFileSync(resolve(root, 'extensions/libreoffice-writer/description.xml'), 'utf8');
   assert.match(loDesc, /org\.sitasia\.writer/);
-  assert.match(loDesc, /0\.2\.0/);
+  assert.match(loDesc, /0\.3\.0/);
 });
 
 test('Word taskpane JS and LibreOffice packager pass node --check', () => {
