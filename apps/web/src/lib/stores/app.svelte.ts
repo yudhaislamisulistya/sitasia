@@ -43,7 +43,68 @@ export type LibraryView =
 export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
+export type ColorTheme = 'sitasia' | 'ocean' | 'forest' | 'plum' | 'terracotta' | 'graphite';
 export type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
+
+export interface ColorThemeOption {
+  id: ColorTheme;
+  label: string;
+  description: string;
+  swatch: string;
+  swatchDark: string;
+  secondary: string;
+}
+
+export const COLOR_THEME_OPTIONS: ColorThemeOption[] = [
+  {
+    id: 'sitasia',
+    label: 'Sitasia V4',
+    description: 'Deep teal & coral',
+    swatch: '#0e5a5f',
+    swatchDark: '#239ba3',
+    secondary: '#d94e28'
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    description: 'Academic blue',
+    swatch: '#1d4ed8',
+    swatchDark: '#60a5fa',
+    secondary: '#0284c7'
+  },
+  {
+    id: 'forest',
+    label: 'Forest',
+    description: 'Emerald journal',
+    swatch: '#166534',
+    swatchDark: '#34d399',
+    secondary: '#b45309'
+  },
+  {
+    id: 'plum',
+    label: 'Plum',
+    description: 'Royal violet',
+    swatch: '#6d28d9',
+    swatchDark: '#a78bfa',
+    secondary: '#db2777'
+  },
+  {
+    id: 'terracotta',
+    label: 'Terracotta',
+    description: 'Warm coral',
+    swatch: '#c2410c',
+    swatchDark: '#f06b46',
+    secondary: '#0e5a5f'
+  },
+  {
+    id: 'graphite',
+    label: 'Graphite',
+    description: 'Calm monochrome',
+    swatch: '#334155',
+    swatchDark: '#94a3b8',
+    secondary: '#475569'
+  }
+];
 
 export interface ListFilterState {
   itemType: ItemType | '';
@@ -90,6 +151,7 @@ export interface ToastMessage {
 }
 
 const THEME_STORAGE_KEY = 'sitasia.theme';
+const COLOR_THEME_STORAGE_KEY = 'sitasia.colorTheme';
 const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
 const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
 const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
@@ -117,6 +179,7 @@ export class SitasiaStore {
 
   // Theme & preferences
   theme = $state<ThemeMode>('light');
+  colorTheme = $state<ColorTheme>('sitasia');
   isOnline = $state<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   private connectivityBound = false;
   defaultCitationStyle = $state<string>('apa');
@@ -390,6 +453,18 @@ export class SitasiaStore {
     this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
   }
 
+  setColorTheme(themeId: ColorTheme): void {
+    this.colorTheme = themeId;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.colorTheme = themeId;
+    }
+    try {
+      localStorage.setItem(COLOR_THEME_STORAGE_KEY, themeId);
+    } catch {
+      // ignore
+    }
+  }
+
   setDefaultCitationStyle(styleId: string): void {
     this.defaultCitationStyle = styleId;
     try {
@@ -529,6 +604,15 @@ export class SitasiaStore {
   async init(): Promise<void> {
     if (typeof document !== 'undefined') {
       this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+      try {
+        const savedColorTheme = localStorage.getItem(COLOR_THEME_STORAGE_KEY) as ColorTheme | null;
+        if (savedColorTheme && COLOR_THEME_OPTIONS.some((o) => o.id === savedColorTheme)) {
+          this.colorTheme = savedColorTheme;
+        }
+      } catch {
+        // ignore
+      }
+      document.documentElement.dataset.colorTheme = this.colorTheme;
     }
     if (typeof window !== 'undefined' && !this.connectivityBound) {
       this.connectivityBound = true;

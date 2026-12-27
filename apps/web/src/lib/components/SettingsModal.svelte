@@ -26,7 +26,7 @@
     WorkspaceRole
   } from '$lib/api/types';
   import SearchableSelect from './SearchableSelect.svelte';
-  import { app } from '$lib/stores/app.svelte';
+  import { app, COLOR_THEME_OPTIONS, type ColorTheme } from '$lib/stores/app.svelte';
   import {
     CITATION_KEY_PRESETS,
     copyToClipboard,
@@ -648,6 +648,41 @@
                   searchPlaceholder="Search citation style…"
                   onchange={(v) => app.setDefaultCitationStyle(v)}
                 />
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-2.5">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">Color Theme</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  Default palette matches the Sitasia V4 logo. Switch anytime for light and dark modes.
+                </p>
+              </div>
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {#each COLOR_THEME_OPTIONS as preset (preset.id)}
+                  <button
+                    type="button"
+                    onclick={() => app.setColorTheme(preset.id as ColorTheme)}
+                    class="flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors {app.colorTheme === preset.id
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                      : 'border-[var(--border)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'}"
+                  >
+                    <span class="relative flex h-6 w-6 shrink-0 overflow-hidden rounded-full ring-1 ring-black/10 dark:ring-white/15">
+                      <span
+                        class="h-full w-1/2"
+                        style={`background-color: ${app.theme === 'dark' ? preset.swatchDark : preset.swatch};`}
+                      ></span>
+                      <span
+                        class="h-full w-1/2"
+                        style={`background-color: ${preset.secondary};`}
+                      ></span>
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate font-medium text-[var(--text-primary)]">{preset.label}</span>
+                      <span class="block truncate text-[10px] text-[var(--text-muted)]">{preset.description}</span>
+                    </span>
+                  </button>
+                {/each}
               </div>
             </div>
 
