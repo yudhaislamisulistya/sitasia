@@ -183,6 +183,7 @@ export class SitasiaStore {
   citationGraphOpen = $state(false);
   settingsOpen = $state(false);
   settingsTab = $state<SettingsTab>('general');
+  aboutOpen = $state(false);
   smartCollectionModalOpen = $state(false);
   editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);

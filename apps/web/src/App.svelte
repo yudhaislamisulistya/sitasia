@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Loader2 } from 'lucide-svelte';
+  import AboutModal from '$lib/components/AboutModal.svelte';
   import AddIdentifierModal from '$lib/components/AddIdentifierModal.svelte';
   import AuthScreen from '$lib/components/AuthScreen.svelte';
   import CitationGraphModal from '$lib/components/CitationGraphModal.svelte';
@@ -78,6 +79,7 @@
   <CitationGraphModal />
   <SettingsModal />
   <SmartCollectionModal />
+  <AboutModal />
 {/if}
 
 <ToastHost />

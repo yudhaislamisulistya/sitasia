@@ -2,11 +2,15 @@
   import {
     BookOpen,
     Command,
+    ExternalLink,
     FileText,
+    HelpCircle,
+    Info,
     LogOut,
     Menu,
     Moon,
     Plus,
+    Puzzle,
     RefreshCw,
     Settings,
     Sun,
@@ -16,6 +20,7 @@
   import { app } from '$lib/stores/app.svelte';
 
   let workspaceMenuOpen = $state(false);
+  let helpMenuOpen = $state(false);
   let workspaceFilter = $state('');
   let creatingWorkspace = $state(false);
   let newWorkspaceName = $state('');
@@ -281,12 +286,80 @@
       </button>
     {/if}
 
+    <div class="relative">
+      <button
+        type="button"
+        aria-label="Help menu"
+        aria-expanded={helpMenuOpen}
+        title="Help & About"
+        class="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        onclick={() => (helpMenuOpen = !helpMenuOpen)}
+      >
+        <HelpCircle class="h-4 w-4" />
+        <span class="hidden sm:inline">Help</span>
+      </button>
+
+      {#if helpMenuOpen}
+        <button
+          type="button"
+          aria-label="Close help menu"
+          class="fixed inset-0 z-30 cursor-default"
+          onclick={() => (helpMenuOpen = false)}
+        ></button>
+        <div class="absolute right-0 top-9 z-40 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg text-xs">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onclick={() => {
+              helpMenuOpen = false;
+              app.aboutOpen = true;
+            }}
+          >
+            <Info class="h-3.5 w-3.5 text-[var(--accent)]" />
+            About Sitasia
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onclick={() => {
+              helpMenuOpen = false;
+              app.openSettings('plugins');
+            }}
+          >
+            <Puzzle class="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            Office Plugins &amp; Setup
+          </button>
+          <div class="my-1 border-t border-[var(--border)]"></div>
+          <a
+            href="https://github.com/yudhaislamisulistya/sitasia"
+            target="_blank"
+            rel="noopener noreferrer"
+            onclick={() => (helpMenuOpen = false)}
+            class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>GitHub Repository</span>
+            <ExternalLink class="h-3 w-3" />
+          </a>
+          <a
+            href="https://github.com/yudhaislamisulistya/sitasia/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            onclick={() => (helpMenuOpen = false)}
+            class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>Report an Issue</span>
+            <ExternalLink class="h-3 w-3" />
+          </a>
+        </div>
+      {/if}
+    </div>
+
     <button
       type="button"
       aria-label="Open settings"
       title="Settings"
       class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-      onclick={() => (app.settingsOpen = true)}
+      onclick={() => app.openSettings('general')}
     >
       <Settings class="h-4 w-4" />
     </button>
