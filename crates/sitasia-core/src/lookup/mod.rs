@@ -314,53 +314,43 @@ impl MetadataLookupClient {
         let want_cr = sources.iter().any(|s| s == "crossref");
         let want_ax = sources.iter().any(|s| s == "arxiv");
 
-        let (oa_res, s2_res, cr_res, ax_res) = tokio::join!(
-            async {
-                if want_oa {
-                    Some(
-                        paper_search::search_openalex_works(
-                            &self.http,
-                            trimmed,
-                            req.year_from,
-                            req.year_to,
-                            per_source,
-                        )
-                        .await,
-                    )
-                } else {
-                    None
-                }
-            },
-            async {
-                if want_s2 {
-                    Some(
-                        paper_search::search_semantic_scholar_works(
-                            &self.http,
-                            trimmed,
-                            per_source,
-                            req.s2_api_key.as_deref(),
-                        )
-                        .await,
-                    )
-                } else {
-                    None
-                }
-            },
-            async {
-                if want_cr {
-                    Some(paper_search::search_crossref_works(&self.http, trimmed, per_source).await)
-                } else {
-                    None
-                }
-            },
-            async {
-                if want_ax {
-                    Some(paper_search::search_arxiv_works(&self.http, trimmed, per_source).await)
-                } else {
-                    None
-                }
-            }
-        );
+        let oa_res = if want_oa {
+            Some(
+                paper_search::search_openalex_works(
+                    &self.http,
+                    trimmed,
+                    req.year_from,
+                    req.year_to,
+                    per_source,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let s2_res = if want_s2 {
+            Some(
+                paper_search::search_semantic_scholar_works(
+                    &self.http,
+                    trimmed,
+                    per_source,
+                    req.s2_api_key.as_deref(),
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let cr_res = if want_cr {
+            Some(paper_search::search_crossref_works(&self.http, trimmed, per_source).await)
+        } else {
+            None
+        };
+        let ax_res = if want_ax {
+            Some(paper_search::search_arxiv_works(&self.http, trimmed, per_source).await)
+        } else {
+            None
+        };
 
         for (name, res) in [
             ("OpenAlex", oa_res),

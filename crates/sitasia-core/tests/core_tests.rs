@@ -1418,7 +1418,7 @@ fn bibtex_duplicate_keys_auto_disambiguate_and_dedup_detects_true_duplicates() {
     assert_eq!(drafts[2].citation_key.as_deref(), Some("sulistya2024b"));
 
     let ws = Uuid::now_v7();
-    let items: Vec<Item> = drafts.into_iter().map(|d| d.into_item(ws, None)).collect();
+    let items: Vec<sitasia_core::Item> = drafts.into_iter().map(|d| d.into_item(ws, None)).collect();
     let dups = find_duplicates(&items, &DedupConfig::default());
     assert!(
         !dups.is_empty(),
@@ -1548,12 +1548,12 @@ fn author_profile_openalex_orcid_and_sinta_parsers() {
     assert_eq!(works[0].doi.as_deref(), Some("10.1234/jj.2024.42"));
     assert_eq!(works[0].year, Some(2024));
 
-    let sinta_html = r#"
+    let sinta_html = r##"
         <h3><a href="#">Yudha Islami Sulistya</a></h3>
         <div class="meta-profile"><a href="#">Universitas Contoh</a></div>
         <div class="stat-num">412</div><div class="stat-text">SINTA Score Overall</div>
         <div class="stat-num">185</div><div class="stat-text">SINTA Score 3Yr</div>
-    "#;
+    "##;
     let sinta = parse_sinta_author_html(sinta_html, "6123456");
     assert_eq!(sinta.name.as_deref(), Some("Yudha Islami Sulistya"));
     assert_eq!(sinta.affiliation.as_deref(), Some("Universitas Contoh"));
