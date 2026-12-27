@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::json;
 use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::lookup::citation_graph::CitationGraph;
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
@@ -832,4 +833,22 @@ pub async fn check_item_retraction(
         item: updated,
         status,
     })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fetch_citation_graph(
+    state: State<'_, DesktopState>,
+    doi: Option<String>,
+    title: Option<String>,
+    max_per_group: Option<usize>,
+) -> Result<CitationGraph, String> {
+    state
+        .lookup
+        .fetch_citation_graph(
+            doi.as_deref(),
+            title.as_deref(),
+            max_per_group.unwrap_or(6),
+        )
+        .await
+        .map_err(|e| e.to_string())
 }

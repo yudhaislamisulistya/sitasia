@@ -92,6 +92,7 @@ pub fn run() {
             commands::find_duplicates,
             commands::merge_items,
             commands::lookup_identifier,
+            commands::fetch_citation_graph,
             commands::list_collections,
             commands::create_collection,
             commands::update_collection,

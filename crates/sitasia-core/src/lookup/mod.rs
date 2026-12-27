@@ -9,6 +9,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{normalize_doi, ItemDraft};
 
 pub mod arxiv;
+pub mod citation_graph;
 pub mod crossref;
 pub mod open_access;
 pub mod openlibrary;
@@ -205,5 +206,15 @@ impl MetadataLookupClient {
         doi: &str,
     ) -> CoreResult<retraction::RetractionStatus> {
         retraction::check_retraction(&self.http, doi).await
+    }
+
+    /// Build an OpenAlex citation discovery graph and fetch venue metrics.
+    pub async fn fetch_citation_graph(
+        &self,
+        doi: Option<&str>,
+        title: Option<&str>,
+        max_per_group: usize,
+    ) -> CoreResult<citation_graph::CitationGraph> {
+        citation_graph::fetch_citation_graph(&self.http, doi, title, max_per_group).await
     }
 }

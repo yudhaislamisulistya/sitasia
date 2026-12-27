@@ -121,6 +121,7 @@ export class SitasiaStore {
   newItemOpen = $state(false);
   importExportOpen = $state(false);
   citationModalOpen = $state(false);
+  citationGraphOpen = $state(false);
   settingsOpen = $state(false);
   smartCollectionModalOpen = $state(false);
   editingSmartCollection = $state<SmartCollection | null>(null);
@@ -488,6 +489,14 @@ export class SitasiaStore {
   openCreateSmartCollection(): void {
     this.editingSmartCollection = null;
     this.smartCollectionModalOpen = true;
+  }
+
+  openCitationGraph(): void {
+    if (!this.selectedItem) {
+      this.notify('Select a reference first to explore its citation graph', 'info');
+      return;
+    }
+    this.citationGraphOpen = true;
   }
 
   openEditSmartCollection(rule: SmartCollection): void {

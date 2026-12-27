@@ -8,6 +8,7 @@ import type {
   AuthTokens,
   CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
@@ -86,6 +87,11 @@ export interface SitasiaApiClient {
 
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph>;
 
   // Collections
   listCollections(wid: string): Promise<Collection[]>;

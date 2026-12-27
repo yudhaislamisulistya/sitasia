@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, FileText, Moon, Plus, Quote, Search, Settings, Sparkles, Sun, Upload } from 'lucide-svelte';
+  import { Copy, FileText, Moon, Network, Plus, Quote, Search, Settings, Sparkles, Sun, Upload } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
   import { formatAuthorsShort } from '$lib/utils/format';
 
@@ -54,6 +54,12 @@
       hint: '⌘⇧C',
       kind: 'action',
       run: () => app.quickCopyCitation()
+    },
+    {
+      id: 'citation-graph',
+      label: 'Open citation graph for selected paper',
+      kind: 'action',
+      run: () => app.openCitationGraph()
     },
     {
       id: 'duplicates',
@@ -177,6 +183,8 @@
                   <Quote class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'copy-citation'}
                   <Copy class="h-3.5 w-3.5 shrink-0" />
+                {:else if entry.id === 'citation-graph'}
+                  <Network class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'settings'}
                   <Settings class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'toggle-theme'}

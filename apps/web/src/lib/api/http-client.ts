@@ -9,6 +9,7 @@ import type {
   AuthTokens,
   CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
@@ -304,6 +305,21 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<ItemDraft>('/lookup/identifier', {
       method: 'POST',
       body: JSON.stringify({ identifier })
+    });
+  }
+
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph> {
+    return this.requestJson<CitationGraph>('/lookup/citation-graph', {
+      method: 'POST',
+      body: JSON.stringify({
+        doi: input.doi || undefined,
+        title: input.title || undefined,
+        max_per_group: input.max_per_group ?? 6
+      })
     });
   }
 

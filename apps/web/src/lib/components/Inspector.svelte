@@ -7,6 +7,7 @@
     ExternalLink,
     FileText,
     Loader2,
+    Network,
     Plus,
     RefreshCw,
     RotateCcw,
@@ -404,6 +405,16 @@
         >
           <Copy class="h-3 w-3" />
           Copy cite
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+          onclick={() => app.openCitationGraph()}
+          title="Explore OpenAlex citation graph & journal metrics"
+        >
+          <Network class="h-3 w-3" />
+          Graph
         </button>
 
         {#if item.doi}

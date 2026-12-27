@@ -372,6 +372,44 @@ export interface SyncReport {
   latest_revision: number;
 }
 
+export interface GraphPaper {
+  id: string;
+  openalex_id: string;
+  doi?: string;
+  title: string;
+  authors: string[];
+  year?: number;
+  venue?: string;
+  cited_by_count: number;
+  relation: 'seed' | 'reference' | 'cited_by' | 'related' | string;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: 'cites' | 'related' | string;
+}
+
+export interface JournalMetrics {
+  source_name?: string;
+  issn?: string;
+  cited_by_count: number;
+  works_count: number;
+  h_index?: number;
+  two_yr_mean_citedness?: number;
+  estimated_quartile?: string;
+  is_oa?: boolean;
+  is_doaj?: boolean;
+  country_code?: string;
+}
+
+export interface CitationGraph {
+  seed: GraphPaper;
+  nodes: GraphPaper[];
+  edges: GraphEdge[];
+  journal_metrics?: JournalMetrics;
+}
+
 export interface SmartCollection {
   id: string;
   name: string;

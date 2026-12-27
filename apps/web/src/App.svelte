@@ -3,6 +3,7 @@
   import { Loader2 } from 'lucide-svelte';
   import AddIdentifierModal from '$lib/components/AddIdentifierModal.svelte';
   import AuthScreen from '$lib/components/AuthScreen.svelte';
+  import CitationGraphModal from '$lib/components/CitationGraphModal.svelte';
   import CitationModal from '$lib/components/CitationModal.svelte';
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import ImportExportModal from '$lib/components/ImportExportModal.svelte';
@@ -71,6 +72,7 @@
   <NewItemModal />
   <ImportExportModal />
   <CitationModal />
+  <CitationGraphModal />
   <SettingsModal />
   <SmartCollectionModal />
 {/if}

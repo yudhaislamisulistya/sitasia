@@ -8,6 +8,7 @@ import type {
   AuthTokens,
   CheckRetractionResponse,
   CitationFormat,
+  CitationGraph,
   CitationMode,
   CitationStyle,
   Collection,
@@ -160,6 +161,18 @@ export class TauriApiClient implements SitasiaApiClient {
 
   lookupIdentifier(identifier: string): Promise<ItemDraft> {
     return tauriInvoke<ItemDraft>('lookup_identifier', { identifier });
+  }
+
+  fetchCitationGraph(input: {
+    doi?: string | null;
+    title?: string | null;
+    max_per_group?: number;
+  }): Promise<CitationGraph> {
+    return tauriInvoke<CitationGraph>('fetch_citation_graph', {
+      doi: input.doi || null,
+      title: input.title || null,
+      max_per_group: input.max_per_group ?? 6
+    });
   }
 
   listCollections(wid: string): Promise<Collection[]> {

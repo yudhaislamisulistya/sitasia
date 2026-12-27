@@ -7,6 +7,10 @@ use sitasia_core::citation::{
 };
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateReason};
 use sitasia_core::lookup::arxiv::parse_arxiv_atom;
+use sitasia_core::lookup::citation_graph::{
+    build_citation_graph, parse_openalex_source_metrics, parse_openalex_work_summary,
+    parse_openalex_works_list,
+};
 use sitasia_core::lookup::crossref::parse_crossref_json;
 use sitasia_core::lookup::open_access::{
     arxiv_pdf_candidate, parse_openalex_oa_json, parse_unpaywall_json, validate_oa_pdf_url,
@@ -943,4 +947,88 @@ fn retraction_detection_crossref_and_openalex() {
 
     let openalex_clean = r#"{ "id": "https://openalex.org/W2", "is_retracted": false }"#;
     assert!(!parse_openalex_retraction_json(openalex_clean).expect("parse openalex clean").retracted);
+}
+
+#[test]
+fn openalex_citation_graph_and_journal_metrics_parser() {
+    let seed_json: serde_json::Value = serde_json::from_str(
+        r#"{
+            "id": "https://openalex.org/W2626778328",
+            "doi": "https://doi.org/10.48550/arXiv.1706.03762",
+            "display_name": "Attention Is All You Need",
+            "publication_year": 2017,
+            "cited_by_count": 120000,
+            "authorships": [
+                { "author": { "display_name": "Ashish Vaswani" } },
+                { "author": { "display_name": "Noam Shazeer" } }
+            ],
+            "primary_location": { "source": { "display_name": "NeurIPS" } }
+        }"#,
+    )
+    .expect("seed json");
+    let seed = parse_openalex_work_summary(&seed_json, "seed").expect("parse seed");
+    assert_eq!(seed.id, "W2626778328");
+    assert_eq!(seed.doi.as_deref(), Some("10.48550/arxiv.1706.03762"));
+    assert_eq!(seed.year, Some(2017));
+    assert_eq!(seed.venue.as_deref(), Some("NeurIPS"));
+
+    let list_json = r#"{
+        "results": [
+            {
+                "id": "https://openalex.org/W100",
+                "display_name": "BERT",
+                "publication_year": 2018,
+                "cited_by_count": 90000,
+                "authorships": [{ "author": { "display_name": "Jacob Devlin" } }]
+            },
+            {
+                "id": "https://openalex.org/W2626778328",
+                "display_name": "Duplicate Seed"
+            }
+        ]
+    }"#;
+    let citing = parse_openalex_works_list(list_json, "cited_by").expect("parse citing list");
+    assert_eq!(citing.len(), 2);
+
+    let ref_json: serde_json::Value = serde_json::from_str(
+        r#"{ "id": "https://openalex.org/W50", "display_name": "LSTM", "publication_year": 1997, "cited_by_count": 80000 }"#,
+    )
+    .expect("ref json");
+    let ref_node = parse_openalex_work_summary(&ref_json, "reference").expect("parse ref");
+
+    let rel_json: serde_json::Value = serde_json::from_str(
+        r#"{ "id": "https://openalex.org/W200", "display_name": "GPT", "publication_year": 2018, "cited_by_count": 40000 }"#,
+    )
+    .expect("rel json");
+    let rel_node = parse_openalex_work_summary(&rel_json, "related").expect("parse rel");
+
+    let source_json = r#"{
+        "display_name": "Nature",
+        "issn_l": "0028-0836",
+        "cited_by_count": 5000000,
+        "works_count": 100000,
+        "is_oa": false,
+        "is_in_doaj": false,
+        "country_code": "GB",
+        "summary_stats": { "h_index": 1200, "2yr_mean_citedness": 14.5 }
+    }"#;
+    let metrics = parse_openalex_source_metrics(source_json).expect("parse source metrics");
+    assert_eq!(metrics.estimated_quartile.as_deref(), Some("Q1"));
+    assert_eq!(metrics.h_index, Some(1200));
+
+    let graph = build_citation_graph(seed, vec![ref_node], citing, vec![rel_node], Some(metrics));
+    // Seed deduplicated so total nodes = seed + ref + W100 + rel = 4
+    assert_eq!(graph.nodes.len(), 4);
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W2626778328" && e.target == "W50" && e.kind == "cites"));
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W100" && e.target == "W2626778328" && e.kind == "cites"));
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source == "W2626778328" && e.target == "W200" && e.kind == "related"));
 }
