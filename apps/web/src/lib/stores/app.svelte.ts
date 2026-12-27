@@ -1,0 +1,701 @@
+import { createApiClient, isTauriRuntime, type SitasiaApiClient } from '$lib/api/client';
+import type {
+  Attachment,
+  CitationStyle,
+  Collection,
+  DuplicateCandidate,
+  Item,
+  ItemDraft,
+  Note,
+  Tag,
+  UpdateItemInput,
+  User,
+  Workspace
+} from '$lib/api/types';
+import { copyToClipboard, formatAuthorsShort } from '$lib/utils/format';
+
+export type LibraryView =
+  | 'all'
+  | 'favorites'
+  | 'unread'
+  | 'trash'
+  | 'duplicates'
+  | 'collection'
+  | 'tag';
+
+export type SortField = 'updated' | 'year' | 'title' | 'author';
+export type SortDir = 'asc' | 'desc';
+export type ThemeMode = 'light' | 'dark';
+
+export interface PdfTab {
+  id: string;
+  attachment: Attachment;
+  itemId: string;
+  itemTitle: string;
+  initialPage?: number;
+}
+
+export interface ToastMessage {
+  id: number;
+  message: string;
+  kind: 'info' | 'success' | 'error';
+}
+
+const THEME_STORAGE_KEY = 'sitasia.theme';
+const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
+
+export class SitasiaStore {
+  readonly api: SitasiaApiClient = createApiClient();
+  readonly isTauri: boolean = isTauriRuntime();
+
+  // Auth & initialization
+  user = $state<User | null>(null);
+  authReady = $state(false);
+  authLoading = $state(false);
+  dataLoading = $state(false);
+
+  // Theme & preferences
+  theme = $state<ThemeMode>('light');
+  defaultCitationStyle = $state<string>('apa');
+
+  // Workspace entities
+  workspaces = $state<Workspace[]>([]);
+  activeWorkspaceId = $state<string | null>(null);
+  collections = $state<Collection[]>([]);
+  tags = $state<Tag[]>([]);
+  items = $state<Item[]>([]);
+  trashItems = $state<Item[]>([]);
+  duplicateCandidates = $state<DuplicateCandidate[]>([]);
+  citationStyles = $state<CitationStyle[]>([
+    { id: 'apa', name: 'APA 7th Edition', custom: false },
+    { id: 'ieee', name: 'IEEE', custom: false },
+    { id: 'vancouver', name: 'Vancouver (NLM)', custom: false },
+    { id: 'chicago', name: 'Chicago Author-Date (18th ed.)', custom: false },
+    { id: 'harvard', name: 'Harvard (Cite Them Right)', custom: false },
+    { id: 'mla', name: 'MLA', custom: false }
+  ]);
+
+  // Scoped cache for the currently selected item
+  selectedItemId = $state<string | null>(null);
+  selectedIds = $state<string[]>([]);
+  selectedAttachments = $state<Attachment[]>([]);
+  selectedNotes = $state<Note[]>([]);
+  inspectorLoading = $state(false);
+
+  // Navigation, search & sort
+  view = $state<LibraryView>('all');
+  activeCollectionId = $state<string | null>(null);
+  activeTagId = $state<string | null>(null);
+  scopedItemIds = $state<Set<string> | null>(null);
+  searchQuery = $state('');
+  searchHitIds = $state<Set<string> | null>(null);
+  searchSourcesById = $state<Record<string, string[]>>({});
+  sortBy = $state<SortField>('updated');
+  sortDir = $state<SortDir>('desc');
+
+  // Multi-tab PDF Reader
+  openTabs = $state<PdfTab[]>([]);
+  activeTabId = $state<string>('library');
+
+  // Modals & drawers
+  commandPaletteOpen = $state(false);
+  addIdentifierOpen = $state(false);
+  newItemOpen = $state(false);
+  importExportOpen = $state(false);
+  citationModalOpen = $state(false);
+  mobileSidebarOpen = $state(false);
+  mobileInspectorOpen = $state(false);
+
+  // Toasts
+  toasts = $state<ToastMessage[]>([]);
+  private nextToastId = 1;
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Derived selectors
+  activeWorkspace = $derived(
+    this.workspaces.find((w) => w.id === this.activeWorkspaceId) ?? null
+  );
+
+  itemsById = $derived.by(() => {
+    const map = new Map<string, Item>();
+    for (const item of this.items) map.set(item.id, item);
+    for (const item of this.trashItems) map.set(item.id, item);
+    return map;
+  });
+
+  selectedItem = $derived(
+    this.selectedItemId ? (this.itemsById.get(this.selectedItemId) ?? null) : null
+  );
+
+  activePdfTab = $derived(
+    this.openTabs.find((t) => t.id === this.activeTabId) ?? null
+  );
+
+  filteredItems = $derived.by(() => {
+    let list: Item[] = this.view === 'trash' ? [...this.trashItems] : [...this.items];
+
+    if (this.view === 'favorites') {
+      list = list.filter((i) => i.is_favorite);
+    } else if (this.view === 'unread') {
+      list = list.filter((i) => !i.is_read);
+    } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
+      list = list.filter((i) => this.scopedItemIds!.has(i.id));
+    }
+
+    if (this.searchQuery.trim() && this.searchHitIds !== null && this.view !== 'trash') {
+      list = list.filter((i) => this.searchHitIds!.has(i.id));
+    } else if (this.searchQuery.trim() && this.view === 'trash') {
+      const q = this.searchQuery.trim().toLowerCase();
+      list = list.filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          formatAuthorsShort(i.authors).toLowerCase().includes(q) ||
+          (i.venue?.toLowerCase().includes(q) ?? false)
+      );
+    }
+
+    const dir = this.sortDir === 'asc' ? 1 : -1;
+    switch (this.sortBy) {
+      case 'year':
+        list.sort((a, b) => ((a.year ?? 0) - (b.year ?? 0)) * dir);
+        break;
+      case 'title': {
+        // Schwartzian transform avoids repeated lowercasing across 10k+ items.
+        const keyed = list.map((item) => ({ item, key: item.title.toLowerCase() }));
+        keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) * dir);
+        list = keyed.map((entry) => entry.item);
+        break;
+      }
+      case 'author': {
+        const keyed = list.map((item) => ({
+          item,
+          key: formatAuthorsShort(item.authors).toLowerCase()
+        }));
+        keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) * dir);
+        list = keyed.map((entry) => entry.item);
+        break;
+      }
+      case 'updated':
+      default:
+        // ISO-8601 UTC timestamps sort chronologically with direct string comparison.
+        list.sort(
+          (a, b) =>
+            (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0) * dir
+        );
+        break;
+    }
+
+    return list;
+  });
+
+  notify(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+    const id = this.nextToastId++;
+    this.toasts = [...this.toasts, { id, message, kind }];
+    setTimeout(() => {
+      this.toasts = this.toasts.filter((t) => t.id !== id);
+    }, 3600);
+  }
+
+  dismissToast(id: number): void {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  setTheme(mode: ThemeMode): void {
+    this.theme = mode;
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', mode === 'dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  }
+
+  toggleTheme(): void {
+    this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  setDefaultCitationStyle(styleId: string): void {
+    this.defaultCitationStyle = styleId;
+    try {
+      localStorage.setItem(STYLE_STORAGE_KEY, styleId);
+    } catch {
+      // ignore
+    }
+  }
+
+  async init(): Promise<void> {
+    if (typeof document !== 'undefined') {
+      this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    }
+    try {
+      const savedStyle = localStorage.getItem(STYLE_STORAGE_KEY);
+      if (savedStyle) this.defaultCitationStyle = savedStyle;
+    } catch {
+      // ignore
+    }
+
+    if (this.isTauri) {
+      try {
+        this.user = await this.api.me();
+        await this.loadWorkspaces();
+      } catch (err) {
+        this.notify(err instanceof Error ? err.message : 'Failed to initialize desktop library', 'error');
+      } finally {
+        this.authReady = true;
+      }
+      return;
+    }
+
+    const tokens = this.api.getTokens();
+    if (!tokens) {
+      this.authReady = true;
+      return;
+    }
+
+    try {
+      this.user = await this.api.me();
+      await this.loadWorkspaces();
+    } catch {
+      this.api.logout();
+      this.user = null;
+    } finally {
+      this.authReady = true;
+    }
+  }
+
+  async login(email: string, password: string): Promise<void> {
+    this.authLoading = true;
+    try {
+      const res = await this.api.login(email, password);
+      this.user = res.user;
+      await this.loadWorkspaces();
+      this.notify(`Signed in as ${res.user.display_name}`, 'success');
+    } finally {
+      this.authLoading = false;
+    }
+  }
+
+  async register(input: {
+    email: string;
+    username: string;
+    password: string;
+    display_name?: string;
+  }): Promise<void> {
+    this.authLoading = true;
+    try {
+      const res = await this.api.register(input);
+      this.user = res.user;
+      await this.loadWorkspaces(res.workspace?.id);
+      this.notify(`Welcome, ${res.user.display_name}`, 'success');
+    } finally {
+      this.authLoading = false;
+    }
+  }
+
+  logout(): void {
+    this.api.logout();
+    this.user = null;
+    this.workspaces = [];
+    this.activeWorkspaceId = null;
+    this.items = [];
+    this.trashItems = [];
+    this.collections = [];
+    this.tags = [];
+    this.openTabs = [];
+    this.activeTabId = 'library';
+    this.selectedItemId = null;
+    this.selectedIds = [];
+  }
+
+  async loadWorkspaces(preferredId?: string): Promise<void> {
+    this.workspaces = await this.api.listWorkspaces();
+    if (this.workspaces.length === 0) return;
+    const nextId =
+      preferredId && this.workspaces.some((w) => w.id === preferredId)
+        ? preferredId
+        : this.workspaces[0].id;
+    await this.selectWorkspace(nextId);
+  }
+
+  async createWorkspace(name: string): Promise<void> {
+    const ws = await this.api.createWorkspace(name, 'group');
+    this.workspaces = [...this.workspaces, ws];
+    await this.selectWorkspace(ws.id);
+    this.notify(`Created workspace "${ws.name}"`, 'success');
+  }
+
+  async selectWorkspace(wid: string): Promise<void> {
+    this.activeWorkspaceId = wid;
+    this.view = 'all';
+    this.activeCollectionId = null;
+    this.activeTagId = null;
+    this.scopedItemIds = null;
+    this.searchQuery = '';
+    this.searchHitIds = null;
+    this.openTabs = [];
+    this.activeTabId = 'library';
+    this.selectedItemId = null;
+    this.selectedIds = [];
+    await this.refreshWorkspaceData();
+  }
+
+  async refreshWorkspaceData(): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    this.dataLoading = true;
+    try {
+      const [items, trash, collections, tags, styles, duplicates] = await Promise.all([
+        this.api.listItems(wid, { is_trashed: false, limit: 500 }),
+        this.api.listItems(wid, { is_trashed: true, limit: 500 }),
+        this.api.listCollections(wid),
+        this.api.listTags(wid),
+        this.api.listStyles(wid).catch(() => this.citationStyles),
+        this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[])
+      ]);
+      this.items = items;
+      this.trashItems = trash;
+      this.collections = collections;
+      this.tags = tags;
+      this.citationStyles = styles;
+      this.duplicateCandidates = duplicates;
+
+      if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {
+        this.selectedItemId = null;
+        this.selectedAttachments = [];
+        this.selectedNotes = [];
+      } else if (this.selectedItemId) {
+        await this.loadSelectedDetails(this.selectedItemId);
+      }
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Failed to load workspace data', 'error');
+    } finally {
+      this.dataLoading = false;
+    }
+  }
+
+  async setView(view: LibraryView, id?: string): Promise<void> {
+    this.view = view;
+    this.activeTabId = 'library';
+    this.mobileSidebarOpen = false;
+    this.activeCollectionId = view === 'collection' ? (id ?? null) : null;
+    this.activeTagId = view === 'tag' ? (id ?? null) : null;
+    this.scopedItemIds = null;
+
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+
+    if (view === 'collection' && id) {
+      const scoped = await this.api.listItems(wid, { collection_id: id, is_trashed: false, limit: 500 });
+      this.scopedItemIds = new Set(scoped.map((i) => i.id));
+    } else if (view === 'tag' && id) {
+      const scoped = await this.api.listItems(wid, { tag_id: id, is_trashed: false, limit: 500 });
+      this.scopedItemIds = new Set(scoped.map((i) => i.id));
+    } else if (view === 'duplicates') {
+      this.duplicateCandidates = await this.api.findDuplicates(wid);
+    }
+  }
+
+  setSearchQuery(query: string): void {
+    this.searchQuery = query;
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    const trimmed = query.trim();
+    if (!trimmed) {
+      this.searchHitIds = null;
+      this.searchSourcesById = {};
+      return;
+    }
+    this.searchTimer = setTimeout(async () => {
+      const wid = this.activeWorkspaceId;
+      if (!wid) return;
+      try {
+        const res = await this.api.search(wid, {
+          q: trimmed,
+          collection_id: this.activeCollectionId ?? undefined,
+          tag_id: this.activeTagId ?? undefined,
+          limit: 200
+        });
+        const hitIds = new Set<string>();
+        const sources: Record<string, string[]> = {};
+        for (const hit of res.hits) {
+          hitIds.add(hit.item.id);
+          sources[hit.item.id] = hit.matched_sources;
+        }
+        this.searchHitIds = hitIds;
+        this.searchSourcesById = sources;
+      } catch (err) {
+        this.notify(err instanceof Error ? err.message : 'Search failed', 'error');
+      }
+    }, 180);
+  }
+
+  async selectItem(itemId: string | null, opts: { multi?: boolean; openDrawer?: boolean } = {}): Promise<void> {
+    if (!itemId) {
+      this.selectedItemId = null;
+      this.selectedIds = [];
+      this.selectedAttachments = [];
+      this.selectedNotes = [];
+      return;
+    }
+
+    if (opts.multi) {
+      const set = new Set(this.selectedIds);
+      if (set.has(itemId)) {
+        set.delete(itemId);
+      } else {
+        set.add(itemId);
+      }
+      this.selectedIds = Array.from(set);
+    } else {
+      this.selectedIds = [itemId];
+    }
+
+    this.selectedItemId = itemId;
+    if (opts.openDrawer && typeof window !== 'undefined' && window.innerWidth < 1024) {
+      this.mobileInspectorOpen = true;
+    }
+    await this.loadSelectedDetails(itemId);
+  }
+
+  async loadSelectedDetails(itemId: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    this.inspectorLoading = true;
+    try {
+      const [attachments, notes] = await Promise.all([
+        this.api.listAttachments(wid, itemId),
+        this.api.listNotes(wid, itemId)
+      ]);
+      if (this.selectedItemId === itemId) {
+        this.selectedAttachments = attachments;
+        this.selectedNotes = notes;
+      }
+    } catch {
+      // non-fatal detail load failure
+    } finally {
+      if (this.selectedItemId === itemId) {
+        this.inspectorLoading = false;
+      }
+    }
+  }
+
+  async createItem(draft: ItemDraft, collectionId?: string | null): Promise<Item | null> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return null;
+    const item = await this.api.createItem(wid, draft);
+    this.items = [item, ...this.items];
+    if (collectionId) {
+      await this.api.addItemToCollection(wid, collectionId, item.id);
+      if (this.activeCollectionId === collectionId && this.scopedItemIds) {
+        const next = new Set(this.scopedItemIds);
+        next.add(item.id);
+        this.scopedItemIds = next;
+      }
+    }
+    await this.selectItem(item.id);
+    this.duplicateCandidates = await this.api.findDuplicates(wid).catch(() => this.duplicateCandidates);
+    this.notify('Reference added to library', 'success');
+    return item;
+  }
+
+  async updateItem(itemId: string, patch: UpdateItemInput): Promise<Item | null> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return null;
+    const updated = await this.api.updateItem(wid, itemId, patch);
+    if (updated.is_trashed) {
+      this.items = this.items.filter((i) => i.id !== itemId);
+      this.trashItems = [updated, ...this.trashItems.filter((i) => i.id !== itemId)];
+    } else {
+      this.trashItems = this.trashItems.filter((i) => i.id !== itemId);
+      const exists = this.items.some((i) => i.id === itemId);
+      this.items = exists
+        ? this.items.map((i) => (i.id === itemId ? updated : i))
+        : [updated, ...this.items];
+    }
+    return updated;
+  }
+
+  async deleteItemPermanently(itemId: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    await this.api.deleteItem(wid, itemId);
+    this.items = this.items.filter((i) => i.id !== itemId);
+    this.trashItems = this.trashItems.filter((i) => i.id !== itemId);
+    if (this.selectedItemId === itemId) {
+      this.selectedItemId = null;
+      this.selectedAttachments = [];
+      this.selectedNotes = [];
+    }
+    this.notify('Reference deleted', 'info');
+  }
+
+  async uploadPdfFiles(files: File[], targetItemId?: string | null): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || files.length === 0) return;
+
+    for (const file of files) {
+      try {
+        let itemId = targetItemId ?? null;
+        if (!itemId) {
+          const cleanTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled PDF';
+          const created = await this.api.createItem(wid, {
+            item_type: 'article-journal',
+            title: cleanTitle,
+            authors: []
+          });
+          this.items = [created, ...this.items];
+          itemId = created.id;
+          if (this.activeCollectionId) {
+            await this.api.addItemToCollection(wid, this.activeCollectionId, itemId);
+          }
+        }
+
+        const res = await this.api.uploadAttachment(wid, itemId, file);
+        if (res.detected_doi && !targetItemId) {
+          try {
+            const enriched = await this.api.lookupIdentifier(res.detected_doi);
+            const updated = await this.api.updateItem(wid, itemId, {
+              title: enriched.title,
+              authors: enriched.authors,
+              year: enriched.year ?? undefined,
+              venue: enriched.venue ?? undefined,
+              volume: enriched.volume ?? undefined,
+              issue: enriched.issue ?? undefined,
+              pages: enriched.pages ?? undefined,
+              doi: enriched.doi ?? res.detected_doi,
+              abstract_text: enriched.abstract_text ?? undefined
+            });
+            this.items = this.items.map((i) => (i.id === itemId ? updated : i));
+            this.notify(`Uploaded & enriched "${updated.title}"`, 'success');
+          } catch {
+            this.notify(
+              `Uploaded "${file.name}" (DOI detected: ${res.detected_doi})`,
+              res.deduplicated ? 'info' : 'success'
+            );
+          }
+        } else {
+          this.notify(
+            res.deduplicated
+              ? `Attached "${file.name}" (deduplicated via SHA-256)`
+              : `Uploaded "${file.name}"`,
+            'success'
+          );
+        }
+
+        await this.selectItem(itemId);
+      } catch (err) {
+        this.notify(err instanceof Error ? err.message : `Failed to upload ${file.name}`, 'error');
+      }
+    }
+  }
+
+  openPdfTab(attachment: Attachment, itemTitle: string, initialPage?: number): void {
+    const existing = this.openTabs.find((t) => t.attachment.id === attachment.id);
+    if (existing) {
+      if (initialPage) existing.initialPage = initialPage;
+      this.activeTabId = existing.id;
+      return;
+    }
+    const tab: PdfTab = {
+      id: `pdf-${attachment.id}`,
+      attachment,
+      itemId: attachment.item_id,
+      itemTitle,
+      initialPage
+    };
+    this.openTabs = [...this.openTabs, tab];
+    this.activeTabId = tab.id;
+  }
+
+  closePdfTab(tabId: string): void {
+    const idx = this.openTabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    this.openTabs = this.openTabs.filter((t) => t.id !== tabId);
+    if (this.activeTabId === tabId) {
+      this.activeTabId = this.openTabs[idx - 1]?.id ?? this.openTabs[0]?.id ?? 'library';
+    }
+  }
+
+  async quickCopyCitation(itemIds?: string[]): Promise<void> {
+    const ids = itemIds && itemIds.length > 0
+      ? itemIds
+      : this.selectedIds.length > 0
+        ? this.selectedIds
+        : this.selectedItemId
+          ? [this.selectedItemId]
+          : [];
+    if (ids.length === 0) {
+      this.notify('Select a reference first to copy a citation', 'info');
+      return;
+    }
+    try {
+      const res = await this.api.formatCitations({
+        workspace_id: this.activeWorkspaceId ?? undefined,
+        item_ids: ids,
+        style: this.defaultCitationStyle,
+        format: 'plain'
+      });
+      const text = res.bibliography.join('\n\n') || res.in_text.join('; ');
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        this.notify(`Copied ${this.defaultCitationStyle.toUpperCase()} citation`, 'success');
+      } else {
+        this.notify('Clipboard unavailable', 'error');
+      }
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Failed to format citation', 'error');
+    }
+  }
+
+  async mergeDuplicate(primaryId: string, duplicateId: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    const merged = await this.api.mergeItems(wid, primaryId, duplicateId);
+    this.items = this.items
+      .filter((i) => i.id !== duplicateId)
+      .map((i) => (i.id === primaryId ? merged : i));
+    this.duplicateCandidates = await this.api.findDuplicates(wid);
+    this.notify(`Merged into "${merged.title}"`, 'success');
+  }
+
+  async createCollection(name: string, parentId: string | null = null): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    const col = await this.api.createCollection(wid, { name, parent_id: parentId });
+    this.collections = [...this.collections, col];
+    this.notify(`Created collection "${col.name}"`, 'success');
+  }
+
+  async deleteCollection(cid: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    await this.api.deleteCollection(wid, cid);
+    this.collections = this.collections.filter((c) => c.id !== cid);
+    if (this.activeCollectionId === cid) {
+      await this.setView('all');
+    }
+    this.notify('Collection removed', 'info');
+  }
+
+  async createTag(name: string, colorHex: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    const tag = await this.api.createTag(wid, { name, color_hex: colorHex });
+    this.tags = [...this.tags, tag];
+    this.notify(`Created tag "${tag.name}"`, 'success');
+  }
+
+  async deleteTag(tid: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    await this.api.deleteTag(wid, tid);
+    this.tags = this.tags.filter((t) => t.id !== tid);
+    if (this.activeTagId === tid) {
+      await this.setView('all');
+    }
+    this.notify('Tag removed', 'info');
+  }
+}
+
+export const app = new SitasiaStore();

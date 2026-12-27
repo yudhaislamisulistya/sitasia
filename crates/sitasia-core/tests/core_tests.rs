@@ -1,0 +1,686 @@
+use std::io::Cursor;
+
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Document, Object, Stream, StringFormat};
+use sitasia_core::citation::{
+    format_citations, list_builtin_styles, CitationFormat, StyleSource,
+};
+use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateReason};
+use sitasia_core::lookup::arxiv::parse_arxiv_atom;
+use sitasia_core::lookup::crossref::parse_crossref_json;
+use sitasia_core::lookup::openlibrary::parse_openlibrary_json;
+use sitasia_core::lookup::pubmed::parse_pubmed_json;
+use sitasia_core::lookup::{detect_identifier, Identifier};
+use sitasia_core::models::{
+    generate_citation_key, normalize_doi, Author, ItemDraft, ItemType,
+};
+use sitasia_core::parsers::bibtex::{export_bibtex, parse_bibtex};
+use sitasia_core::parsers::csl_json::{export_csl_json, parse_csl_json};
+use sitasia_core::parsers::ris::{export_ris, parse_ris};
+use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
+use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes, sha256_reader};
+use uuid::Uuid;
+
+#[test]
+fn bibtex_parse_export_roundtrip() {
+    let bib = r#"
+@article{lecun2015deep,
+  title = {Deep learning},
+  author = {LeCun, Yann and Bengio, Yoshua and Hinton, Geoffrey},
+  journal = {Nature},
+  volume = {521},
+  number = {7553},
+  pages = {436--444},
+  year = {2015},
+  publisher = {Nature Publishing Group},
+  doi = {https://doi.org/10.1038/nature14539},
+  abstract = {Deep learning allows computational models composed of multiple processing layers.}
+}
+
+@inproceedings{vaswani2017attention,
+  title = {Attention is All You Need},
+  author = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume = {30},
+  pages = {5998--6008},
+  year = {2017},
+  eprint = {1706.03762},
+  eprinttype = {arXiv}
+}
+
+@book{goodfellow2016deep,
+  title = {Deep Learning},
+  author = {Goodfellow, Ian and Bengio, Yoshua and Courville, Aaron},
+  publisher = {MIT Press},
+  year = {2016},
+  isbn = {978-0-262-03561-3}
+}
+"#;
+
+    let parsed = parse_bibtex(bib).expect("parse bibtex");
+    assert_eq!(parsed.len(), 3);
+
+    let article = &parsed[0];
+    assert_eq!(article.item_type, ItemType::ArticleJournal);
+    assert_eq!(article.citation_key.as_deref(), Some("lecun2015deep"));
+    assert_eq!(article.title, "Deep learning");
+    assert_eq!(article.authors.len(), 3);
+    assert_eq!(article.authors[0].family.as_deref(), Some("LeCun"));
+    assert_eq!(article.authors[0].given.as_deref(), Some("Yann"));
+    assert_eq!(article.year, Some(2015));
+    assert_eq!(article.venue.as_deref(), Some("Nature"));
+    assert_eq!(article.volume.as_deref(), Some("521"));
+    assert_eq!(article.issue.as_deref(), Some("7553"));
+    assert_eq!(article.pages.as_deref(), Some("436--444"));
+    assert_eq!(article.doi.as_deref(), Some("10.1038/nature14539"));
+
+    let conf = &parsed[1];
+    assert_eq!(conf.item_type, ItemType::PaperConference);
+    assert_eq!(
+        conf.venue.as_deref(),
+        Some("Advances in Neural Information Processing Systems")
+    );
+    assert_eq!(conf.arxiv_id.as_deref(), Some("1706.03762"));
+
+    let book = &parsed[2];
+    assert_eq!(book.item_type, ItemType::Book);
+    assert_eq!(book.publisher.as_deref(), Some("MIT Press"));
+    assert_eq!(book.isbn.as_deref(), Some("978-0-262-03561-3"));
+
+    // Export and re-parse round-trip
+    let exported = export_bibtex(&parsed);
+    let reparsed = parse_bibtex(&exported).expect("re-parse exported bibtex");
+    assert_eq!(reparsed.len(), 3);
+    assert_eq!(reparsed[0].title, article.title);
+    assert_eq!(reparsed[0].doi, article.doi);
+    assert_eq!(reparsed[0].venue, article.venue);
+    assert_eq!(reparsed[0].year, article.year);
+    assert_eq!(reparsed[1].arxiv_id, conf.arxiv_id);
+    assert_eq!(reparsed[2].isbn, book.isbn);
+}
+
+#[test]
+fn ris_parse_export_roundtrip() {
+    let ris = "\
+TY  - JOUR\r\n\
+ID  - lecun2015deep\r\n\
+TI  - Deep learning\r\n\
+AU  - LeCun, Yann\r\n\
+AU  - Bengio, Yoshua\r\n\
+AU  - Hinton, Geoffrey\r\n\
+PY  - 2015\r\n\
+DA  - 2015/05/28\r\n\
+JO  - Nature\r\n\
+VL  - 521\r\n\
+IS  - 7553\r\n\
+SP  - 436\r\n\
+EP  - 444\r\n\
+PB  - Nature Publishing Group\r\n\
+DO  - 10.1038/nature14539\r\n\
+SN  - 0028-0836\r\n\
+KW  - machine learning\r\n\
+KW  - neural networks\r\n\
+ER  - \r\n\
+\r\n\
+TY  - CONF\r\n\
+ID  - vaswani2017attention\r\n\
+TI  - Attention is All You Need\r\n\
+AU  - Vaswani, Ashish\r\n\
+AU  - Shazeer, Noam\r\n\
+PY  - 2017\r\n\
+T2  - Advances in Neural Information Processing Systems\r\n\
+SP  - 5998\r\n\
+EP  - 6008\r\n\
+ER  - \r\n";
+
+    let parsed = parse_ris(ris).expect("parse ris");
+    assert_eq!(parsed.len(), 2);
+
+    assert_eq!(parsed[0].item_type, ItemType::ArticleJournal);
+    assert_eq!(parsed[0].title, "Deep learning");
+    assert_eq!(parsed[0].authors.len(), 3);
+    assert_eq!(parsed[0].year, Some(2015));
+    assert_eq!(parsed[0].date_issued.as_deref(), Some("2015-05-28"));
+    assert_eq!(parsed[0].venue.as_deref(), Some("Nature"));
+    assert_eq!(parsed[0].pages.as_deref(), Some("436-444"));
+    assert_eq!(parsed[0].doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(parsed[0].issn.as_deref(), Some("0028-0836"));
+    assert_eq!(
+        parsed[0].extra_json["keywords"],
+        serde_json::json!(["machine learning", "neural networks"])
+    );
+
+    assert_eq!(parsed[1].item_type, ItemType::PaperConference);
+    assert_eq!(parsed[1].pages.as_deref(), Some("5998-6008"));
+
+    let exported = export_ris(&parsed);
+    let reparsed = parse_ris(&exported).expect("re-parse exported ris");
+    assert_eq!(reparsed.len(), 2);
+    assert_eq!(reparsed[0].title, parsed[0].title);
+    assert_eq!(reparsed[0].doi, parsed[0].doi);
+    assert_eq!(reparsed[0].pages, parsed[0].pages);
+    assert_eq!(reparsed[0].venue, parsed[0].venue);
+    assert_eq!(reparsed[1].item_type, ItemType::PaperConference);
+}
+
+#[test]
+fn csl_json_roundtrip_and_dispatch() {
+    let draft = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        citation_key: Some("smith2024fast".to_string()),
+        title: "Fast Citation Engines in Rust".to_string(),
+        authors: vec![
+            Author::person("Smith", Some("Alice".to_string())),
+            Author::person("Doe", Some("Bob".to_string())),
+        ],
+        year: Some(2024),
+        date_issued: Some("2024-03-15".to_string()),
+        venue: Some("Journal of Open Research Software".to_string()),
+        volume: Some("12".to_string()),
+        issue: Some("1".to_string()),
+        pages: Some("1-10".to_string()),
+        doi: Some("https://doi.org/10.5334/JORS.999".to_string()),
+        ..Default::default()
+    };
+
+    let exported = export_csl_json(std::slice::from_ref(&draft)).expect("export csl-json");
+    let parsed = parse_csl_json(&exported).expect("parse csl-json array");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].doi.as_deref(), Some("10.5334/jors.999"));
+    assert_eq!(parsed[0].date_issued.as_deref(), Some("2024-03-15"));
+    assert_eq!(parsed[0].venue.as_deref(), Some("Journal of Open Research Software"));
+
+    // Also accept single object JSON via unified dispatcher.
+    let single_obj = r#"{
+        "type": "book",
+        "id": "knuth1997art",
+        "title": "The Art of Computer Programming",
+        "author": [{"family": "Knuth", "given": "Donald E."}],
+        "issued": {"date-parts": [[1997]]},
+        "publisher": "Addison-Wesley"
+    }"#;
+    let via_dispatch =
+        parse_references(ReferenceFormat::CslJson, single_obj).expect("dispatch csl-json");
+    assert_eq!(via_dispatch.len(), 1);
+    assert_eq!(via_dispatch[0].item_type, ItemType::Book);
+    let _ = export_references(ReferenceFormat::BibTeX, &via_dispatch).expect("dispatch export");
+}
+
+fn sample_journal_and_conf() -> Vec<ItemDraft> {
+    vec![
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            citation_key: Some("lecun2015deep".to_string()),
+            title: "Deep learning".to_string(),
+            authors: vec![
+                Author::person("LeCun", Some("Yann".to_string())),
+                Author::person("Bengio", Some("Yoshua".to_string())),
+                Author::person("Hinton", Some("Geoffrey".to_string())),
+            ],
+            year: Some(2015),
+            venue: Some("Nature".to_string()),
+            volume: Some("521".to_string()),
+            issue: Some("7553".to_string()),
+            pages: Some("436-444".to_string()),
+            doi: Some("10.1038/nature14539".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::PaperConference,
+            citation_key: Some("vaswani2017attention".to_string()),
+            title: "Attention is all you need".to_string(),
+            authors: vec![
+                Author::person("Vaswani", Some("Ashish".to_string())),
+                Author::person("Shazeer", Some("Noam".to_string())),
+                Author::person("Parmar", Some("Niki".to_string())),
+            ],
+            year: Some(2017),
+            venue: Some("Advances in Neural Information Processing Systems".to_string()),
+            volume: Some("30".to_string()),
+            pages: Some("5998-6008".to_string()),
+            ..Default::default()
+        },
+    ]
+}
+
+#[test]
+fn citation_format_apa_ieee_vancouver_chicago_and_custom_csl() {
+    let items = sample_journal_and_conf();
+    assert!(list_builtin_styles().len() >= 6);
+
+    // APA 7th
+    let apa = format_citations(
+        &items,
+        &StyleSource::BuiltIn("apa".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format APA");
+    assert_eq!(apa.in_text.len(), 2);
+    assert_eq!(apa.bibliography.len(), 2);
+    assert!(
+        apa.in_text[0].contains("LeCun et al., 2015"),
+        "unexpected APA in-text: {}",
+        apa.in_text[0]
+    );
+    assert!(
+        apa.in_text[1].contains("Vaswani et al., 2017"),
+        "unexpected APA in-text: {}",
+        apa.in_text[1]
+    );
+    let apa_lecun = apa
+        .bibliography
+        .iter()
+        .find(|b| b.contains("LeCun"))
+        .expect("APA bibliography contains LeCun");
+    assert!(apa_lecun.contains("Nature"), "missing journal: {apa_lecun}");
+    assert!(apa_lecun.contains("521"), "missing volume: {apa_lecun}");
+    assert!(apa_lecun.contains("436"), "missing pages: {apa_lecun}");
+    assert!(
+        apa_lecun.contains("10.1038/nature14539"),
+        "missing DOI: {apa_lecun}"
+    );
+    let apa_vaswani = apa
+        .bibliography
+        .iter()
+        .find(|b| b.contains("Vaswani"))
+        .expect("APA bibliography contains Vaswani");
+    assert!(
+        apa_vaswani.contains("Advances in Neural Information Processing Systems"),
+        "missing proceedings title: {apa_vaswani}"
+    );
+
+    // IEEE
+    let ieee = format_citations(
+        &items,
+        &StyleSource::BuiltIn("ieee".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format IEEE");
+    assert_eq!(ieee.in_text[0], "[1]");
+    assert_eq!(ieee.in_text[1], "[2]");
+    assert_eq!(ieee.bibliography.len(), 2);
+    assert!(
+        ieee.bibliography[0].contains("Nature"),
+        "IEEE entry missing journal: {}",
+        ieee.bibliography[0]
+    );
+    assert!(
+        ieee.bibliography[0].contains("10.1038/nature14539"),
+        "IEEE entry missing DOI: {}",
+        ieee.bibliography[0]
+    );
+    assert!(
+        ieee.bibliography[1].contains("Attention is all you need"),
+        "IEEE entry missing title: {}",
+        ieee.bibliography[1]
+    );
+
+    // Vancouver & Chicago Author-Date
+    let vancouver = format_citations(
+        &items,
+        &StyleSource::BuiltIn("vancouver".to_string()),
+        CitationFormat::Html,
+    )
+    .expect("format Vancouver");
+    assert_eq!(vancouver.bibliography.len(), 2);
+
+    let chicago = format_citations(
+        &items,
+        &StyleSource::BuiltIn("chicago".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format Chicago");
+    assert!(chicago.in_text[0].contains("2015"));
+
+    // Custom CSL 1.0.2 XML
+    let custom_csl = r#"<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info>
+    <title>Minimal Test Style</title>
+    <id>http://example.org/styles/minimal-test</id>
+    <updated>2026-01-01T00:00:00+00:00</updated>
+  </info>
+  <citation>
+    <layout prefix="[" suffix="]">
+      <text variable="title"/>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout>
+      <text variable="title"/>
+    </layout>
+  </bibliography>
+</style>"#;
+    let custom = format_citations(
+        &items[..1],
+        &StyleSource::CustomCslXml(custom_csl.to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format custom CSL");
+    assert_eq!(custom.in_text[0], "[Deep learning]");
+    assert_eq!(custom.bibliography[0], "Deep learning");
+}
+
+#[test]
+fn identifier_detection_and_offline_lookup_parsers() {
+    assert_eq!(
+        detect_identifier("10.1038/NATURE14539").unwrap(),
+        Identifier::Doi("10.1038/nature14539".to_string())
+    );
+    assert_eq!(
+        detect_identifier("https://doi.org/10.1145/3292500.3330701").unwrap(),
+        Identifier::Doi("10.1145/3292500.3330701".to_string())
+    );
+    assert_eq!(
+        detect_identifier("arXiv:1706.03762v7").unwrap(),
+        Identifier::Arxiv("1706.03762v7".to_string())
+    );
+    assert_eq!(
+        detect_identifier("https://arxiv.org/abs/2303.08774").unwrap(),
+        Identifier::Arxiv("2303.08774".to_string())
+    );
+    assert_eq!(
+        detect_identifier("hep-th/9901001").unwrap(),
+        Identifier::Arxiv("hep-th/9901001".to_string())
+    );
+    assert_eq!(
+        detect_identifier("978-0-262-03561-3").unwrap(),
+        Identifier::Isbn("9780262035613".to_string())
+    );
+    assert_eq!(
+        detect_identifier("0-306-40615-2").unwrap(),
+        Identifier::Isbn("0306406152".to_string())
+    );
+    assert_eq!(
+        detect_identifier("PMID: 26017442").unwrap(),
+        Identifier::Pmid("26017442".to_string())
+    );
+    assert!(detect_identifier("not-an-identifier").is_err());
+
+    // Crossref JSON fixture
+    let crossref_json = r#"{
+        "status": "ok",
+        "message": {
+            "type": "journal-article",
+            "title": ["Deep learning"],
+            "author": [
+                {"given": "Yann", "family": "LeCun"},
+                {"given": "Yoshua", "family": "Bengio"}
+            ],
+            "container-title": ["Nature"],
+            "volume": "521",
+            "issue": "7553",
+            "page": "436-444",
+            "publisher": "Springer Science and Business Media LLC",
+            "DOI": "10.1038/NATURE14539",
+            "ISSN": ["0028-0836"],
+            "issued": {"date-parts": [[2015, 5, 28]]},
+            "abstract": "<jats:p>Deep learning allows computational models.</jats:p>",
+            "URL": "https://doi.org/10.1038/nature14539"
+        }
+    }"#;
+    let cr = parse_crossref_json(crossref_json).expect("parse crossref");
+    assert_eq!(cr.item_type, ItemType::ArticleJournal);
+    assert_eq!(cr.doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(cr.year, Some(2015));
+    assert_eq!(cr.date_issued.as_deref(), Some("2015-05-28"));
+    assert_eq!(
+        cr.abstract_text.as_deref(),
+        Some("Deep learning allows computational models.")
+    );
+
+    // arXiv Atom XML fixture
+    let arxiv_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v7</id>
+    <published>2017-06-12T17:57:34Z</published>
+    <title>Attention Is All
+      You Need</title>
+    <summary>We propose a new simple network architecture, the Transformer.</summary>
+    <author><name>Ashish Vaswani</name></author>
+    <author><name>Noam Shazeer</name></author>
+    <arxiv:doi>10.48550/arXiv.1706.03762</arxiv:doi>
+  </entry>
+</feed>"#;
+    let ax = parse_arxiv_atom(arxiv_xml).expect("parse arxiv");
+    assert_eq!(ax.title, "Attention Is All You Need");
+    assert_eq!(ax.authors.len(), 2);
+    assert_eq!(ax.year, Some(2017));
+    assert_eq!(ax.arxiv_id.as_deref(), Some("1706.03762v7"));
+    assert_eq!(ax.doi.as_deref(), Some("10.48550/arxiv.1706.03762"));
+
+    // OpenLibrary JSON fixture
+    let ol_json = r#"{
+        "ISBN:9780262035613": {
+            "title": "Deep Learning",
+            "authors": [{"name": "Ian Goodfellow"}, {"name": "Yoshua Bengio"}],
+            "publishers": [{"name": "MIT Press"}],
+            "publish_date": "November 18, 2016",
+            "number_of_pages": 800,
+            "url": "https://openlibrary.org/books/OL26444689M/Deep_Learning"
+        }
+    }"#;
+    let ol = parse_openlibrary_json(ol_json, "9780262035613").expect("parse openlibrary");
+    assert_eq!(ol.item_type, ItemType::Book);
+    assert_eq!(ol.year, Some(2016));
+    assert_eq!(ol.publisher.as_deref(), Some("MIT Press"));
+    assert_eq!(ol.pages.as_deref(), Some("800"));
+
+    // PubMed ESummary JSON fixture
+    let pm_json = r#"{
+        "result": {
+            "uids": ["26017442"],
+            "26017442": {
+                "title": "Deep learning.",
+                "authors": [{"name": "LeCun Y"}, {"name": "Bengio Y"}],
+                "fulljournalname": "Nature",
+                "pubdate": "2015 May 28",
+                "volume": "521",
+                "issue": "7553",
+                "pages": "436-44",
+                "issn": "0028-0836",
+                "articleids": [{"idtype": "doi", "value": "10.1038/nature14539"}]
+            }
+        }
+    }"#;
+    let pm = parse_pubmed_json(pm_json, "26017442").expect("parse pubmed");
+    assert_eq!(pm.title, "Deep learning");
+    assert_eq!(pm.authors[0].family.as_deref(), Some("LeCun"));
+    assert_eq!(pm.doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(pm.pmid.as_deref(), Some("26017442"));
+}
+
+fn build_test_pdf(text: &str, title: &str, author: &str) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! {
+            "F1" => font_id,
+        },
+    });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new(
+                "Tj",
+                vec![Object::String(text.as_bytes().to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Contents" => content_id,
+        "Resources" => resources_id,
+    });
+    let pages = dictionary! {
+        "Type" => "Pages",
+        "Kids" => vec![page_id.into()],
+        "Count" => 1,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    let info_id = doc.add_object(dictionary! {
+        "Title" => Object::String(title.as_bytes().to_vec(), StringFormat::Literal),
+        "Author" => Object::String(author.as_bytes().to_vec(), StringFormat::Literal),
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).expect("save synthetic pdf");
+    bytes
+}
+
+#[test]
+fn pdf_sha256_and_text_doi_extraction() {
+    // Known SHA-256 of "hello"
+    let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    assert_eq!(sha256_bytes(b"hello"), expected);
+    assert_eq!(sha256_reader(Cursor::new(b"hello")).unwrap(), expected);
+
+    let pdf_bytes = build_test_pdf(
+        "Sitasia Reference Test Paper DOI: 10.1145/3292500.3330701",
+        "Reference Test Paper",
+        "Alice Smith",
+    );
+    let expected_hash = sha256_bytes(&pdf_bytes);
+    let extraction = extract_pdf_bytes(&pdf_bytes).expect("extract pdf");
+
+    assert_eq!(extraction.sha256_hash, expected_hash);
+    assert_eq!(extraction.page_count, 1);
+    assert!(
+        extraction.extracted_text.contains("Sitasia Reference Test Paper"),
+        "unexpected extracted text: {}",
+        extraction.extracted_text
+    );
+    assert_eq!(
+        extraction.detected_doi.as_deref(),
+        Some("10.1145/3292500.3330701")
+    );
+    assert_eq!(extraction.title_hint.as_deref(), Some("Reference Test Paper"));
+    assert_eq!(extraction.author_hint.as_deref(), Some("Alice Smith"));
+}
+
+#[test]
+fn duplicate_detection_and_merge() {
+    let ws = Uuid::now_v7();
+
+    let doi_a = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning".to_string(),
+        authors: vec![Author::person("LeCun", Some("Yann".to_string()))],
+        year: Some(2015),
+        doi: Some("https://doi.org/10.1038/NATURE14539".to_string()),
+        ..Default::default()
+    }
+    .into_item(ws, None);
+
+    let doi_b = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Overview".to_string(),
+        authors: vec![Author::person("LeCun", Some("Y.".to_string()))],
+        year: Some(2015),
+        doi: Some("10.1038/nature14539".to_string()),
+        abstract_text: Some("Comprehensive survey of deep learning.".to_string()),
+        pages: Some("436-444".to_string()),
+        ..Default::default()
+    }
+    .into_item(ws, None);
+
+    let fuzzy_a = ItemDraft {
+        item_type: ItemType::PaperConference,
+        title: "Attention Is All You Need".to_string(),
+        authors: vec![
+            Author::person("Vaswani", Some("Ashish".to_string())),
+            Author::person("Shazeer", Some("Noam".to_string())),
+        ],
+        year: Some(2017),
+        ..Default::default()
+    }
+    .into_item(ws, None);
+
+    let fuzzy_b = ItemDraft {
+        item_type: ItemType::PaperConference,
+        title: "Attention is All You Need!".to_string(),
+        authors: vec![Author::person("Vaswani", Some("A.".to_string()))],
+        year: Some(2017),
+        doi: Some("10.48550/arxiv.1706.03762".to_string()),
+        ..Default::default()
+    }
+    .into_item(ws, None);
+
+    let distinct = ItemDraft {
+        item_type: ItemType::Book,
+        title: "The Rust Programming Language".to_string(),
+        authors: vec![Author::person("Klabnik", Some("Steve".to_string()))],
+        year: Some(2023),
+        ..Default::default()
+    }
+    .into_item(ws, None);
+
+    let items = vec![
+        doi_a.clone(),
+        doi_b.clone(),
+        fuzzy_a.clone(),
+        fuzzy_b.clone(),
+        distinct,
+    ];
+    let dups = find_duplicates(&items, &DedupConfig::default());
+    assert_eq!(dups.len(), 2, "expected 2 duplicate pairs, got: {dups:?}");
+
+    let doi_pair = dups
+        .iter()
+        .find(|d| d.primary_id == doi_a.id && d.duplicate_id == doi_b.id)
+        .expect("DOI pair detected");
+    assert_eq!(doi_pair.confidence, 1.0);
+    assert_eq!(doi_pair.reason, DuplicateReason::ExactDoi);
+
+    let fuzzy_pair = dups
+        .iter()
+        .find(|d| d.primary_id == fuzzy_a.id && d.duplicate_id == fuzzy_b.id)
+        .expect("fuzzy pair detected");
+    assert!(matches!(
+        fuzzy_pair.reason,
+        DuplicateReason::FuzzyTitleMatch { .. }
+    ));
+
+    // Merge fills missing fields without overwriting primary
+    let merged = merge_items(&doi_a, &doi_b);
+    assert_eq!(merged.title, "Deep Learning");
+    assert_eq!(merged.doi.as_deref(), Some("10.1038/nature14539"));
+    assert_eq!(
+        merged.abstract_text.as_deref(),
+        Some("Comprehensive survey of deep learning.")
+    );
+    assert_eq!(merged.pages.as_deref(), Some("436-444"));
+    assert_eq!(merged.version, doi_a.version + 1);
+
+    // Helper sanity checks
+    assert_eq!(
+        normalize_doi("doi: 10.1000/XYZ123."),
+        "10.1000/xyz123"
+    );
+    assert_eq!(
+        generate_citation_key(
+            &[Author::person("Vaswani", Some("Ashish".to_string()))],
+            Some(2017),
+            "The Attention Mechanism"
+        ),
+        "vaswani2017attention"
+    );
+}

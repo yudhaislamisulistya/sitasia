@@ -1,0 +1,388 @@
+<script lang="ts">
+  import { createVirtualizer } from '@tanstack/svelte-virtual';
+  import {
+    ArrowUpDown,
+    Check,
+    FileUp,
+    GitMerge,
+    Plus,
+    Quote,
+    Search,
+    Sparkles,
+    Star,
+    Upload,
+    X
+  } from 'lucide-svelte';
+  import { app, type SortField } from '$lib/stores/app.svelte';
+  import { formatAuthorsShort, formatDuplicateReason, formatItemType } from '$lib/utils/format';
+
+  let scrollEl = $state<HTMLDivElement | null>(null);
+  let dragDepth = $state(0);
+  const isDragging = $derived(dragDepth > 0);
+
+  const items = $derived(app.filteredItems);
+
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 0,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => 86,
+    overscan: 8
+  });
+
+  $effect(() => {
+    $virtualizer.setOptions({
+      count: items.length,
+      getScrollElement: () => scrollEl,
+      estimateSize: () => 86,
+      overscan: 8
+    });
+  });
+
+  const viewTitle = $derived.by(() => {
+    switch (app.view) {
+      case 'favorites':
+        return 'Favorites';
+      case 'unread':
+        return 'Unread';
+      case 'trash':
+        return 'Trash';
+      case 'duplicates':
+        return 'Duplicate references';
+      case 'collection':
+        return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? 'Collection';
+      case 'tag':
+        return app.tags.find((t) => t.id === app.activeTagId)?.name ?? 'Tag';
+      default:
+        return 'All papers';
+    }
+  });
+
+  const duplicateRows = $derived(
+    app.duplicateCandidates
+      .map((dup) => ({
+        dup,
+        primary: app.itemsById.get(dup.primary_id),
+        duplicate: app.itemsById.get(dup.duplicate_id)
+      }))
+      .filter((row): row is { dup: typeof row.dup; primary: NonNullable<typeof row.primary>; duplicate: NonNullable<typeof row.duplicate> } =>
+        Boolean(row.primary && row.duplicate)
+      )
+  );
+
+  function rowIsSelected(id: string): boolean {
+    return app.selectedItemId === id || app.selectedIds.includes(id);
+  }
+
+  function rowMatchedSources(id: string): string[] {
+    return app.searchSourcesById[id] ?? [];
+  }
+
+  function handleDragEnter(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    dragDepth += 1;
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+  }
+
+  function handleDragLeave() {
+    dragDepth = Math.max(0, dragDepth - 1);
+  }
+
+  async function handleDrop(event: DragEvent) {
+    event.preventDefault();
+    dragDepth = 0;
+    const files = Array.from(event.dataTransfer?.files ?? []).filter(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (files.length === 0) {
+      app.notify('Drop PDF files to import into your library', 'info');
+      return;
+    }
+    await app.uploadPdfFiles(files, null);
+  }
+
+  function toggleSort(field: SortField) {
+    if (app.sortBy === field) {
+      app.sortDir = app.sortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      app.sortBy = field;
+      app.sortDir = field === 'title' || field === 'author' ? 'asc' : 'desc';
+    }
+  }
+</script>
+
+<section
+  aria-label="Reference list"
+  class="relative flex min-w-0 flex-1 flex-col bg-[var(--bg-surface)]"
+  ondragenter={handleDragEnter}
+  ondragover={handleDragOver}
+  ondragleave={handleDragLeave}
+  ondrop={handleDrop}
+>
+  <!-- Toolbar -->
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
+    <div class="flex min-w-0 items-center gap-2">
+      <h1 class="truncate text-sm font-semibold text-[var(--text-primary)]">{viewTitle}</h1>
+      <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--text-muted)]">
+        {app.view === 'duplicates' ? app.duplicateCandidates.length : items.length}
+      </span>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+        onclick={() => (app.addIdentifierOpen = true)}
+      >
+        <Sparkles class="h-3.5 w-3.5" />
+        <span>Add DOI / ISBN</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+        onclick={() => (app.newItemOpen = true)}
+      >
+        <Plus class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Manual</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+        onclick={() => (app.importExportOpen = true)}
+      >
+        <Upload class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Import / Export</span>
+      </button>
+
+      <button
+        type="button"
+        disabled={app.selectedIds.length === 0 && !app.selectedItemId}
+        class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45"
+        onclick={() => (app.citationModalOpen = true)}
+      >
+        <Quote class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Cite</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Search & Sort bar -->
+  {#if app.view !== 'duplicates'}
+    <div class="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-canvas)]/60 px-3.5 py-2">
+      <div class="relative flex-1">
+        <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+        <label for="library-search" class="sr-only">Search references, notes, and PDFs</label>
+        <input
+          id="library-search"
+          type="search"
+          value={app.searchQuery}
+          oninput={(e) => app.setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+          placeholder="Search title, author, venue, notes, or PDF text..."
+          class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+        />
+        {#if app.searchQuery}
+          <button
+            type="button"
+            aria-label="Clear search"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            onclick={() => app.setSearchQuery('')}
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
+        {/if}
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1 text-xs">
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => toggleSort(app.sortBy === 'year' ? 'updated' : app.sortBy === 'updated' ? 'title' : 'year')}
+          aria-label="Cycle sort field"
+        >
+          <ArrowUpDown class="h-3 w-3" />
+          <span class="capitalize">{app.sortBy}</span>
+          <span class="text-[var(--text-muted)]">{app.sortDir === 'asc' ? '↑' : '↓'}</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Content: Duplicate Merger OR Virtualized List -->
+  {#if app.view === 'duplicates'}
+    <div class="flex-1 overflow-y-auto p-4">
+      {#if app.duplicateCandidates.length === 0}
+        <div class="flex h-full flex-col items-center justify-center text-center">
+          <div class="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <Check class="h-5 w-5" />
+          </div>
+          <h2 class="text-sm font-semibold text-[var(--text-primary)]">No duplicates found</h2>
+          <p class="mt-1 max-w-xs text-xs text-[var(--text-muted)]">
+            All active references in this workspace have unique DOIs, identifiers, and titles.
+          </p>
+        </div>
+      {:else}
+        <div class="space-y-3">
+          {#each duplicateRows as { dup, primary, duplicate } (`${dup.primary_id}-${dup.duplicate_id}`)}
+              <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-3.5">
+                <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 text-xs">
+                    <span class="rounded bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
+                      {Math.round(dup.confidence * 100)}% match
+                    </span>
+                    <span class="text-[var(--text-secondary)]">{formatDuplicateReason(dup.reason)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                    onclick={() => app.mergeDuplicate(primary.id, duplicate.id)}
+                  >
+                    <GitMerge class="h-3.5 w-3.5" />
+                    Merge into primary
+                  </button>
+                </div>
+                <div class="grid gap-3 md:grid-cols-2">
+                  <div class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                    <div class="mb-1 text-[10px] font-semibold text-[var(--accent)]">Primary (kept)</div>
+                    <div class="font-serif text-sm font-medium text-[var(--text-primary)]">{primary.title}</div>
+                    <div class="mt-0.5 text-xs text-[var(--text-secondary)]">
+                      {formatAuthorsShort(primary.authors)} ({primary.year ?? 'n.d.'})
+                    </div>
+                    {#if primary.doi}
+                      <div class="mt-1 truncate font-mono text-[11px] text-[var(--text-muted)]">{primary.doi}</div>
+                    {/if}
+                  </div>
+                  <div class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                    <div class="mb-1 text-[10px] font-semibold text-[var(--text-muted)]">Duplicate (merged & removed)</div>
+                    <div class="font-serif text-sm font-medium text-[var(--text-primary)]">{duplicate.title}</div>
+                    <div class="mt-0.5 text-xs text-[var(--text-secondary)]">
+                      {formatAuthorsShort(duplicate.authors)} ({duplicate.year ?? 'n.d.'})
+                    </div>
+                    {#if duplicate.doi}
+                      <div class="mt-1 truncate font-mono text-[11px] text-[var(--text-muted)]">{duplicate.doi}</div>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else if items.length === 0}
+    <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">
+      <div class="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+        <FileUp class="h-5 w-5" />
+      </div>
+      <h2 class="text-sm font-semibold text-[var(--text-primary)]">
+        {app.searchQuery ? 'No matching references' : 'Your library view is empty'}
+      </h2>
+      <p class="mt-1 max-w-sm text-xs text-[var(--text-muted)]">
+        {app.searchQuery
+          ? 'Try another search term or clear your active filter.'
+          : 'Add a paper by DOI/arXiv/ISBN, import a BibTeX or RIS file, or drop PDFs right here.'}
+      </p>
+      {#if !app.searchQuery && app.view !== 'trash'}
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+            onclick={() => (app.addIdentifierOpen = true)}
+          >
+            <Sparkles class="h-3.5 w-3.5" />
+            Add by DOI / ISBN
+          </button>
+          <button
+            type="button"
+            class="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onclick={() => (app.importExportOpen = true)}
+          >
+            Import BibTeX / RIS
+          </button>
+        </div>
+      {/if}
+    </div>
+  {:else}
+    <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto">
+      <div
+        class="relative w-full"
+        style={`height: ${$virtualizer.getTotalSize()}px;`}
+      >
+        {#each $virtualizer.getVirtualItems() as virtualRow (items[virtualRow.index]?.id ?? virtualRow.index)}
+          {#if items[virtualRow.index]}
+            <div
+              class="absolute left-0 top-0 w-full border-b border-[var(--border)]"
+              style={`height: ${virtualRow.size}px; transform: translateY(${virtualRow.start}px);`}
+            >
+              <button
+                type="button"
+                class="flex h-full w-full flex-col justify-center px-4 py-2 text-left transition-colors {rowIsSelected(items[virtualRow.index].id)
+                  ? 'bg-[var(--bg-selected)]'
+                  : 'hover:bg-[var(--bg-hover)]'}"
+                onclick={(e) => app.selectItem(items[virtualRow.index].id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex min-w-0 items-center gap-2">
+                    {#if !items[virtualRow.index].is_read}
+                      <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
+                    {/if}
+                    <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
+                      {items[virtualRow.index].title}
+                    </span>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1.5">
+                    {#if items[virtualRow.index].is_favorite}
+                      <Star class="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Favorite" />
+                    {/if}
+                    {#if items[virtualRow.index].year}
+                      <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
+                        {items[virtualRow.index].year}
+                      </span>
+                    {/if}
+                  </div>
+                </div>
+
+                <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                  <span class="truncate">{formatAuthorsShort(items[virtualRow.index].authors)}</span>
+                  {#if items[virtualRow.index].venue}
+                    <span class="text-[var(--border-strong)]" aria-hidden="true">|</span>
+                    <span class="truncate italic text-[var(--text-muted)]">{items[virtualRow.index].venue}</span>
+                  {/if}
+                </div>
+
+                <div class="mt-1 flex items-center gap-1.5 text-[11px]">
+                  <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                    {formatItemType(items[virtualRow.index].item_type)}
+                  </span>
+                  <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                    {items[virtualRow.index].citation_key}
+                  </span>
+                  {#each rowMatchedSources(items[virtualRow.index].id) as source (source)}
+                    <span class="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                      match: {source}
+                    </span>
+                  {/each}
+                </div>
+              </button>
+            </div>
+          {/if}
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  <!-- Drag & Drop PDF overlay -->
+  {#if isDragging}
+    <div class="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-surface)]/92 backdrop-blur-xs">
+      <FileUp class="mb-2 h-8 w-8 text-[var(--accent)]" />
+      <p class="text-sm font-semibold text-[var(--text-primary)]">Drop PDFs to import</p>
+      <p class="mt-0.5 text-xs text-[var(--text-secondary)]">
+        Sitasia will extract text, compute SHA-256, and detect DOIs automatically.
+      </p>
+    </div>
+  {/if}
+</section>

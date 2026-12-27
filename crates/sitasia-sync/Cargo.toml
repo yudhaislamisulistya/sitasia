@@ -1,0 +1,21 @@
+[package]
+name = "sitasia-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Delta sync protocol, conflict resolution, and transport abstractions for Sitasia"
+
+[dependencies]
+sitasia-core = { path = "../sitasia-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

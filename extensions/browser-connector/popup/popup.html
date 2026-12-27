@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sitasia Connector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="Sitasia" class="brand-icon" width="22" height="22" />
+        <div class="brand-text">
+          <span class="brand-name">Sitasia</span>
+          <span class="brand-sub">Browser Connector</span>
+        </div>
+      </div>
+      <div id="status-badge" class="status-badge status-checking" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="status-label">Checking…</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Connector views">
+      <button
+        id="tab-save"
+        class="tab active"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-save"
+      >
+        Save Paper
+      </button>
+      <button
+        id="tab-settings"
+        class="tab"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-settings"
+      >
+        Settings
+      </button>
+    </nav>
+
+    <main class="main">
+      <section id="panel-save" class="panel" role="tabpanel" aria-labelledby="tab-save">
+        <div class="source-row">
+          <span id="source-site" class="chip chip-source">Detecting page…</span>
+          <span id="detected-via" class="detected-via"></span>
+        </div>
+
+        <form id="save-form" class="form" novalidate>
+          <div class="field">
+            <label for="field-title">Title</label>
+            <textarea
+              id="field-title"
+              rows="2"
+              required
+              placeholder="Paper title"
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label for="field-authors">
+              Authors
+              <span class="hint">Semicolon separated (Last, First)</span>
+            </label>
+            <input
+              id="field-authors"
+              type="text"
+              placeholder="Vaswani, Ashish; Shazeer, Noam"
+            />
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="field-year">Year</label>
+              <input
+                id="field-year"
+                type="number"
+                min="1800"
+                max="2100"
+                placeholder="2024"
+                class="tabular-nums"
+              />
+            </div>
+            <div class="field">
+              <label for="field-type">Type</label>
+              <select id="field-type">
+                <option value="article-journal">Journal Article</option>
+                <option value="paper-conference">Conference Paper</option>
+                <option value="article">Preprint / Article</option>
+                <option value="book">Book</option>
+                <option value="chapter">Book Chapter</option>
+                <option value="thesis">Thesis</option>
+                <option value="report">Report</option>
+                <option value="dataset">Dataset</option>
+                <option value="software">Software</option>
+                <option value="webpage">Web Page</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="field-venue">Venue / Journal</label>
+            <input id="field-venue" type="text" placeholder="Nature, IEEE, NeurIPS…" />
+          </div>
+
+          <div class="field">
+            <label for="field-doi">DOI / Identifier</label>
+            <div class="input-action">
+              <input
+                id="field-doi"
+                type="text"
+                placeholder="10.1038/s41586-024-…"
+                class="mono"
+              />
+              <button
+                id="btn-enrich"
+                type="button"
+                class="btn btn-secondary btn-compact"
+                title="Fetch full metadata via Self-Hosted Sitasia Server"
+                hidden
+              >
+                Enrich
+              </button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="select-workspace">Workspace</label>
+              <select id="select-workspace">
+                <option value="">Default</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="select-collection">Collection</label>
+              <select id="select-collection">
+                <option value="">None (Root)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="save-banner" class="banner" role="alert" hidden></div>
+
+          <button id="btn-save" type="submit" class="btn btn-primary">
+            Save to Sitasia
+          </button>
+        </form>
+      </section>
+
+      <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <form id="settings-form" class="form" novalidate>
+          <fieldset class="mode-group">
+            <legend>Destination Mode</legend>
+            <label class="mode-option">
+              <input type="radio" name="mode" value="desktop" checked />
+              <span>
+                <strong>Desktop Bridge</strong>
+                <small>Local Sitasia app (offline-first)</small>
+              </span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="mode" value="server" />
+              <span>
+                <strong>Self-Hosted Server</strong>
+                <small>Direct HTTPS API with API key</small>
+              </span>
+            </label>
+          </fieldset>
+
+          <div id="group-desktop" class="field">
+            <label for="cfg-desktop-url">Desktop Bridge URL</label>
+            <input
+              id="cfg-desktop-url"
+              type="url"
+              class="mono"
+              placeholder="http://127.0.0.1:23119"
+            />
+          </div>
+
+          <div id="group-server" class="server-fields" hidden>
+            <div class="field">
+              <label for="cfg-server-url">Server URL</label>
+              <input
+                id="cfg-server-url"
+                type="url"
+                class="mono"
+                placeholder="https://sitasia.example.com"
+              />
+            </div>
+
+            <div class="field">
+              <label for="cfg-api-key">API Key</label>
+              <div class="input-action">
+                <input
+                  id="cfg-api-key"
+                  type="password"
+                  class="mono"
+                  autocomplete="off"
+                  placeholder="sit_…"
+                />
+                <button
+                  id="btn-toggle-key"
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  aria-label="Toggle API key visibility"
+                >
+                  Show
+                </button>
+              </div>
+              <small class="field-help">
+                Create a token in Sitasia Server under Settings → API Keys.
+              </small>
+            </div>
+          </div>
+
+          <div id="settings-banner" class="banner" role="alert" hidden></div>
+
+          <button id="btn-save-settings" type="submit" class="btn btn-primary">
+            Test &amp; Save Settings
+          </button>
+        </form>
+      </section>
+    </main>
+
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

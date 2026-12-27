@@ -1,0 +1,813 @@
+<script lang="ts">
+  import {
+    Check,
+    Copy,
+    ExternalLink,
+    FileText,
+    Plus,
+    RotateCcw,
+    Save,
+    Star,
+    Trash2,
+    Upload,
+    X
+  } from 'lucide-svelte';
+  import { app } from '$lib/stores/app.svelte';
+  import type { Author, ItemType } from '$lib/api/types';
+  import { copyToClipboard, formatFileSize, ITEM_TYPE_OPTIONS } from '$lib/utils/format';
+  import { renderMarkdownWithLatex } from '$lib/utils/markdown';
+
+  let tab = $state<'info' | 'notes' | 'pdfs'>('info');
+
+  // Editable form state synced with selected item
+  let formTitle = $state('');
+  let formType = $state<ItemType>('article-journal');
+  let formYear = $state('');
+  let formVenue = $state('');
+  let formVolume = $state('');
+  let formIssue = $state('');
+  let formPages = $state('');
+  let formDoi = $state('');
+  let formArxiv = $state('');
+  let formIsbn = $state('');
+  let formUrl = $state('');
+  let formKey = $state('');
+  let formAbstract = $state('');
+  let formAuthors = $state<Author[]>([]);
+  let newAuthorName = $state('');
+  let saving = $state(false);
+
+  // Notes editor state
+  let activeNoteId = $state<string | null>(null);
+  let noteTitle = $state('');
+  let noteContent = $state('');
+  let noteView = $state<'edit' | 'split' | 'preview'>('split');
+
+  // Quick citation preview state
+  let citeStyle = $state('apa');
+  let citeInText = $state('');
+  let citeBib = $state('');
+  let citeLoading = $state(false);
+  let pdfInputEl = $state<HTMLInputElement | null>(null);
+
+  const item = $derived(app.selectedItem);
+
+  $effect(() => {
+    const current = app.selectedItem;
+    if (current) {
+      formTitle = current.title;
+      formType = current.item_type;
+      formYear = current.year ? String(current.year) : '';
+      formVenue = current.venue ?? '';
+      formVolume = current.volume ?? '';
+      formIssue = current.issue ?? '';
+      formPages = current.pages ?? '';
+      formDoi = current.doi ?? '';
+      formArxiv = current.arxiv_id ?? '';
+      formIsbn = current.isbn ?? '';
+      formUrl = current.url ?? '';
+      formKey = current.citation_key;
+      formAbstract = current.abstract_text ?? '';
+      formAuthors = current.authors.map((a) => ({ ...a }));
+      citeStyle = app.defaultCitationStyle;
+    }
+  });
+
+  $effect(() => {
+    const notes = app.selectedNotes;
+    if (notes.length > 0 && (!activeNoteId || !notes.some((n) => n.id === activeNoteId))) {
+      activeNoteId = notes[0].id;
+      noteTitle = notes[0].title;
+      noteContent = notes[0].content_md;
+    } else if (notes.length === 0) {
+      activeNoteId = null;
+      noteTitle = '';
+      noteContent = '';
+    }
+  });
+
+  $effect(() => {
+    const currentId = app.selectedItemId;
+    const style = citeStyle;
+    if (tab === 'pdfs' && currentId && app.activeWorkspaceId) {
+      void refreshCitationPreview(currentId, style);
+    }
+  });
+
+  const notePreviewHtml = $derived(renderMarkdownWithLatex(noteContent));
+
+  async function refreshCitationPreview(itemId: string, style: string) {
+    citeLoading = true;
+    try {
+      const res = await app.api.formatCitations({
+        workspace_id: app.activeWorkspaceId ?? undefined,
+        item_ids: [itemId],
+        style,
+        format: 'plain'
+      });
+      citeInText = res.in_text[0] ?? '';
+      citeBib = res.bibliography[0] ?? '';
+    } catch {
+      citeInText = '';
+      citeBib = '';
+    } finally {
+      citeLoading = false;
+    }
+  }
+
+  function addAuthor() {
+    const raw = newAuthorName.trim();
+    if (!raw) return;
+    if (raw.includes(',')) {
+      const [family, given] = raw.split(',').map((s) => s.trim());
+      formAuthors = [...formAuthors, { family: family || undefined, given: given || undefined }];
+    } else {
+      const parts = raw.split(/\s+/);
+      const family = parts[parts.length - 1];
+      const given = parts.length > 1 ? parts.slice(0, -1).join(' ') : undefined;
+      formAuthors = [...formAuthors, { family, given }];
+    }
+    newAuthorName = '';
+  }
+
+  function removeAuthor(index: number) {
+    formAuthors = formAuthors.filter((_, i) => i !== index);
+  }
+
+  async function saveChanges(event: SubmitEvent) {
+    event.preventDefault();
+    if (!item) return;
+    saving = true;
+    try {
+      await app.updateItem(item.id, {
+        title: formTitle.trim() || item.title,
+        item_type: formType,
+        authors: formAuthors,
+        year: formYear.trim() ? Number(formYear) : null,
+        venue: formVenue.trim() || null,
+        volume: formVolume.trim() || null,
+        issue: formIssue.trim() || null,
+        pages: formPages.trim() || null,
+        doi: formDoi.trim() || null,
+        arxiv_id: formArxiv.trim() || null,
+        isbn: formIsbn.trim() || null,
+        url: formUrl.trim() || null,
+        citation_key: formKey.trim() || undefined,
+        abstract_text: formAbstract.trim() || null
+      });
+      app.notify('Saved changes', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to save changes', 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function handleCreateNote() {
+    if (!item || !app.activeWorkspaceId) return;
+    try {
+      const created = await app.api.createNote(app.activeWorkspaceId, {
+        item_id: item.id,
+        title: `Notes on ${item.title.slice(0, 40)}`,
+        content_md: ''
+      });
+      app.selectedNotes = [created, ...app.selectedNotes];
+      activeNoteId = created.id;
+      noteTitle = created.title;
+      noteContent = created.content_md;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create note', 'error');
+    }
+  }
+
+  async function handleSaveNote() {
+    if (!app.activeWorkspaceId || !activeNoteId) return;
+    try {
+      const updated = await app.api.updateNote(app.activeWorkspaceId, activeNoteId, {
+        title: noteTitle.trim() || 'Untitled note',
+        content_md: noteContent
+      });
+      app.selectedNotes = app.selectedNotes.map((n) => (n.id === updated.id ? updated : n));
+      app.notify('Note saved', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to save note', 'error');
+    }
+  }
+
+  async function handleDeleteNote(id: string) {
+    if (!app.activeWorkspaceId) return;
+    await app.api.deleteNote(app.activeWorkspaceId, id);
+    app.selectedNotes = app.selectedNotes.filter((n) => n.id !== id);
+    app.notify('Note deleted', 'info');
+  }
+
+  async function handlePdfUpload(event: Event) {
+    if (!item) return;
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    if (files.length > 0) {
+      await app.uploadPdfFiles(files, item.id);
+    }
+    input.value = '';
+  }
+
+  async function assignCollection(cid: string) {
+    if (!item || !app.activeWorkspaceId || !cid) return;
+    try {
+      await app.api.addItemToCollection(app.activeWorkspaceId, cid, item.id);
+      app.notify('Added to collection', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to add to collection', 'error');
+    }
+  }
+
+  async function assignTag(tid: string) {
+    if (!item || !app.activeWorkspaceId || !tid) return;
+    try {
+      await app.api.addTagToItem(app.activeWorkspaceId, tid, item.id);
+      app.notify('Tag applied', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to apply tag', 'error');
+    }
+  }
+</script>
+
+{#if app.mobileInspectorOpen}
+  <button
+    type="button"
+    aria-label="Close inspector overlay"
+    class="fixed inset-0 z-30 bg-black/40 lg:hidden"
+    onclick={() => (app.mobileInspectorOpen = false)}
+  ></button>
+{/if}
+
+<aside
+  aria-label="Reference inspector"
+  class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[400px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:w-[370px] lg:translate-x-0 xl:w-[410px] {app.mobileInspectorOpen
+    ? 'translate-x-0 shadow-xl'
+    : 'translate-x-full'}"
+>
+  <div class="flex h-11 items-center justify-between border-b border-[var(--border)] px-3 lg:hidden">
+    <span class="text-sm font-medium text-[var(--text-primary)]">Details</span>
+    <button
+      type="button"
+      aria-label="Close inspector"
+      class="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+      onclick={() => (app.mobileInspectorOpen = false)}
+    >
+      <X class="h-4 w-4" />
+    </button>
+  </div>
+
+  {#if !item}
+    <div class="flex flex-1 flex-col items-center justify-center px-6 text-center">
+      <FileText class="mb-2.5 h-7 w-7 text-[var(--text-muted)]" />
+      <p class="text-sm font-medium text-[var(--text-secondary)]">No reference selected</p>
+      <p class="mt-1 text-xs text-[var(--text-muted)]">
+        Pick a paper from the list to inspect metadata, take Markdown/LaTeX notes, or open attached PDFs.
+      </p>
+    </div>
+  {:else}
+    <!-- Header quick actions -->
+    <div class="border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3">
+      <h2 class="line-clamp-2 font-serif text-base font-semibold leading-snug text-[var(--text-primary)]">
+        {item.title}
+      </h2>
+
+      <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium transition-colors {item.is_favorite
+            ? 'border-amber-400/60 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+          onclick={() => app.updateItem(item.id, { is_favorite: !item.is_favorite })}
+        >
+          <Star class="h-3 w-3 {item.is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
+          {item.is_favorite ? 'Favorited' : 'Favorite'}
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium transition-colors {item.is_read
+            ? 'border-emerald-400/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+          onclick={() => app.updateItem(item.id, { is_read: !item.is_read })}
+        >
+          <Check class="h-3 w-3" />
+          {item.is_read ? 'Read' : 'Mark read'}
+        </button>
+
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => app.quickCopyCitation([item.id])}
+          title="Quick Copy Citation (Ctrl/Cmd+Shift+C)"
+        >
+          <Copy class="h-3 w-3" />
+          Copy cite
+        </button>
+
+        {#if item.is_trashed}
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+            onclick={() => app.updateItem(item.id, { is_trashed: false })}
+          >
+            <RotateCcw class="h-3 w-3" />
+            Restore
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-[11px] font-medium text-[var(--danger)] hover:bg-red-500/10 dark:border-red-900"
+            onclick={() => app.deleteItemPermanently(item.id)}
+          >
+            <Trash2 class="h-3 w-3" />
+            Delete forever
+          </button>
+        {:else}
+          <button
+            type="button"
+            aria-label="Move to trash"
+            class="ml-auto rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+            onclick={() => app.updateItem(item.id, { is_trashed: true })}
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+          </button>
+        {/if}
+      </div>
+
+      <!-- Tabs -->
+      <div class="mt-3 grid grid-cols-3 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-xs font-medium">
+        <button
+          type="button"
+          class="rounded-md py-1 transition-colors {tab === 'info'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (tab = 'info')}
+        >
+          Info
+        </button>
+        <button
+          type="button"
+          class="rounded-md py-1 transition-colors {tab === 'notes'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (tab = 'notes')}
+        >
+          Notes ({app.selectedNotes.length})
+        </button>
+        <button
+          type="button"
+          class="rounded-md py-1 transition-colors {tab === 'pdfs'
+            ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => (tab = 'pdfs')}
+        >
+          PDFs ({app.selectedAttachments.length})
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab Body -->
+    <div class="min-h-0 flex-1 overflow-y-auto p-4">
+      {#if tab === 'info'}
+        <form onsubmit={saveChanges} class="space-y-3 text-xs">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="ins-type" class="mb-1 block font-medium text-[var(--text-secondary)]">Type</label>
+              <select
+                id="ins-type"
+                bind:value={formType}
+                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                {#each ITEM_TYPE_OPTIONS as opt (opt.value)}
+                  <option value={opt.value}>{opt.label}</option>
+                {/each}
+              </select>
+            </div>
+            <div>
+              <label for="ins-year" class="mb-1 block font-medium text-[var(--text-secondary)]">Year</label>
+              <input
+                id="ins-year"
+                type="number"
+                bind:value={formYear}
+                placeholder="2025"
+                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label for="ins-title" class="mb-1 block font-medium text-[var(--text-secondary)]">Title</label>
+            <textarea
+              id="ins-title"
+              rows="2"
+              bind:value={formTitle}
+              class="w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            ></textarea>
+          </div>
+
+          <div>
+            <label for="ins-new-author" class="mb-1 block font-medium text-[var(--text-secondary)]">Authors</label>
+            <div class="mb-1.5 flex flex-wrap gap-1">
+              {#each formAuthors as author, idx (`${author.family}-${idx}`)}
+                <span class="inline-flex items-center gap-1 rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-primary)]">
+                  {author.literal || [author.given, author.family].filter(Boolean).join(' ')}
+                  <button
+                    type="button"
+                    aria-label="Remove author"
+                    class="text-[var(--text-muted)] hover:text-[var(--danger)]"
+                    onclick={() => removeAuthor(idx)}
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </span>
+              {/each}
+            </div>
+            <div class="flex gap-1">
+              <input
+                id="ins-new-author"
+                type="text"
+                bind:value={newAuthorName}
+                placeholder="Family, Given or Given Family"
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addAuthor();
+                  }
+                }}
+                class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onclick={addAuthor}
+                class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="ins-venue" class="mb-1 block font-medium text-[var(--text-secondary)]">Journal / Conference</label>
+            <input
+              id="ins-venue"
+              type="text"
+              bind:value={formVenue}
+              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label for="ins-vol" class="mb-1 block font-medium text-[var(--text-secondary)]">Volume</label>
+              <input id="ins-vol" type="text" bind:value={formVolume} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+            <div>
+              <label for="ins-iss" class="mb-1 block font-medium text-[var(--text-secondary)]">Issue</label>
+              <input id="ins-iss" type="text" bind:value={formIssue} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+            <div>
+              <label for="ins-pages" class="mb-1 block font-medium text-[var(--text-secondary)]">Pages</label>
+              <input id="ins-pages" type="text" bind:value={formPages} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="ins-doi" class="mb-1 block font-medium text-[var(--text-secondary)]">DOI</label>
+              <input id="ins-doi" type="text" bind:value={formDoi} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+            <div>
+              <label for="ins-key" class="mb-1 block font-medium text-[var(--text-secondary)]">Citation key</label>
+              <input id="ins-key" type="text" bind:value={formKey} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="ins-arxiv" class="mb-1 block font-medium text-[var(--text-secondary)]">arXiv ID</label>
+              <input id="ins-arxiv" type="text" bind:value={formArxiv} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+            <div>
+              <label for="ins-isbn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISBN</label>
+              <input id="ins-isbn" type="text" bind:value={formIsbn} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+            </div>
+          </div>
+
+          <div>
+            <label for="ins-url" class="mb-1 block font-medium text-[var(--text-secondary)]">URL</label>
+            <div class="flex gap-1">
+              <input id="ins-url" type="url" bind:value={formUrl} class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+              {#if formUrl}
+                <a href={formUrl} target="_blank" rel="noopener noreferrer" aria-label="Open external URL" class="flex items-center justify-center rounded-md border border-[var(--border)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]">
+                  <ExternalLink class="h-3.5 w-3.5" />
+                </a>
+              {/if}
+            </div>
+          </div>
+
+          <div>
+            <label for="ins-abstract" class="mb-1 block font-medium text-[var(--text-secondary)]">Abstract</label>
+            <textarea
+              id="ins-abstract"
+              rows="4"
+              bind:value={formAbstract}
+              class="w-full resize-y rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            ></textarea>
+          </div>
+
+          <!-- Quick collection & tag assignment -->
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <div>
+              <label for="ins-add-col" class="mb-1 block font-medium text-[var(--text-secondary)]">Add to collection</label>
+              <select
+                id="ins-add-col"
+                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                onchange={(e) => {
+                  const sel = e.currentTarget as HTMLSelectElement;
+                  void assignCollection(sel.value);
+                  sel.value = '';
+                }}
+              >
+                <option value="">Choose...</option>
+                {#each app.collections as col (col.id)}
+                  <option value={col.id}>{col.name}</option>
+                {/each}
+              </select>
+            </div>
+            <div>
+              <label for="ins-add-tag" class="mb-1 block font-medium text-[var(--text-secondary)]">Assign tag</label>
+              <select
+                id="ins-add-tag"
+                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                onchange={(e) => {
+                  const sel = e.currentTarget as HTMLSelectElement;
+                  void assignTag(sel.value);
+                  sel.value = '';
+                }}
+              >
+                <option value="">Choose...</option>
+                {#each app.tags as tag (tag.id)}
+                  <option value={tag.id}>{tag.name}</option>
+                {/each}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={saving}
+            class="flex w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+          >
+            <Save class="h-3.5 w-3.5" />
+            {saving ? 'Saving...' : 'Save changes'}
+          </button>
+        </form>
+      {:else if tab === 'notes'}
+        <div class="flex h-full flex-col space-y-3">
+          <div class="flex items-center justify-between">
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              onclick={handleCreateNote}
+            >
+              <Plus class="h-3.5 w-3.5" />
+              New note
+            </button>
+            {#if activeNoteId}
+              <div class="flex rounded-md bg-[var(--bg-subtle)] p-0.5 text-[11px]">
+                {#each ['edit', 'split', 'preview'] as mode (mode)}
+                  <button
+                    type="button"
+                    class="rounded px-2 py-0.5 capitalize {noteView === mode
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)]'}"
+                    onclick={() => (noteView = mode as 'edit' | 'split' | 'preview')}
+                  >
+                    {mode}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          {#if app.selectedNotes.length === 0}
+            <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
+              No notes yet. Supports Markdown, code blocks, and LaTeX math ($E = mc^2$).
+            </p>
+          {:else}
+            <div class="flex gap-1 overflow-x-auto pb-1">
+              {#each app.selectedNotes as n (n.id)}
+                <div class="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs {activeNoteId === n.id
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'}">
+                  <button
+                    type="button"
+                    class="max-w-[120px] truncate"
+                    onclick={() => {
+                      activeNoteId = n.id;
+                      noteTitle = n.title;
+                      noteContent = n.content_md;
+                    }}
+                  >
+                    {n.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete note ${n.title}`}
+                    class="hover:text-[var(--danger)]"
+                    onclick={() => handleDeleteNote(n.id)}
+                  >
+                    <X class="h-3 w-3" />
+                  </button>
+                </div>
+              {/each}
+            </div>
+
+            {#if activeNoteId}
+              <label for="note-title" class="sr-only">Note title</label>
+              <input
+                id="note-title"
+                type="text"
+                bind:value={noteTitle}
+                class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+
+              <div class="grid min-h-[260px] flex-1 gap-2 {noteView === 'split' ? 'grid-rows-2' : 'grid-rows-1'}">
+                {#if noteView === 'edit' || noteView === 'split'}
+                  <label for="note-body" class="sr-only">Markdown note editor</label>
+                  <textarea
+                    id="note-body"
+                    bind:value={noteContent}
+                    placeholder="Write Markdown notes or LaTeX equations like $$a^2 + b^2 = c^2$$..."
+                    class="h-full w-full resize-none rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  ></textarea>
+                {/if}
+                {#if noteView === 'preview' || noteView === 'split'}
+                  <div class="sitasia-prose overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3">
+                    {#if notePreviewHtml}
+                      {@html notePreviewHtml}
+                    {:else}
+                      <p class="text-xs text-[var(--text-muted)]">Preview appears here.</p>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+
+              <button
+                type="button"
+                class="flex items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                onclick={handleSaveNote}
+              >
+                <Save class="h-3.5 w-3.5" />
+                Save note
+              </button>
+            {/if}
+          {/if}
+        </div>
+      {:else}
+        <!-- PDFs & Quick Citation -->
+        <div class="space-y-4">
+          <div>
+            <div class="mb-2 flex items-center justify-between">
+              <h3 class="text-xs font-semibold text-[var(--text-primary)]">Attachments</h3>
+              <input
+                bind:this={pdfInputEl}
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                class="hidden"
+                onchange={handlePdfUpload}
+              />
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                onclick={() => pdfInputEl?.click()}
+              >
+                <Upload class="h-3 w-3" />
+                Attach PDF
+              </button>
+            </div>
+
+            {#if app.selectedAttachments.length === 0}
+              <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
+                No PDFs attached to this reference yet.
+              </p>
+            {:else}
+              <div class="space-y-2">
+                {#each app.selectedAttachments as att (att.id)}
+                  <div class="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate text-xs font-medium text-[var(--text-primary)]">
+                        {att.file_name}
+                      </div>
+                      <div class="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+                        <span>{formatFileSize(att.file_size)}</span>
+                        {#if att.page_count}
+                          <span>{att.page_count} pp.</span>
+                        {/if}
+                      </div>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        class="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                        onclick={() => app.openPdfTab(att, item.title)}
+                      >
+                        Read
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${att.file_name}`}
+                        class="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        onclick={async () => {
+                          if (!app.activeWorkspaceId) return;
+                          await app.api.deleteAttachment(app.activeWorkspaceId, att.id);
+                          app.selectedAttachments = app.selectedAttachments.filter((a) => a.id !== att.id);
+                          app.notify('Attachment removed', 'info');
+                        }}
+                      >
+                        <Trash2 class="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <div class="border-t border-[var(--border)] pt-4">
+            <div class="mb-2 flex items-center justify-between">
+              <h3 class="text-xs font-semibold text-[var(--text-primary)]">Quick citation</h3>
+              <label for="quick-cite-style" class="sr-only">Citation style</label>
+              <select
+                id="quick-cite-style"
+                bind:value={citeStyle}
+                onchange={() => app.setDefaultCitationStyle(citeStyle)}
+                class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                {#each app.citationStyles as s (s.id)}
+                  <option value={s.id}>{s.name}</option>
+                {/each}
+              </select>
+            </div>
+
+            {#if citeLoading}
+              <p class="text-xs text-[var(--text-muted)]">Formatting citation...</p>
+            {:else}
+              <div class="space-y-2.5">
+                <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                  <div class="mb-1 flex items-center justify-between">
+                    <span class="text-[11px] font-medium text-[var(--text-muted)]">In-text</span>
+                    <button
+                      type="button"
+                      class="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                      onclick={async () => {
+                        if (await copyToClipboard(citeInText)) app.notify('Copied in-text citation', 'success');
+                      }}
+                    >
+                      <Copy class="h-3 w-3" />
+                      Copy
+                    </button>
+                  </div>
+                  <p class="font-mono text-xs text-[var(--text-primary)]">{citeInText || '—'}</p>
+                </div>
+
+                <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                  <div class="mb-1 flex items-center justify-between">
+                    <span class="text-[11px] font-medium text-[var(--text-muted)]">Bibliography</span>
+                    <button
+                      type="button"
+                      class="flex items-center gap-1 text-[11px] text-[var(--accent)] hover:underline"
+                      onclick={async () => {
+                        if (await copyToClipboard(citeBib)) app.notify('Copied bibliography entry', 'success');
+                      }}
+                    >
+                      <Copy class="h-3 w-3" />
+                      Copy
+                    </button>
+                  </div>
+                  <p class="text-xs leading-relaxed text-[var(--text-primary)]">{citeBib || '—'}</p>
+                </div>
+
+                <button
+                  type="button"
+                  class="flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={async () => {
+                    if (await copyToClipboard(`\\cite{${item.citation_key}}`)) {
+                      app.notify(`Copied \\cite{${item.citation_key}}`, 'success');
+                    }
+                  }}
+                >
+                  <Copy class="h-3.5 w-3.5" />
+                  Copy LaTeX key
+                </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</aside>

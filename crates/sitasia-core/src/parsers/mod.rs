@@ -1,0 +1,41 @@
+pub mod bibtex;
+pub mod csl_json;
+pub mod ris;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreResult;
+use crate::models::ItemDraft;
+
+pub use bibtex::{export_bibtex, parse_bibtex};
+pub use csl_json::{export_csl_json, item_draft_to_csl_json, parse_csl_json};
+pub use ris::{export_ris, parse_ris};
+
+/// Supported bibliographic import/export formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReferenceFormat {
+    #[serde(alias = "bib")]
+    BibTeX,
+    Ris,
+    #[serde(alias = "csl-json", alias = "json")]
+    CslJson,
+}
+
+/// Parse bibliographic references in the specified format.
+pub fn parse_references(format: ReferenceFormat, input: &str) -> CoreResult<Vec<ItemDraft>> {
+    match format {
+        ReferenceFormat::BibTeX => parse_bibtex(input),
+        ReferenceFormat::Ris => parse_ris(input),
+        ReferenceFormat::CslJson => parse_csl_json(input),
+    }
+}
+
+/// Export bibliographic references in the specified format.
+pub fn export_references(format: ReferenceFormat, items: &[ItemDraft]) -> CoreResult<String> {
+    match format {
+        ReferenceFormat::BibTeX => Ok(export_bibtex(items)),
+        ReferenceFormat::Ris => Ok(export_ris(items)),
+        ReferenceFormat::CslJson => export_csl_json(items),
+    }
+}

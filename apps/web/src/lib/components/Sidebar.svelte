@@ -1,0 +1,302 @@
+<script lang="ts">
+  import {
+    BookMarked,
+    CircleDot,
+    Copy,
+    FolderPlus,
+    Plus,
+    Star,
+    Tag as TagIcon,
+    Trash2,
+    X
+  } from 'lucide-svelte';
+  import CollectionNode from './CollectionNode.svelte';
+  import { app } from '$lib/stores/app.svelte';
+  import { buildCollectionTree } from '$lib/utils/format';
+
+  const TAG_COLORS = ['#1d4ed8', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#64748b'];
+
+  let addingCollection = $state(false);
+  let newCollectionName = $state('');
+  let addingTag = $state(false);
+  let newTagName = $state('');
+  let newTagColor = $state(TAG_COLORS[0]);
+
+  const collectionTree = $derived(buildCollectionTree(app.collections));
+  const favoriteCount = $derived(app.items.filter((i) => i.is_favorite).length);
+  const unreadCount = $derived(app.items.filter((i) => !i.is_read).length);
+
+  async function handleAddCollection(event: SubmitEvent) {
+    event.preventDefault();
+    const trimmed = newCollectionName.trim();
+    if (!trimmed) return;
+    try {
+      await app.createCollection(trimmed, null);
+      newCollectionName = '';
+      addingCollection = false;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create collection', 'error');
+    }
+  }
+
+  async function handleAddTag(event: SubmitEvent) {
+    event.preventDefault();
+    const trimmed = newTagName.trim();
+    if (!trimmed) return;
+    try {
+      await app.createTag(trimmed, newTagColor);
+      newTagName = '';
+      addingTag = false;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create tag', 'error');
+    }
+  }
+</script>
+
+{#if app.mobileSidebarOpen}
+  <button
+    type="button"
+    aria-label="Close sidebar overlay"
+    class="fixed inset-0 z-30 bg-black/40 lg:hidden"
+    onclick={() => (app.mobileSidebarOpen = false)}
+  ></button>
+{/if}
+
+<aside
+  aria-label="Library navigation"
+  class="fixed inset-y-0 left-0 z-40 flex w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:translate-x-0 {app.mobileSidebarOpen
+    ? 'translate-x-0 shadow-xl'
+    : '-translate-x-full'}"
+>
+  <div class="flex h-11 items-center justify-between border-b border-[var(--border)] px-3 lg:hidden">
+    <span class="text-sm font-medium text-[var(--text-primary)]">Library</span>
+    <button
+      type="button"
+      aria-label="Close sidebar"
+      class="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+      onclick={() => (app.mobileSidebarOpen = false)}
+    >
+      <X class="h-4 w-4" />
+    </button>
+  </div>
+
+  <div class="flex-1 overflow-y-auto px-2.5 py-3">
+    <!-- Smart Views -->
+    <div class="space-y-0.5">
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'all'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('all')}
+      >
+        <span class="flex items-center gap-2">
+          <BookMarked class="h-3.5 w-3.5" />
+          All papers
+        </span>
+        <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.items.length}</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'favorites'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('favorites')}
+      >
+        <span class="flex items-center gap-2">
+          <Star class="h-3.5 w-3.5" />
+          Favorites
+        </span>
+        <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{favoriteCount}</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'unread'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('unread')}
+      >
+        <span class="flex items-center gap-2">
+          <CircleDot class="h-3.5 w-3.5" />
+          Unread
+        </span>
+        <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{unreadCount}</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'duplicates'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('duplicates')}
+      >
+        <span class="flex items-center gap-2">
+          <Copy class="h-3.5 w-3.5" />
+          Duplicates
+        </span>
+        {#if app.duplicateCandidates.length > 0}
+          <span class="rounded-full bg-amber-500/15 px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-amber-700 dark:text-amber-300">
+            {app.duplicateCandidates.length}
+          </span>
+        {/if}
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'trash'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('trash')}
+      >
+        <span class="flex items-center gap-2">
+          <Trash2 class="h-3.5 w-3.5" />
+          Trash
+        </span>
+        {#if app.trashItems.length > 0}
+          <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.trashItems.length}</span>
+        {/if}
+      </button>
+    </div>
+
+    <!-- Nested Collections -->
+    <div class="mt-5">
+      <div class="mb-1 flex items-center justify-between px-2">
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Collections</span>
+        <button
+          type="button"
+          aria-label="Create collection"
+          class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => (addingCollection = !addingCollection)}
+        >
+          <FolderPlus class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {#if addingCollection}
+        <form onsubmit={handleAddCollection} class="mb-2 flex items-center gap-1 px-1">
+          <label for="new-col-root" class="sr-only">Collection name</label>
+          <input
+            id="new-col-root"
+            type="text"
+            required
+            bind:value={newCollectionName}
+            placeholder="Collection name"
+            class="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          <button
+            type="submit"
+            class="rounded bg-[var(--accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+          >
+            Add
+          </button>
+        </form>
+      {/if}
+
+      {#if collectionTree.length === 0}
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No collections yet.</p>
+      {:else}
+        <div class="space-y-0.5">
+          {#each collectionTree as node (node.collection.id)}
+            <CollectionNode {node} depth={0} />
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <!-- Colored Tags -->
+    <div class="mt-5">
+      <div class="mb-1 flex items-center justify-between px-2">
+        <span class="text-[11px] font-semibold text-[var(--text-muted)]">Tags</span>
+        <button
+          type="button"
+          aria-label="Create tag"
+          class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          onclick={() => (addingTag = !addingTag)}
+        >
+          <Plus class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {#if addingTag}
+        <form onsubmit={handleAddTag} class="mb-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2">
+          <label for="new-tag-name" class="sr-only">Tag name</label>
+          <input
+            id="new-tag-name"
+            type="text"
+            required
+            bind:value={newTagName}
+            placeholder="Tag name"
+            class="w-full rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-1">
+              {#each TAG_COLORS as color (color)}
+                <button
+                  type="button"
+                  aria-label={`Select color ${color}`}
+                  class="h-4 w-4 rounded-full border-2 transition-transform {newTagColor === color
+                    ? 'scale-110 border-[var(--text-primary)]'
+                    : 'border-transparent'}"
+                  style={`background-color: ${color};`}
+                  onclick={() => (newTagColor = color)}
+                ></button>
+              {/each}
+            </div>
+            <button
+              type="submit"
+              class="rounded bg-[var(--accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+            >
+              Add
+            </button>
+          </div>
+        </form>
+      {/if}
+
+      {#if app.tags.length === 0}
+        <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No tags yet.</p>
+      {:else}
+        <div class="space-y-0.5">
+          {#each app.tags as tag (tag.id)}
+            <div
+              class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.view === 'tag' && app.activeTagId === tag.id
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+            >
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                onclick={() => app.setView('tag', tag.id)}
+              >
+                <span
+                  class="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={`background-color: ${tag.color_hex};`}
+                  aria-hidden="true"
+                ></span>
+                <span class="truncate">{tag.name}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete tag ${tag.name}`}
+                class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] group-hover:block"
+                onclick={() => app.deleteTag(tag.id)}
+              >
+                <Trash2 class="h-3 w-3" />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  <!-- Footer runtime indicator -->
+  <div class="flex items-center justify-between border-t border-[var(--border)] px-3 py-2 text-[11px] text-[var(--text-muted)]">
+    <span class="flex items-center gap-1.5">
+      <TagIcon class="h-3 w-3" />
+      {app.isTauri ? 'Desktop offline-first' : 'Self-hosted web'}
+    </span>
+    <span class="font-mono uppercase">{app.defaultCitationStyle}</span>
+  </div>
+</aside>

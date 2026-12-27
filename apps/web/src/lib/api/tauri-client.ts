@@ -1,0 +1,348 @@
+import { ApiRequestError, type SitasiaApiClient } from './client';
+import type {
+  Annotation,
+  AnnotationPosition,
+  AnnotationType,
+  Attachment,
+  AuthResponse,
+  AuthTokens,
+  CitationFormat,
+  CitationMode,
+  CitationStyle,
+  Collection,
+  DuplicateCandidate,
+  FormatCitationsResponse,
+  ImportResult,
+  Item,
+  ItemDraft,
+  ListItemsParams,
+  Note,
+  ReferenceFormat,
+  SearchParams,
+  SearchResponse,
+  Tag,
+  UpdateItemInput,
+  UploadAttachmentResponse,
+  User,
+  Workspace,
+  WorkspaceType
+} from './types';
+
+interface TauriInternals {
+  invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+}
+
+function getTauri(): TauriInternals {
+  const win = window as unknown as { __TAURI_INTERNALS__?: TauriInternals };
+  if (!win.__TAURI_INTERNALS__?.invoke) {
+    throw new ApiRequestError('Tauri runtime IPC is unavailable', 500, 'tauri_unavailable');
+  }
+  return win.__TAURI_INTERNALS__;
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await getTauri().invoke<T>(cmd, args);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ApiRequestError(message, 500, 'tauri_ipc_error');
+  }
+}
+
+/**
+ * IPC client backed by the Tauri v2 desktop Rust backend (SQLite + FTS5 + local blob store).
+ * All command names match the desktop command surface wired in Phase 4.
+ */
+export class TauriApiClient implements SitasiaApiClient {
+  private tokens: AuthTokens | null = null;
+
+  getTokens(): AuthTokens | null {
+    return this.tokens;
+  }
+
+  setTokens(tokens: AuthTokens | null): void {
+    this.tokens = tokens;
+  }
+
+  logout(): void {
+    this.tokens = null;
+  }
+
+  login(email: string, password: string): Promise<AuthResponse> {
+    return tauriInvoke<AuthResponse>('auth_login', { email, password });
+  }
+
+  register(input: {
+    email: string;
+    username: string;
+    password: string;
+    display_name?: string;
+  }): Promise<AuthResponse> {
+    return tauriInvoke<AuthResponse>('auth_register', { input });
+  }
+
+  me(): Promise<User> {
+    return tauriInvoke<User>('get_local_user');
+  }
+
+  listWorkspaces(): Promise<Workspace[]> {
+    return tauriInvoke<Workspace[]>('list_workspaces');
+  }
+
+  createWorkspace(name: string, type: WorkspaceType = 'group'): Promise<Workspace> {
+    return tauriInvoke<Workspace>('create_workspace', { name, workspace_type: type });
+  }
+
+  listItems(wid: string, params: ListItemsParams = {}): Promise<Item[]> {
+    return tauriInvoke<Item[]>('list_items', { workspace_id: wid, params });
+  }
+
+  createItem(wid: string, draft: ItemDraft): Promise<Item> {
+    return tauriInvoke<Item>('create_item', { workspace_id: wid, draft });
+  }
+
+  getItem(wid: string, id: string): Promise<Item> {
+    return tauriInvoke<Item>('get_item', { workspace_id: wid, id });
+  }
+
+  updateItem(wid: string, id: string, input: UpdateItemInput): Promise<Item> {
+    return tauriInvoke<Item>('update_item', { workspace_id: wid, id, input });
+  }
+
+  deleteItem(wid: string, id: string): Promise<void> {
+    return tauriInvoke<void>('delete_item', { workspace_id: wid, id });
+  }
+
+  importItems(
+    wid: string,
+    format: ReferenceFormat,
+    content: string,
+    collectionId?: string
+  ): Promise<ImportResult> {
+    return tauriInvoke<ImportResult>('import_items', {
+      workspace_id: wid,
+      format,
+      content,
+      collection_id: collectionId ?? null
+    });
+  }
+
+  exportItems(wid: string, format: ReferenceFormat, collectionId?: string): Promise<string> {
+    return tauriInvoke<string>('export_items', {
+      workspace_id: wid,
+      format,
+      collection_id: collectionId ?? null
+    });
+  }
+
+  findDuplicates(wid: string, threshold = 0.88): Promise<DuplicateCandidate[]> {
+    return tauriInvoke<DuplicateCandidate[]>('find_duplicates', { workspace_id: wid, threshold });
+  }
+
+  mergeItems(wid: string, primaryId: string, duplicateId: string): Promise<Item> {
+    return tauriInvoke<Item>('merge_items', {
+      workspace_id: wid,
+      primary_id: primaryId,
+      duplicate_id: duplicateId
+    });
+  }
+
+  lookupIdentifier(identifier: string): Promise<ItemDraft> {
+    return tauriInvoke<ItemDraft>('lookup_identifier', { identifier });
+  }
+
+  listCollections(wid: string): Promise<Collection[]> {
+    return tauriInvoke<Collection[]>('list_collections', { workspace_id: wid });
+  }
+
+  createCollection(
+    wid: string,
+    input: { name: string; parent_id?: string | null; icon?: string | null }
+  ): Promise<Collection> {
+    return tauriInvoke<Collection>('create_collection', { workspace_id: wid, input });
+  }
+
+  updateCollection(
+    wid: string,
+    cid: string,
+    input: { name?: string; parent_id?: string | null; icon?: string | null; sort_order?: number }
+  ): Promise<Collection> {
+    return tauriInvoke<Collection>('update_collection', { workspace_id: wid, id: cid, input });
+  }
+
+  deleteCollection(wid: string, cid: string): Promise<void> {
+    return tauriInvoke<void>('delete_collection', { workspace_id: wid, id: cid });
+  }
+
+  addItemToCollection(wid: string, cid: string, itemId: string): Promise<void> {
+    return tauriInvoke<void>('add_item_to_collection', {
+      workspace_id: wid,
+      collection_id: cid,
+      item_id: itemId
+    });
+  }
+
+  removeItemFromCollection(wid: string, cid: string, itemId: string): Promise<void> {
+    return tauriInvoke<void>('remove_item_from_collection', {
+      workspace_id: wid,
+      collection_id: cid,
+      item_id: itemId
+    });
+  }
+
+  listTags(wid: string): Promise<Tag[]> {
+    return tauriInvoke<Tag[]>('list_tags', { workspace_id: wid });
+  }
+
+  createTag(wid: string, input: { name: string; color_hex: string }): Promise<Tag> {
+    return tauriInvoke<Tag>('create_tag', { workspace_id: wid, input });
+  }
+
+  updateTag(wid: string, tid: string, input: { name?: string; color_hex?: string }): Promise<Tag> {
+    return tauriInvoke<Tag>('update_tag', { workspace_id: wid, id: tid, input });
+  }
+
+  deleteTag(wid: string, tid: string): Promise<void> {
+    return tauriInvoke<void>('delete_tag', { workspace_id: wid, id: tid });
+  }
+
+  addTagToItem(wid: string, tid: string, itemId: string): Promise<void> {
+    return tauriInvoke<void>('add_tag_to_item', {
+      workspace_id: wid,
+      tag_id: tid,
+      item_id: itemId
+    });
+  }
+
+  removeTagFromItem(wid: string, tid: string, itemId: string): Promise<void> {
+    return tauriInvoke<void>('remove_tag_from_item', {
+      workspace_id: wid,
+      tag_id: tid,
+      item_id: itemId
+    });
+  }
+
+  listAttachments(wid: string, itemId: string): Promise<Attachment[]> {
+    return tauriInvoke<Attachment[]>('list_attachments', { workspace_id: wid, item_id: itemId });
+  }
+
+  async uploadAttachment(wid: string, itemId: string, file: File): Promise<UploadAttachmentResponse> {
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    return tauriInvoke<UploadAttachmentResponse>('upload_attachment', {
+      workspace_id: wid,
+      item_id: itemId,
+      file_name: file.name,
+      mime_type: file.type || 'application/pdf',
+      bytes
+    });
+  }
+
+  deleteAttachment(wid: string, id: string): Promise<void> {
+    return tauriInvoke<void>('delete_attachment', { workspace_id: wid, id });
+  }
+
+  async fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array> {
+    const data = await tauriInvoke<number[]>('read_attachment_bytes', { workspace_id: wid, id });
+    return new Uint8Array(data);
+  }
+
+  listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]> {
+    return tauriInvoke<Annotation[]>('list_annotations', {
+      workspace_id: wid,
+      attachment_id: attachmentId
+    });
+  }
+
+  createAnnotation(
+    wid: string,
+    attachmentId: string,
+    input: {
+      annotation_type: AnnotationType;
+      page_number: number;
+      color_hex: string;
+      position_json: AnnotationPosition;
+      selected_text?: string | null;
+      comment?: string | null;
+    }
+  ): Promise<Annotation> {
+    return tauriInvoke<Annotation>('create_annotation', {
+      workspace_id: wid,
+      attachment_id: attachmentId,
+      input
+    });
+  }
+
+  updateAnnotation(
+    wid: string,
+    id: string,
+    input: {
+      color_hex?: string;
+      position_json?: AnnotationPosition;
+      selected_text?: string | null;
+      comment?: string | null;
+    }
+  ): Promise<Annotation> {
+    return tauriInvoke<Annotation>('update_annotation', { workspace_id: wid, id, input });
+  }
+
+  deleteAnnotation(wid: string, id: string): Promise<void> {
+    return tauriInvoke<void>('delete_annotation', { workspace_id: wid, id });
+  }
+
+  exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string> {
+    return tauriInvoke<string>('export_annotations_markdown', {
+      workspace_id: wid,
+      attachment_id: attachmentId
+    });
+  }
+
+  listNotes(wid: string, itemId?: string): Promise<Note[]> {
+    return tauriInvoke<Note[]>('list_notes', { workspace_id: wid, item_id: itemId ?? null });
+  }
+
+  createNote(
+    wid: string,
+    input: { item_id?: string | null; title: string; content_md: string }
+  ): Promise<Note> {
+    return tauriInvoke<Note>('create_note', { workspace_id: wid, input });
+  }
+
+  updateNote(
+    wid: string,
+    id: string,
+    input: { item_id?: string | null; title?: string; content_md?: string }
+  ): Promise<Note> {
+    return tauriInvoke<Note>('update_note', { workspace_id: wid, id, input });
+  }
+
+  deleteNote(wid: string, id: string): Promise<void> {
+    return tauriInvoke<void>('delete_note', { workspace_id: wid, id });
+  }
+
+  listStyles(workspaceId?: string): Promise<CitationStyle[]> {
+    return tauriInvoke<CitationStyle[]>('list_citation_styles', {
+      workspace_id: workspaceId ?? null
+    });
+  }
+
+  uploadCustomStyle(
+    wid: string,
+    input: { name: string; csl_id?: string; csl_xml: string }
+  ): Promise<{ id: string; workspace_id: string; name: string; created_at: string }> {
+    return tauriInvoke('upload_custom_csl_style', { workspace_id: wid, input });
+  }
+
+  formatCitations(input: {
+    workspace_id?: string;
+    item_ids: string[];
+    style: string;
+    mode?: CitationMode;
+    format?: CitationFormat;
+  }): Promise<FormatCitationsResponse> {
+    return tauriInvoke<FormatCitationsResponse>('format_citations', { input });
+  }
+
+  search(wid: string, params: SearchParams): Promise<SearchResponse> {
+    return tauriInvoke<SearchResponse>('search_items', { workspace_id: wid, params });
+  }
+}

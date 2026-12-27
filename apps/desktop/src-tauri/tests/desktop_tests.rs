@@ -1,0 +1,349 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use chrono::Utc;
+use http::{header, Method, Request, StatusCode};
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Document, Object, Stream, StringFormat};
+use serde_json::{json, Value};
+use sitasia_core::models::{Author, ItemDraft, ItemType};
+use sitasia_desktop_lib::bridge::build_bridge_router;
+use sitasia_desktop_lib::db::{CreateNoteInput, DesktopDb, SearchParams};
+use sitasia_desktop_lib::sync_client::SqliteSyncStore;
+use sitasia_desktop_lib::watcher::{export_workspace_bibtex_to_file, import_pdf_path};
+use sitasia_sync::{
+    AcceptedMutation, ConflictStrategy, PullResponse, PushRequest, PushResponse, SyncConflict,
+    SyncEngine, SyncLogEntry, SyncResult, SyncTransport,
+};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn build_test_pdf(text: &str, title: &str) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![72.into(), 720.into()]),
+            Operation::new(
+                "Tj",
+                vec![Object::String(text.as_bytes().to_vec(), StringFormat::Literal)],
+            ),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Contents" => content_id,
+        "Resources" => resources_id,
+    });
+    let pages = dictionary! {
+        "Type" => "Pages",
+        "Kids" => vec![page_id.into()],
+        "Count" => 1,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    let info_id = doc.add_object(dictionary! {
+        "Title" => Object::String(title.as_bytes().to_vec(), StringFormat::Literal),
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[derive(Default)]
+struct InMemoryRemoteInner {
+    rev: i64,
+    log: Vec<SyncLogEntry>,
+    items: HashMap<Uuid, (i32, Value)>,
+}
+
+#[derive(Clone, Default)]
+struct InMemoryRemote(Arc<Mutex<InMemoryRemoteInner>>);
+
+#[async_trait]
+impl SyncTransport for InMemoryRemote {
+    async fn pull(&self, _wid: Uuid, since: i64, limit: usize) -> SyncResult<PullResponse> {
+        let inner = self.0.lock().unwrap();
+        let changes: Vec<SyncLogEntry> = inner
+            .log
+            .iter()
+            .filter(|e| e.revision > since)
+            .take(limit)
+            .cloned()
+            .collect();
+        Ok(PullResponse {
+            current_revision: inner.rev,
+            has_more: false,
+            changes,
+        })
+    }
+
+    async fn push(&self, _wid: Uuid, req: PushRequest) -> SyncResult<PushResponse> {
+        let mut inner = self.0.lock().unwrap();
+        let mut accepted = Vec::new();
+        let mut conflicts = Vec::new();
+        for m in req.mutations {
+            if let Some((ver, payload)) = inner.items.get(&m.entity_id) {
+                if *ver != m.base_version {
+                    conflicts.push(SyncConflict {
+                        entity_type: m.entity_type,
+                        entity_id: m.entity_id,
+                        base_version: m.base_version,
+                        server_version: *ver,
+                        server_payload: payload.clone(),
+                        reason: "Version mismatch".to_string(),
+                    });
+                    continue;
+                }
+            }
+            inner.rev += 1;
+            let next_ver = m.base_version + 1;
+            let mut val = m.payload_json.clone();
+            if let Value::Object(ref mut map) = val {
+                map.insert("version".to_string(), Value::from(next_ver));
+            }
+            inner.items.insert(m.entity_id, (next_ver, val));
+            accepted.push(AcceptedMutation {
+                entity_type: m.entity_type,
+                entity_id: m.entity_id,
+                version: next_ver,
+                revision: inner.rev,
+            });
+        }
+        Ok(PushResponse {
+            current_revision: inner.rev,
+            accepted,
+            conflicts,
+        })
+    }
+
+    async fn blob_exists(&self, _sha256: &str) -> SyncResult<bool> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn sqlite_fts5_watcher_auto_bib_bridge_and_two_way_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = DesktopDb::open(dir.path()).await.unwrap();
+    let workspaces = db.list_workspaces().await.unwrap();
+    assert_eq!(workspaces.len(), 1);
+    let wid = workspaces[0].id;
+
+    // 1. Create item + note + PDF attachment and verify FTS5 matches all three
+    let item = db
+        .create_item(
+            wid,
+            ItemDraft {
+                item_type: ItemType::ArticleJournal,
+                title: "Deep Learning Foundations".to_string(),
+                authors: vec![Author::person("LeCun", Some("Yann".to_string()))],
+                year: Some(2015),
+                venue: Some("Nature".to_string()),
+                doi: Some("10.1038/nature14539".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    db.create_note(
+        wid,
+        CreateNoteInput {
+            item_id: Some(item.id),
+            title: "Architecture note".to_string(),
+            content_md: "UniqueDesktopNoteToken backprop notes".to_string(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let pdf_bytes = build_test_pdf(
+        "UniqueDesktopPdfToken DOI: 10.1038/nature14539",
+        "Deep Learning Foundations",
+    );
+    let upload = db
+        .upload_attachment(
+            wid,
+            item.id,
+            "lecun2015.pdf".to_string(),
+            "application/pdf".to_string(),
+            pdf_bytes,
+        )
+        .await
+        .unwrap();
+    assert!(!upload.deduplicated);
+    assert_eq!(upload.detected_doi.as_deref(), Some("10.1038/nature14539"));
+
+    let search_title = db
+        .search_items(
+            wid,
+            SearchParams {
+                q: "Foundations".to_string(),
+                collection_id: None,
+                tag_id: None,
+                year_from: None,
+                year_to: None,
+                limit: Some(10),
+                offset: Some(0),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(search_title.hits.len(), 1);
+    assert!(search_title.hits[0].matched_sources.contains(&"item".to_string()));
+
+    let search_note = db
+        .search_items(
+            wid,
+            SearchParams {
+                q: "UniqueDesktopNoteToken".to_string(),
+                collection_id: None,
+                tag_id: None,
+                year_from: None,
+                year_to: None,
+                limit: Some(10),
+                offset: Some(0),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(search_note.hits.len(), 1);
+    assert!(search_note.hits[0].matched_sources.contains(&"note".to_string()));
+
+    let search_pdf = db
+        .search_items(
+            wid,
+            SearchParams {
+                q: "UniqueDesktopPdfToken".to_string(),
+                collection_id: None,
+                tag_id: None,
+                year_from: None,
+                year_to: None,
+                limit: Some(10),
+                offset: Some(0),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(search_pdf.hits.len(), 1);
+    assert!(search_pdf.hits[0].matched_sources.contains(&"attachment".to_string()));
+
+    // 2. Watch folder PDF import (with SHA-256 skip on duplicate) & Auto-Export .bib
+    let watched_pdf_path = dir.path().join("dropped.pdf");
+    let new_pdf = build_test_pdf("Quantum transformer paper DOI: 10.1145/1234567.8901234", "Quantum Transformers");
+    std::fs::write(&watched_pdf_path, &new_pdf).unwrap();
+
+    let imported = import_pdf_path(&db, wid, &watched_pdf_path).await.unwrap();
+    assert!(imported.is_some());
+    assert_eq!(imported.as_ref().unwrap().title, "Quantum Transformers");
+    // Re-importing identical file is skipped via SHA-256 check
+    assert!(import_pdf_path(&db, wid, &watched_pdf_path).await.unwrap().is_none());
+
+    let bib_path = dir.path().join("references.bib");
+    let exported_count = export_workspace_bibtex_to_file(&db, wid, &bib_path).await.unwrap();
+    assert!(exported_count >= 2);
+    let bib_content = std::fs::read_to_string(&bib_path).unwrap();
+    assert!(bib_content.contains("Deep Learning Foundations"));
+    assert!(bib_content.contains("Quantum Transformers"));
+
+    // 3. Local Bridge endpoints (127.0.0.1:23119 router)
+    let bridge = build_bridge_router(db.clone());
+    let ping_resp = bridge
+        .clone()
+        .oneshot(Request::builder().uri("/ping").body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ping_resp.status(), StatusCode::OK);
+
+    let save_req = Request::builder()
+        .method(Method::POST)
+        .uri("/connector/save")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            json!({
+                "title": "Attention Is All You Need",
+                "authors": [{"given": "Ashish", "family": "Vaswani"}],
+                "year": 2017,
+                "venue": "NeurIPS",
+                "doi": "10.48550/arxiv.1706.03762"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let save_resp = bridge.clone().oneshot(save_req).await.unwrap();
+    assert_eq!(save_resp.status(), StatusCode::CREATED);
+
+    let cite_req = Request::builder()
+        .method(Method::POST)
+        .uri("/cite/format")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(
+            json!({ "item_ids": [item.id], "style": "ieee" }).to_string(),
+        ))
+        .unwrap();
+    let cite_resp = bridge.clone().oneshot(cite_req).await.unwrap();
+    assert_eq!(cite_resp.status(), StatusCode::OK);
+    let cite_bytes = axum::body::to_bytes(cite_resp.into_body(), 1024 * 1024).await.unwrap();
+    let cite_json: Value = serde_json::from_slice(&cite_bytes).unwrap();
+    assert_eq!(cite_json["in_text"][0], "[1]");
+
+    // 4. Full two-way delta sync cycle via SqliteSyncStore + SyncEngine
+    let remote = InMemoryRemote::default();
+    let remote_item = ItemDraft {
+        item_type: ItemType::Book,
+        title: "Remote Synced Handbook".to_string(),
+        authors: vec![Author::person("Knuth", Some("Donald".to_string()))],
+        year: Some(1997),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+
+    {
+        let mut r = remote.0.lock().unwrap();
+        r.rev = 1;
+        r.log.push(SyncLogEntry {
+            revision: 1,
+            entity_type: "item".to_string(),
+            entity_id: remote_item.id,
+            operation: "upsert".to_string(),
+            payload_json: serde_json::to_value(&remote_item).unwrap(),
+            created_at: Utc::now(),
+        });
+    }
+
+    let engine = SyncEngine::new(
+        SqliteSyncStore { db: db.clone() },
+        remote.clone(),
+        ConflictStrategy::MergeFields,
+    );
+    let report = engine.sync_once(wid).await.unwrap();
+    assert_eq!(report.pulled, 1);
+    assert!(report.pushed >= 3);
+    assert_eq!(db.count_pending_outbox(wid).await.unwrap(), 0);
+    assert_eq!(
+        db.get_item(wid, remote_item.id).await.unwrap().title,
+        "Remote Synced Handbook"
+    );
+}

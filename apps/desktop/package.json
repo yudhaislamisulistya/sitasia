@@ -1,0 +1,11 @@
+{
+  "name": "@sitasia/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tauri v2 desktop application shell for Sitasia",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check": "cargo check -p sitasia-desktop"
+  }
+}

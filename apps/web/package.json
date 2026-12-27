@@ -1,0 +1,31 @@
+{
+  "name": "@sitasia/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Shared Svelte 5 frontend for Sitasia Web & Tauri Desktop",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "bench": "node scripts/bench-virtual.mjs"
+  },
+  "dependencies": {
+    "@tanstack/svelte-virtual": "^3.13.0",
+    "katex": "^0.16.21",
+    "lucide-svelte": "^1.0.1",
+    "marked": "^15.0.0",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.0.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/katex": "^0.16.7",
+    "svelte": "^5.25.0",
+    "svelte-check": "^4.1.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5"
+  }
+}

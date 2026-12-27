@@ -1,0 +1,206 @@
+<script lang="ts">
+  import { Copy, Download, Upload, X } from 'lucide-svelte';
+  import type { ReferenceFormat } from '$lib/api/types';
+  import { app } from '$lib/stores/app.svelte';
+  import { copyToClipboard, downloadTextFile } from '$lib/utils/format';
+
+  let mode = $state<'import' | 'export'>('import');
+  let format = $state<ReferenceFormat>('bibtex');
+  let content = $state('');
+  let exportOutput = $state('');
+  let busy = $state(false);
+  let error = $state('');
+  let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  function close() {
+    app.importExportOpen = false;
+    error = '';
+  }
+
+  async function handleFileSelect(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.name.toLowerCase().endsWith('.ris')) format = 'ris';
+    else if (file.name.toLowerCase().endsWith('.json')) format = 'csljson';
+    else format = 'bibtex';
+    content = await file.text();
+    input.value = '';
+  }
+
+  async function runImport(event: SubmitEvent) {
+    event.preventDefault();
+    const wid = app.activeWorkspaceId;
+    if (!wid || !content.trim()) return;
+    busy = true;
+    error = '';
+    try {
+      const res = await app.api.importItems(
+        wid,
+        format,
+        content,
+        app.activeCollectionId ?? undefined
+      );
+      await app.refreshWorkspaceData();
+      app.notify(`Imported ${res.imported} references`, 'success');
+      content = '';
+      close();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Import failed';
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function runExport(download: boolean) {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    busy = true;
+    error = '';
+    try {
+      const out = await app.api.exportItems(wid, format, app.activeCollectionId ?? undefined);
+      exportOutput = out;
+      if (download) {
+        const ext = format === 'bibtex' ? 'bib' : format === 'ris' ? 'ris' : 'json';
+        const mime =
+          format === 'bibtex'
+            ? 'application/x-bibtex'
+            : format === 'ris'
+              ? 'application/x-research-info-systems'
+              : 'application/json';
+        downloadTextFile(`sitasia-library.${ext}`, out, mime);
+        app.notify(`Downloaded sitasia-library.${ext}`, 'success');
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Export failed';
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#if app.importExportOpen}
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[1px]">
+    <button type="button" aria-label="Close modal" class="fixed inset-0 cursor-default" onclick={close}></button>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Import and export references"
+      class="relative z-10 w-full max-w-xl rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+    >
+      <div class="mb-4 flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-[var(--text-primary)]">Import & export library</h2>
+        <button type="button" aria-label="Close" class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]" onclick={close}>
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="mb-4 grid grid-cols-2 rounded-lg bg-[var(--bg-subtle)] p-1 text-xs font-medium">
+        <button
+          type="button"
+          class="rounded-md py-1.5 {mode === 'import' ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-secondary)]'}"
+          onclick={() => { mode = 'import'; error = ''; }}
+        >
+          Import
+        </button>
+        <button
+          type="button"
+          class="rounded-md py-1.5 {mode === 'export' ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-secondary)]'}"
+          onclick={() => { mode = 'export'; error = ''; }}
+        >
+          Export
+        </button>
+      </div>
+
+      <div class="mb-3 flex items-center justify-between gap-2 text-xs">
+        <label for="ie-format" class="font-medium text-[var(--text-secondary)]">Format</label>
+        <select
+          id="ie-format"
+          bind:value={format}
+          class="rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)]"
+        >
+          <option value="bibtex">BibTeX (.bib)</option>
+          <option value="ris">RIS (.ris)</option>
+          <option value="csljson">CSL-JSON (.json)</option>
+        </select>
+      </div>
+
+      {#if mode === 'import'}
+        <form onsubmit={runImport} class="space-y-3 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-[var(--text-muted)]">Paste entries or choose a file</span>
+            <input
+              bind:this={fileInputEl}
+              type="file"
+              accept=".bib,.ris,.json,text/plain"
+              class="hidden"
+              onchange={handleFileSelect}
+            />
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              onclick={() => fileInputEl?.click()}
+            >
+              <Upload class="h-3.5 w-3.5" />
+              Choose file
+            </button>
+          </div>
+          <label for="ie-import-text" class="sr-only">Reference data to import</label>
+          <textarea
+            id="ie-import-text"
+            rows="8"
+            required
+            bind:value={content}
+            placeholder={format === 'bibtex'
+              ? '@article{key2025, title={...}, author={...}, year={2025}}'
+              : format === 'ris'
+                ? 'TY  - JOUR\nTI  - ...\nER  - '
+                : '[{"type": "article-journal", "title": "..."}]'}
+            class="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          ></textarea>
+          {#if error}
+            <p role="alert" class="rounded bg-red-50 px-3 py-2 text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>
+          {/if}
+          <div class="flex justify-end gap-2">
+            <button type="button" class="rounded-md border border-[var(--border)] px-3 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]" onclick={close}>
+              Cancel
+            </button>
+            <button type="submit" disabled={busy} class="rounded-md bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60">
+              {busy ? 'Importing...' : 'Import references'}
+            </button>
+          </div>
+        </form>
+      {:else}
+        <div class="space-y-3 text-xs">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} class="rounded-md border border-[var(--border)] px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]" onclick={() => runExport(false)}>
+              Preview export
+            </button>
+            <button type="button" disabled={busy} class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]" onclick={() => runExport(true)}>
+              <Download class="h-3.5 w-3.5" />
+              Download file
+            </button>
+            {#if exportOutput}
+              <button
+                type="button"
+                class="flex items-center gap-1.5 rounded-md border border-[var(--border)] px-3 py-1.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                onclick={async () => {
+                  if (await copyToClipboard(exportOutput)) app.notify('Copied export output', 'success');
+                }}
+              >
+                <Copy class="h-3.5 w-3.5" />
+                Copy
+              </button>
+            {/if}
+          </div>
+          {#if error}
+            <p role="alert" class="rounded bg-red-50 px-3 py-2 text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>
+          {/if}
+          {#if exportOutput}
+            <pre class="max-h-64 overflow-auto rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] text-[var(--text-primary)]">{exportOutput}</pre>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}

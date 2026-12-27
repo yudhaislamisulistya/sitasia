@@ -1,0 +1,181 @@
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use regex::Regex;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, CoreResult};
+use crate::models::{normalize_doi, ItemDraft};
+
+pub mod arxiv;
+pub mod crossref;
+pub mod openlibrary;
+pub mod pubmed;
+
+/// Detected scholarly identifier type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "lowercase")]
+pub enum Identifier {
+    Doi(String),
+    Arxiv(String),
+    Isbn(String),
+    Pmid(String),
+}
+
+fn doi_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^10\.\d{4,9}/[^\s]+$").expect("valid DOI regex")
+    })
+}
+
+fn arxiv_new_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^\d{4}\.\d{4,5}(?:v\d+)?$").expect("valid new arXiv regex")
+    })
+}
+
+fn arxiv_old_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?$").expect("valid old arXiv regex")
+    })
+}
+
+fn is_valid_isbn_10(digits: &str) -> bool {
+    if digits.len() != 10 {
+        return false;
+    }
+    let mut sum = 0u32;
+    for (idx, ch) in digits.chars().enumerate() {
+        let val = if idx == 9 && (ch == 'X' || ch == 'x') {
+            10
+        } else if let Some(d) = ch.to_digit(10) {
+            d
+        } else {
+            return false;
+        };
+        sum += val * (10 - idx as u32);
+    }
+    sum % 11 == 0
+}
+
+fn is_valid_isbn_13(digits: &str) -> bool {
+    if digits.len() != 13 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let sum: u32 = digits
+        .bytes()
+        .enumerate()
+        .map(|(i, b)| {
+            let d = (b - b'0') as u32;
+            if i % 2 == 0 { d } else { d * 3 }
+        })
+        .sum();
+    sum % 10 == 0
+}
+
+/// Detect whether `raw` is a DOI, arXiv ID, ISBN-10/13, or PubMed ID.
+pub fn detect_identifier(raw: &str) -> CoreResult<Identifier> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidIdentifier("Identifier is empty".to_string()));
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+
+    // 1. PubMed ID
+    if let Some(rest) = lower.strip_prefix("pmid:") {
+        let id = rest.trim();
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(Identifier::Pmid(id.to_string()));
+        }
+        return Err(CoreError::InvalidIdentifier(format!("Invalid PMID: {raw}")));
+    }
+
+    // 2. arXiv URL or prefix
+    if let Some(rest) = lower
+        .strip_prefix("https://arxiv.org/abs/")
+        .or_else(|| lower.strip_prefix("http://arxiv.org/abs/"))
+        .or_else(|| lower.strip_prefix("https://arxiv.org/pdf/"))
+        .or_else(|| lower.strip_prefix("http://arxiv.org/pdf/"))
+        .or_else(|| lower.strip_prefix("arxiv:"))
+    {
+        let cleaned = trimmed[trimmed.len() - rest.len()..]
+            .trim()
+            .trim_end_matches(".pdf");
+        if arxiv_new_re().is_match(cleaned) || arxiv_old_re().is_match(cleaned) {
+            return Ok(Identifier::Arxiv(cleaned.to_string()));
+        }
+        return Err(CoreError::InvalidIdentifier(format!("Invalid arXiv ID: {raw}")));
+    }
+
+    // 3. DOI (raw or URL/prefix)
+    let doi_candidate = normalize_doi(trimmed);
+    if doi_re().is_match(&doi_candidate) {
+        return Ok(Identifier::Doi(doi_candidate));
+    }
+
+    // 4. Bare arXiv ID
+    if arxiv_new_re().is_match(trimmed) || arxiv_old_re().is_match(trimmed) {
+        return Ok(Identifier::Arxiv(trimmed.to_string()));
+    }
+
+    // 5. ISBN (optional "isbn:" prefix)
+    let isbn_body = lower
+        .strip_prefix("isbn:")
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    let compact: String = isbn_body
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if is_valid_isbn_13(&compact) || is_valid_isbn_10(&compact) {
+        return Ok(Identifier::Isbn(compact.to_ascii_uppercase()));
+    }
+
+    Err(CoreError::InvalidIdentifier(format!(
+        "Unrecognized identifier format (expected DOI, arXiv ID, ISBN, or PMID): {raw}"
+    )))
+}
+
+/// Async metadata lookup client backed by Crossref, arXiv, OpenLibrary, and PubMed.
+#[derive(Debug, Clone)]
+pub struct MetadataLookupClient {
+    http: Client,
+}
+
+impl Default for MetadataLookupClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MetadataLookupClient {
+    /// Construct a new lookup client with a polite scholarly User-Agent and timeout.
+    pub fn new() -> Self {
+        let http = Client::builder()
+            .user_agent("Sitasia/0.1 (https://github.com/sitasia/sitasia)")
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self { http }
+    }
+
+    /// Construct a lookup client using an existing `reqwest::Client`.
+    pub fn with_client(http: Client) -> Self {
+        Self { http }
+    }
+
+    /// Detect the identifier type and fetch bibliographic metadata as an `ItemDraft`.
+    pub async fn lookup_identifier(&self, raw: &str) -> CoreResult<ItemDraft> {
+        match detect_identifier(raw)? {
+            Identifier::Doi(doi) => crossref::fetch_doi(&self.http, &doi).await,
+            Identifier::Arxiv(id) => arxiv::fetch_arxiv(&self.http, &id).await,
+            Identifier::Isbn(isbn) => openlibrary::fetch_isbn(&self.http, &isbn).await,
+            Identifier::Pmid(pmid) => pubmed::fetch_pmid(&self.http, &pmid).await,
+        }
+    }
+}

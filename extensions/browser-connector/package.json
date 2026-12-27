@@ -1,0 +1,16 @@
+{
+  "name": "@sitasia/browser-connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sitasia Browser Connector (Manifest V3) for Chrome, Edge, and Firefox",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

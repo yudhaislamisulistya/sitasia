@@ -1,0 +1,46 @@
+[package]
+name = "sitasia-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Self-hosted Axum HTTP API server and static frontend host for Sitasia"
+
+[lib]
+name = "sitasia_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sitasia-server"
+path = "src/main.rs"
+
+[dependencies]
+sitasia-core = { path = "../../crates/sitasia-core" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+sqlx.workspace = true
+argon2.workspace = true
+jsonwebtoken.workspace = true
+hmac.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+dotenvy.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+http.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+lopdf.workspace = true

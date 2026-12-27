@@ -1,0 +1,25 @@
+# Rust build artifacts
+/target
+**/target
+
+# Node / pnpm
+node_modules
+dist
+.svelte-kit
+coverage
+
+# Environment & secrets
+.env
+.env.local
+
+# Databases
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

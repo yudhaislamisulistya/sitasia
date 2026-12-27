@@ -1,0 +1,28 @@
+[package]
+name = "sitasia-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared domain models, parsers, metadata lookup, CSL citation engine, PDF extractor, and deduplication for Sitasia"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+hex.workspace = true
+regex.workspace = true
+strsim.workspace = true
+reqwest.workspace = true
+biblatex.workspace = true
+hayagriva.workspace = true
+lopdf.workspace = true
+quick-xml.workspace = true
+urlencoding.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

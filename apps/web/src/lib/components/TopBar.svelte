@@ -1,0 +1,211 @@
+<script lang="ts">
+  import {
+    BookOpen,
+    Command,
+    FileText,
+    LogOut,
+    Menu,
+    Moon,
+    Plus,
+    Sun,
+    X
+  } from 'lucide-svelte';
+  import { app } from '$lib/stores/app.svelte';
+
+  let workspaceMenuOpen = $state(false);
+  let creatingWorkspace = $state(false);
+  let newWorkspaceName = $state('');
+
+  async function handleCreateWorkspace(event: SubmitEvent) {
+    event.preventDefault();
+    const name = newWorkspaceName.trim();
+    if (!name) return;
+    try {
+      await app.createWorkspace(name);
+      newWorkspaceName = '';
+      creatingWorkspace = false;
+      workspaceMenuOpen = false;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create workspace', 'error');
+    }
+  }
+</script>
+
+<header class="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-surface)] px-2.5">
+  <div class="flex min-w-0 flex-1 items-center gap-1.5">
+    <button
+      type="button"
+      aria-label="Toggle library sidebar"
+      class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:hidden"
+      onclick={() => (app.mobileSidebarOpen = !app.mobileSidebarOpen)}
+    >
+      <Menu class="h-4 w-4" />
+    </button>
+
+    <!-- Brand & Workspace switcher -->
+    <div class="relative shrink-0">
+      <button
+        type="button"
+        class="flex items-center gap-2 rounded-md px-2 py-1 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        onclick={() => (workspaceMenuOpen = !workspaceMenuOpen)}
+        aria-expanded={workspaceMenuOpen}
+        aria-label="Switch workspace"
+      >
+        <span class="flex h-5 w-5 items-center justify-center rounded bg-[var(--accent)] text-white">
+          <BookOpen class="h-3 w-3" />
+        </span>
+        <span class="max-w-[140px] truncate">{app.activeWorkspace?.name ?? 'Sitasia'}</span>
+      </button>
+
+      {#if workspaceMenuOpen}
+        <button
+          type="button"
+          aria-label="Close workspace menu"
+          class="fixed inset-0 z-30 cursor-default"
+          onclick={() => {
+            workspaceMenuOpen = false;
+            creatingWorkspace = false;
+          }}
+        ></button>
+        <div class="absolute left-0 top-9 z-40 w-64 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 shadow-lg">
+          <div class="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">Workspaces</div>
+          {#each app.workspaces as ws (ws.id)}
+            <button
+              type="button"
+              class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
+              onclick={async () => {
+                workspaceMenuOpen = false;
+                await app.selectWorkspace(ws.id);
+              }}
+            >
+              <span class="truncate">{ws.name}</span>
+              <span class="text-[10px] capitalize text-[var(--text-muted)]">{ws.type}</span>
+            </button>
+          {/each}
+
+          <div class="my-1 border-t border-[var(--border)]"></div>
+          {#if creatingWorkspace}
+            <form onsubmit={handleCreateWorkspace} class="space-y-1.5 p-1">
+              <label for="new-ws-name" class="sr-only">Workspace name</label>
+              <input
+                id="new-ws-name"
+                type="text"
+                required
+                bind:value={newWorkspaceName}
+                placeholder="Lab or project name"
+                class="w-full rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <div class="flex justify-end gap-1">
+                <button
+                  type="button"
+                  class="rounded px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => (creatingWorkspace = false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  class="rounded bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                >
+                  Create
+                </button>
+              </div>
+            </form>
+          {:else}
+            <button
+              type="button"
+              class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              onclick={() => (creatingWorkspace = true)}
+            >
+              <Plus class="h-3.5 w-3.5" />
+              New group workspace
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="mx-1 h-4 w-px bg-[var(--border)]"></div>
+
+    <!-- Multi-tab bar (Library + Open PDFs) -->
+    <nav aria-label="Open tabs" class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <button
+        type="button"
+        class="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {app.activeTabId === 'library'
+          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => (app.activeTabId = 'library')}
+      >
+        <BookOpen class="h-3.5 w-3.5" />
+        Library
+      </button>
+
+      {#each app.openTabs as tab (tab.id)}
+        <div
+          class="flex max-w-[210px] shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors {app.activeTabId === tab.id
+            ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        >
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            onclick={() => (app.activeTabId = tab.id)}
+            title={tab.attachment.file_name}
+          >
+            <FileText class="h-3.5 w-3.5 shrink-0" />
+            <span class="truncate">{tab.itemTitle || tab.attachment.file_name}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={`Close ${tab.itemTitle}`}
+            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+            onclick={() => app.closePdfTab(tab.id)}
+          >
+            <X class="h-3 w-3" />
+          </button>
+        </div>
+      {/each}
+    </nav>
+  </div>
+
+  <!-- Right Controls -->
+  <div class="flex shrink-0 items-center gap-1">
+    <button
+      type="button"
+      class="hidden items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:flex"
+      onclick={() => (app.commandPaletteOpen = true)}
+      aria-label="Open command palette"
+    >
+      <Command class="h-3 w-3" />
+      <span>Commands</span>
+      <kbd class="ml-1 rounded bg-[var(--bg-subtle)] px-1 font-mono text-[10px]">⌘K</kbd>
+    </button>
+
+    <button
+      type="button"
+      aria-label={app.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      onclick={() => app.toggleTheme()}
+    >
+      {#if app.theme === 'dark'}
+        <Sun class="h-4 w-4" />
+      {:else}
+        <Moon class="h-4 w-4" />
+      {/if}
+    </button>
+
+    {#if app.user && !app.isTauri}
+      <button
+        type="button"
+        aria-label="Sign out"
+        title={`Sign out (${app.user.email})`}
+        class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+        onclick={() => app.logout()}
+      >
+        <LogOut class="h-4 w-4" />
+      </button>
+    {/if}
+  </div>
+</header>

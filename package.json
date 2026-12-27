@@ -1,0 +1,18 @@
+{
+  "name": "sitasia",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Open-source, fast, offline-first reference & citation manager",
+  "scripts": {
+    "test:rust": "cargo test --workspace",
+    "check:rust": "cargo check --workspace",
+    "dev:web": "pnpm --filter @sitasia/web dev",
+    "build:web": "pnpm --filter @sitasia/web build",
+    "check:web": "pnpm --filter @sitasia/web check",
+    "dev:server": "cargo run -p sitasia-server",
+    "dev:desktop": "pnpm --filter @sitasia/desktop tauri dev",
+    "check:extension": "pnpm --filter @sitasia/browser-connector check",
+    "build:extension": "pnpm --filter @sitasia/browser-connector build",
+    "test:extension": "pnpm --filter @sitasia/browser-connector test"
+  }
+}

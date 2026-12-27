@@ -1,0 +1,525 @@
+import { ApiRequestError, type SitasiaApiClient } from './client';
+import type {
+  Annotation,
+  AnnotationPosition,
+  AnnotationType,
+  Attachment,
+  AuthResponse,
+  AuthTokens,
+  CitationFormat,
+  CitationMode,
+  CitationStyle,
+  Collection,
+  DuplicateCandidate,
+  FormatCitationsResponse,
+  ImportResult,
+  Item,
+  ItemDraft,
+  ListItemsParams,
+  Note,
+  ReferenceFormat,
+  SearchParams,
+  SearchResponse,
+  Tag,
+  UpdateItemInput,
+  UploadAttachmentResponse,
+  User,
+  Workspace,
+  WorkspaceType
+} from './types';
+
+const TOKENS_STORAGE_KEY = 'sitasia.auth.tokens';
+
+function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') {
+      sp.set(k, String(v));
+    }
+  }
+  const str = sp.toString();
+  return str ? `?${str}` : '';
+}
+
+export class HttpApiClient implements SitasiaApiClient {
+  private baseUrl: string;
+  private refreshInFlight: Promise<boolean> | null = null;
+
+  constructor(baseUrl = '/api/v1') {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  getTokens(): AuthTokens | null {
+    try {
+      const raw = localStorage.getItem(TOKENS_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<AuthTokens>;
+      if (typeof parsed.access_token === 'string' && typeof parsed.refresh_token === 'string') {
+        return { access_token: parsed.access_token, refresh_token: parsed.refresh_token };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  setTokens(tokens: AuthTokens | null): void {
+    try {
+      if (tokens) {
+        localStorage.setItem(TOKENS_STORAGE_KEY, JSON.stringify(tokens));
+      } else {
+        localStorage.removeItem(TOKENS_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  logout(): void {
+    this.setTokens(null);
+  }
+
+  private async tryRefresh(): Promise<boolean> {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+    const tokens = this.getTokens();
+    if (!tokens?.refresh_token) return false;
+
+    this.refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${this.baseUrl}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: tokens.refresh_token })
+        });
+        if (!res.ok) {
+          this.setTokens(null);
+          return false;
+        }
+        const data = (await res.json()) as AuthTokens;
+        this.setTokens({
+          access_token: data.access_token,
+          refresh_token: data.refresh_token
+        });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.refreshInFlight = null;
+      }
+    })();
+
+    return this.refreshInFlight;
+  }
+
+  private async rawFetch(
+    path: string,
+    init: RequestInit = {},
+    allowRefresh = true
+  ): Promise<Response> {
+    const headers = new Headers(init.headers);
+    const tokens = this.getTokens();
+    if (tokens?.access_token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${tokens.access_token}`);
+    }
+
+    const res = await fetch(`${this.baseUrl}${path}`, { ...init, headers });
+    if (res.status === 401 && allowRefresh && !path.startsWith('/auth/')) {
+      const refreshed = await this.tryRefresh();
+      if (refreshed) {
+        const retryHeaders = new Headers(init.headers);
+        const nextTokens = this.getTokens();
+        if (nextTokens?.access_token) {
+          retryHeaders.set('Authorization', `Bearer ${nextTokens.access_token}`);
+        }
+        return fetch(`${this.baseUrl}${path}`, { ...init, headers: retryHeaders });
+      }
+    }
+    return res;
+  }
+
+  private async parseError(res: Response): Promise<ApiRequestError> {
+    try {
+      const body = (await res.json()) as { error?: { code?: string; message?: string } };
+      return new ApiRequestError(
+        body?.error?.message ?? `Request failed (${res.status})`,
+        res.status,
+        body?.error?.code ?? 'http_error'
+      );
+    } catch {
+      return new ApiRequestError(`Request failed (${res.status})`, res.status, 'http_error');
+    }
+  }
+
+  private async requestJson<T>(
+    path: string,
+    init: RequestInit = {},
+    allowRefresh = true
+  ): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const res = await this.rawFetch(path, { ...init, headers }, allowRefresh);
+    if (!res.ok) {
+      throw await this.parseError(res);
+    }
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
+  }
+
+  private async requestText(path: string, init: RequestInit = {}): Promise<string> {
+    const res = await this.rawFetch(path, init);
+    if (!res.ok) {
+      throw await this.parseError(res);
+    }
+    return res.text();
+  }
+
+  // Auth
+  async login(email: string, password: string): Promise<AuthResponse> {
+    const res = await this.requestJson<AuthResponse>(
+      '/auth/login',
+      { method: 'POST', body: JSON.stringify({ email, password }) },
+      false
+    );
+    this.setTokens({ access_token: res.access_token, refresh_token: res.refresh_token });
+    return res;
+  }
+
+  async register(input: {
+    email: string;
+    username: string;
+    password: string;
+    display_name?: string;
+  }): Promise<AuthResponse> {
+    const res = await this.requestJson<AuthResponse>(
+      '/auth/register',
+      { method: 'POST', body: JSON.stringify(input) },
+      false
+    );
+    this.setTokens({ access_token: res.access_token, refresh_token: res.refresh_token });
+    return res;
+  }
+
+  me(): Promise<User> {
+    return this.requestJson<User>('/auth/me');
+  }
+
+  // Workspaces
+  listWorkspaces(): Promise<Workspace[]> {
+    return this.requestJson<Workspace[]>('/workspaces');
+  }
+
+  createWorkspace(name: string, type: WorkspaceType = 'group'): Promise<Workspace> {
+    return this.requestJson<Workspace>('/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name, type })
+    });
+  }
+
+  // Items
+  listItems(wid: string, params: ListItemsParams = {}): Promise<Item[]> {
+    const q = buildQuery({
+      collection_id: params.collection_id,
+      tag_id: params.tag_id,
+      is_favorite: params.is_favorite,
+      is_read: params.is_read,
+      is_trashed: params.is_trashed,
+      limit: params.limit ?? 500,
+      offset: params.offset ?? 0
+    });
+    return this.requestJson<Item[]>(`/workspaces/${wid}/items${q}`);
+  }
+
+  createItem(wid: string, draft: ItemDraft): Promise<Item> {
+    return this.requestJson<Item>(`/workspaces/${wid}/items`, {
+      method: 'POST',
+      body: JSON.stringify(draft)
+    });
+  }
+
+  getItem(wid: string, id: string): Promise<Item> {
+    return this.requestJson<Item>(`/workspaces/${wid}/items/${id}`);
+  }
+
+  updateItem(wid: string, id: string, input: UpdateItemInput): Promise<Item> {
+    return this.requestJson<Item>(`/workspaces/${wid}/items/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    });
+  }
+
+  deleteItem(wid: string, id: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/items/${id}`, { method: 'DELETE' });
+  }
+
+  importItems(
+    wid: string,
+    format: ReferenceFormat,
+    content: string,
+    collectionId?: string
+  ): Promise<ImportResult> {
+    return this.requestJson<ImportResult>(`/workspaces/${wid}/items/import`, {
+      method: 'POST',
+      body: JSON.stringify({ format, content, collection_id: collectionId || undefined })
+    });
+  }
+
+  exportItems(wid: string, format: ReferenceFormat, collectionId?: string): Promise<string> {
+    const q = buildQuery({ format, collection_id: collectionId });
+    return this.requestText(`/workspaces/${wid}/items/export${q}`);
+  }
+
+  findDuplicates(wid: string, threshold = 0.88): Promise<DuplicateCandidate[]> {
+    return this.requestJson<DuplicateCandidate[]>(
+      `/workspaces/${wid}/items/duplicates${buildQuery({ threshold })}`
+    );
+  }
+
+  mergeItems(wid: string, primaryId: string, duplicateId: string): Promise<Item> {
+    return this.requestJson<Item>(`/workspaces/${wid}/items/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ primary_id: primaryId, duplicate_id: duplicateId })
+    });
+  }
+
+  // Lookup
+  lookupIdentifier(identifier: string): Promise<ItemDraft> {
+    return this.requestJson<ItemDraft>('/lookup/identifier', {
+      method: 'POST',
+      body: JSON.stringify({ identifier })
+    });
+  }
+
+  // Collections
+  listCollections(wid: string): Promise<Collection[]> {
+    return this.requestJson<Collection[]>(`/workspaces/${wid}/collections`);
+  }
+
+  createCollection(
+    wid: string,
+    input: { name: string; parent_id?: string | null; icon?: string | null }
+  ): Promise<Collection> {
+    return this.requestJson<Collection>(`/workspaces/${wid}/collections`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  updateCollection(
+    wid: string,
+    cid: string,
+    input: { name?: string; parent_id?: string | null; icon?: string | null; sort_order?: number }
+  ): Promise<Collection> {
+    return this.requestJson<Collection>(`/workspaces/${wid}/collections/${cid}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    });
+  }
+
+  deleteCollection(wid: string, cid: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/collections/${cid}`, { method: 'DELETE' });
+  }
+
+  addItemToCollection(wid: string, cid: string, itemId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/collections/${cid}/items/${itemId}`, {
+      method: 'POST'
+    });
+  }
+
+  removeItemFromCollection(wid: string, cid: string, itemId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/collections/${cid}/items/${itemId}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // Tags
+  listTags(wid: string): Promise<Tag[]> {
+    return this.requestJson<Tag[]>(`/workspaces/${wid}/tags`);
+  }
+
+  createTag(wid: string, input: { name: string; color_hex: string }): Promise<Tag> {
+    return this.requestJson<Tag>(`/workspaces/${wid}/tags`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  updateTag(wid: string, tid: string, input: { name?: string; color_hex?: string }): Promise<Tag> {
+    return this.requestJson<Tag>(`/workspaces/${wid}/tags/${tid}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    });
+  }
+
+  deleteTag(wid: string, tid: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/tags/${tid}`, { method: 'DELETE' });
+  }
+
+  addTagToItem(wid: string, tid: string, itemId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/tags/${tid}/items/${itemId}`, {
+      method: 'POST'
+    });
+  }
+
+  removeTagFromItem(wid: string, tid: string, itemId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/tags/${tid}/items/${itemId}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // Attachments
+  listAttachments(wid: string, itemId: string): Promise<Attachment[]> {
+    return this.requestJson<Attachment[]>(`/workspaces/${wid}/items/${itemId}/attachments`);
+  }
+
+  uploadAttachment(wid: string, itemId: string, file: File): Promise<UploadAttachmentResponse> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return this.requestJson<UploadAttachmentResponse>(
+      `/workspaces/${wid}/items/${itemId}/attachments`,
+      { method: 'POST', body: form }
+    );
+  }
+
+  deleteAttachment(wid: string, id: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/attachments/${id}`, { method: 'DELETE' });
+  }
+
+  async fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array> {
+    const res = await this.rawFetch(`/workspaces/${wid}/attachments/${id}/file`);
+    if (!res.ok) {
+      throw await this.parseError(res);
+    }
+    const buf = await res.arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  // Annotations
+  listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]> {
+    return this.requestJson<Annotation[]>(
+      `/workspaces/${wid}/attachments/${attachmentId}/annotations`
+    );
+  }
+
+  createAnnotation(
+    wid: string,
+    attachmentId: string,
+    input: {
+      annotation_type: AnnotationType;
+      page_number: number;
+      color_hex: string;
+      position_json: AnnotationPosition;
+      selected_text?: string | null;
+      comment?: string | null;
+    }
+  ): Promise<Annotation> {
+    return this.requestJson<Annotation>(
+      `/workspaces/${wid}/attachments/${attachmentId}/annotations`,
+      { method: 'POST', body: JSON.stringify(input) }
+    );
+  }
+
+  updateAnnotation(
+    wid: string,
+    id: string,
+    input: {
+      color_hex?: string;
+      position_json?: AnnotationPosition;
+      selected_text?: string | null;
+      comment?: string | null;
+    }
+  ): Promise<Annotation> {
+    return this.requestJson<Annotation>(`/workspaces/${wid}/annotations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    });
+  }
+
+  deleteAnnotation(wid: string, id: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/annotations/${id}`, { method: 'DELETE' });
+  }
+
+  exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string> {
+    return this.requestText(`/workspaces/${wid}/attachments/${attachmentId}/annotations/markdown`);
+  }
+
+  // Notes
+  listNotes(wid: string, itemId?: string): Promise<Note[]> {
+    const q = buildQuery({ item_id: itemId });
+    return this.requestJson<Note[]>(`/workspaces/${wid}/notes${q}`);
+  }
+
+  createNote(
+    wid: string,
+    input: { item_id?: string | null; title: string; content_md: string }
+  ): Promise<Note> {
+    return this.requestJson<Note>(`/workspaces/${wid}/notes`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  updateNote(
+    wid: string,
+    id: string,
+    input: { item_id?: string | null; title?: string; content_md?: string }
+  ): Promise<Note> {
+    return this.requestJson<Note>(`/workspaces/${wid}/notes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input)
+    });
+  }
+
+  deleteNote(wid: string, id: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/notes/${id}`, { method: 'DELETE' });
+  }
+
+  // Citations
+  listStyles(workspaceId?: string): Promise<CitationStyle[]> {
+    return this.requestJson<CitationStyle[]>(
+      `/citations/styles${buildQuery({ workspace_id: workspaceId })}`
+    );
+  }
+
+  uploadCustomStyle(
+    wid: string,
+    input: { name: string; csl_id?: string; csl_xml: string }
+  ): Promise<{ id: string; workspace_id: string; name: string; created_at: string }> {
+    return this.requestJson(`/workspaces/${wid}/citations/styles`, {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  formatCitations(input: {
+    workspace_id?: string;
+    item_ids: string[];
+    style: string;
+    mode?: CitationMode;
+    format?: CitationFormat;
+  }): Promise<FormatCitationsResponse> {
+    return this.requestJson<FormatCitationsResponse>('/citations/format', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  // Search
+  search(wid: string, params: SearchParams): Promise<SearchResponse> {
+    const q = buildQuery({
+      q: params.q,
+      collection_id: params.collection_id,
+      tag_id: params.tag_id,
+      year_from: params.year_from,
+      year_to: params.year_to,
+      limit: params.limit ?? 100,
+      offset: params.offset ?? 0
+    });
+    return this.requestJson<SearchResponse>(`/workspaces/${wid}/search${q}`);
+  }
+}

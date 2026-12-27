@@ -1,0 +1,310 @@
+export type WorkspaceType = 'personal' | 'group';
+export type WorkspaceRole = 'owner' | 'editor' | 'viewer';
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  display_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  type: WorkspaceType;
+  owner_id: string;
+  role?: WorkspaceRole;
+  created_at: string;
+}
+
+export interface AuthTokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+export interface AuthResponse {
+  user: User;
+  workspace?: Workspace;
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+}
+
+export interface Author {
+  given?: string;
+  family?: string;
+  literal?: string;
+  orcid?: string;
+}
+
+export type ItemType =
+  | 'article-journal'
+  | 'paper-conference'
+  | 'book'
+  | 'chapter'
+  | 'thesis'
+  | 'report'
+  | 'webpage'
+  | 'article'
+  | 'dataset'
+  | 'software'
+  | 'manuscript'
+  | 'misc';
+
+export interface ItemDraft {
+  item_type: ItemType;
+  citation_key?: string | null;
+  title: string;
+  abstract_text?: string | null;
+  authors: Author[];
+  year?: number | null;
+  date_issued?: string | null;
+  venue?: string | null;
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
+  publisher?: string | null;
+  doi?: string | null;
+  isbn?: string | null;
+  issn?: string | null;
+  arxiv_id?: string | null;
+  pmid?: string | null;
+  url?: string | null;
+  language?: string | null;
+  extra_json?: Record<string, unknown>;
+}
+
+export interface Item {
+  id: string;
+  workspace_id: string;
+  item_type: ItemType;
+  citation_key: string;
+  title: string;
+  abstract_text: string | null;
+  authors: Author[];
+  year: number | null;
+  date_issued: string | null;
+  venue: string | null;
+  volume: string | null;
+  issue: string | null;
+  pages: string | null;
+  publisher: string | null;
+  doi: string | null;
+  isbn: string | null;
+  issn: string | null;
+  arxiv_id: string | null;
+  pmid: string | null;
+  url: string | null;
+  language: string | null;
+  csl_json: Record<string, unknown>;
+  extra_json: Record<string, unknown>;
+  is_favorite: boolean;
+  is_read: boolean;
+  is_trashed: boolean;
+  trashed_at: string | null;
+  version: number;
+  revision: number | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface UpdateItemInput {
+  item_type?: ItemType;
+  citation_key?: string;
+  title?: string;
+  abstract_text?: string | null;
+  authors?: Author[];
+  year?: number | null;
+  date_issued?: string | null;
+  venue?: string | null;
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
+  publisher?: string | null;
+  doi?: string | null;
+  isbn?: string | null;
+  issn?: string | null;
+  arxiv_id?: string | null;
+  pmid?: string | null;
+  url?: string | null;
+  language?: string | null;
+  extra_json?: Record<string, unknown>;
+  is_favorite?: boolean;
+  is_read?: boolean;
+  is_trashed?: boolean;
+}
+
+export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson';
+
+export interface ImportResult {
+  imported: number;
+  items: Item[];
+}
+
+export type DuplicateReason =
+  | { kind: 'exact_doi' }
+  | { kind: 'exact_arxiv_id' }
+  | { kind: 'exact_isbn' }
+  | { kind: 'exact_pmid' }
+  | {
+      kind: 'fuzzy_title_match';
+      title_similarity: number;
+      year_match: boolean;
+      author_overlap: number;
+    };
+
+export interface DuplicateCandidate {
+  primary_id: string;
+  duplicate_id: string;
+  confidence: number;
+  reason: DuplicateReason;
+}
+
+export interface Collection {
+  id: string;
+  workspace_id: string;
+  parent_id: string | null;
+  name: string;
+  icon: string | null;
+  sort_order: number;
+  version: number;
+  revision: number | null;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface Tag {
+  id: string;
+  workspace_id: string;
+  name: string;
+  color_hex: string;
+  version: number;
+  revision: number | null;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface Attachment {
+  id: string;
+  workspace_id: string;
+  item_id: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  sha256_hash: string;
+  storage_key: string;
+  extracted_text: string | null;
+  page_count: number | null;
+  version: number;
+  revision: number | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface UploadAttachmentResponse {
+  attachment: Attachment;
+  deduplicated: boolean;
+  detected_doi?: string;
+  detected_arxiv_id?: string;
+  grobid_tei_xml?: string;
+}
+
+export type AnnotationType = 'highlight' | 'note' | 'area';
+
+export interface AnnotationRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface AnnotationPosition {
+  rects?: AnnotationRect[];
+  x?: number;
+  y?: number;
+}
+
+export interface Annotation {
+  id: string;
+  workspace_id: string;
+  attachment_id: string;
+  annotation_type: AnnotationType;
+  page_number: number;
+  color_hex: string;
+  position_json: AnnotationPosition;
+  selected_text: string | null;
+  comment: string | null;
+  created_by: string | null;
+  version: number;
+  revision: number | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface Note {
+  id: string;
+  workspace_id: string;
+  item_id: string | null;
+  title: string;
+  content_md: string;
+  version: number;
+  revision: number | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CitationStyle {
+  id: string;
+  name: string;
+  custom: boolean;
+}
+
+export type CitationMode = 'in-text' | 'bibliography';
+export type CitationFormat = 'plain' | 'html';
+
+export interface FormatCitationsResponse {
+  style: string;
+  mode?: CitationMode;
+  in_text: string[];
+  bibliography: string[];
+}
+
+export interface SearchHit {
+  item: Item;
+  rank: number;
+  matched_sources: string[];
+}
+
+export interface SearchResponse {
+  query: string;
+  hits: SearchHit[];
+}
+
+export interface ListItemsParams {
+  collection_id?: string;
+  tag_id?: string;
+  is_favorite?: boolean;
+  is_read?: boolean;
+  is_trashed?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SearchParams {
+  q: string;
+  collection_id?: string;
+  tag_id?: string;
+  year_from?: number;
+  year_to?: number;
+  limit?: number;
+  offset?: number;
+}

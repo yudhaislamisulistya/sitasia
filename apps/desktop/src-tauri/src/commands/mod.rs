@@ -1,0 +1,674 @@
+use std::path::PathBuf;
+
+use serde_json::json;
+use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::models::{
+    Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User, Workspace, WorkspaceType,
+};
+use sitasia_core::parsers::ReferenceFormat;
+use sitasia_sync::{SyncReport, SyncStatus};
+use tauri::State;
+use uuid::Uuid;
+
+use crate::db::{
+    CitationStyleEntry, CreateAnnotationInput, CreateCollectionInput, CreateNoteInput,
+    CreateTagInput, CustomStyleResponse, FormatCitationsInput, FormatCitationsResponse,
+    ImportResult, ListItemsParams, SearchParams, SearchResponse, UpdateAnnotationInput,
+    UpdateCollectionInput, UpdateItemInput, UpdateNoteInput, UpdateTagInput,
+    UploadAttachmentResponse, UploadStyleInput,
+};
+use crate::state::DesktopState;
+use crate::watcher::{export_workspace_bibtex_to_file, WatchFolderHandle};
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_local_user(state: State<'_, DesktopState>) -> Result<User, String> {
+    state.db.get_local_user().await.map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn auth_login(
+    state: State<'_, DesktopState>,
+    _email: String,
+    _password: String,
+) -> Result<serde_json::Value, String> {
+    let user = state.db.get_local_user().await.map_err(String::from)?;
+    let workspaces = state.db.list_workspaces().await.map_err(String::from)?;
+    Ok(json!({
+        "user": user,
+        "workspace": workspaces.first(),
+        "access_token": "local-offline-session",
+        "refresh_token": "local-offline-session",
+        "token_type": "Bearer"
+    }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn auth_register(
+    state: State<'_, DesktopState>,
+    _input: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    auth_login(state, String::new(), String::new()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_workspaces(state: State<'_, DesktopState>) -> Result<Vec<Workspace>, String> {
+    state.db.list_workspaces().await.map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_workspace(
+    state: State<'_, DesktopState>,
+    name: String,
+    workspace_type: Option<WorkspaceType>,
+) -> Result<Workspace, String> {
+    state
+        .db
+        .create_workspace(&name, workspace_type.unwrap_or(WorkspaceType::Group))
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_items(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    params: Option<ListItemsParams>,
+) -> Result<Vec<Item>, String> {
+    state
+        .db
+        .list_items(workspace_id, params.unwrap_or_default())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    draft: ItemDraft,
+) -> Result<Item, String> {
+    state
+        .db
+        .create_item(workspace_id, draft)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<Item, String> {
+    state
+        .db
+        .get_item(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    input: UpdateItemInput,
+) -> Result<Item, String> {
+    state
+        .db
+        .update_item(workspace_id, id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_item(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn import_items(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    format: ReferenceFormat,
+    content: String,
+    collection_id: Option<Uuid>,
+) -> Result<ImportResult, String> {
+    state
+        .db
+        .import_items(workspace_id, format, &content, collection_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_items(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    format: ReferenceFormat,
+    collection_id: Option<Uuid>,
+) -> Result<String, String> {
+    state
+        .db
+        .export_items(workspace_id, format, collection_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn find_duplicates(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    threshold: Option<f64>,
+) -> Result<Vec<DuplicateCandidate>, String> {
+    state
+        .db
+        .find_duplicates(workspace_id, threshold.unwrap_or(0.88))
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn merge_items(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    primary_id: Uuid,
+    duplicate_id: Uuid,
+) -> Result<Item, String> {
+    state
+        .db
+        .merge_items(workspace_id, primary_id, duplicate_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn lookup_identifier(
+    state: State<'_, DesktopState>,
+    identifier: String,
+) -> Result<ItemDraft, String> {
+    state
+        .lookup
+        .lookup_identifier(&identifier)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_collections(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<Vec<Collection>, String> {
+    state
+        .db
+        .list_collections(workspace_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_collection(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    input: CreateCollectionInput,
+) -> Result<Collection, String> {
+    state
+        .db
+        .create_collection(workspace_id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_collection(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    input: UpdateCollectionInput,
+) -> Result<Collection, String> {
+    state
+        .db
+        .update_collection(workspace_id, id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_collection(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_collection(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn add_item_to_collection(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    collection_id: Uuid,
+    item_id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .add_item_to_collection(workspace_id, collection_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_item_from_collection(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    collection_id: Uuid,
+    item_id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_item_from_collection(workspace_id, collection_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_tags(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<Vec<Tag>, String> {
+    state.db.list_tags(workspace_id).await.map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_tag(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    input: CreateTagInput,
+) -> Result<Tag, String> {
+    state
+        .db
+        .create_tag(workspace_id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_tag(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    input: UpdateTagInput,
+) -> Result<Tag, String> {
+    state
+        .db
+        .update_tag(workspace_id, id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_tag(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_tag(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn add_tag_to_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    tag_id: Uuid,
+    item_id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .add_tag_to_item(workspace_id, tag_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_tag_from_item(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    tag_id: Uuid,
+    item_id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_tag_from_item(workspace_id, tag_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_attachments(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+) -> Result<Vec<Attachment>, String> {
+    state
+        .db
+        .list_attachments(workspace_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn upload_attachment(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+    file_name: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+) -> Result<UploadAttachmentResponse, String> {
+    state
+        .db
+        .upload_attachment(workspace_id, item_id, file_name, mime_type, bytes)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_attachment(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_attachment(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_attachment_bytes(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<Vec<u8>, String> {
+    state
+        .db
+        .read_attachment_bytes(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_annotations(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    attachment_id: Uuid,
+) -> Result<Vec<Annotation>, String> {
+    state
+        .db
+        .list_annotations(workspace_id, attachment_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_annotation(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    attachment_id: Uuid,
+    input: CreateAnnotationInput,
+) -> Result<Annotation, String> {
+    state
+        .db
+        .create_annotation(workspace_id, attachment_id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_annotation(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    input: UpdateAnnotationInput,
+) -> Result<Annotation, String> {
+    state
+        .db
+        .update_annotation(workspace_id, id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_annotation(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_annotation(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_annotations_markdown(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    attachment_id: Uuid,
+) -> Result<String, String> {
+    state
+        .db
+        .export_annotations_markdown(workspace_id, attachment_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_notes(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Option<Uuid>,
+) -> Result<Vec<Note>, String> {
+    state
+        .db
+        .list_notes(workspace_id, item_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_note(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    input: CreateNoteInput,
+) -> Result<Note, String> {
+    state
+        .db
+        .create_note(workspace_id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn update_note(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    input: UpdateNoteInput,
+) -> Result<Note, String> {
+    state
+        .db
+        .update_note(workspace_id, id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn delete_note(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_note(workspace_id, id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_citation_styles(
+    state: State<'_, DesktopState>,
+    workspace_id: Option<Uuid>,
+) -> Result<Vec<CitationStyleEntry>, String> {
+    state
+        .db
+        .list_styles(workspace_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn upload_custom_csl_style(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    input: UploadStyleInput,
+) -> Result<CustomStyleResponse, String> {
+    state
+        .db
+        .upload_custom_style(workspace_id, input)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn format_citations(
+    state: State<'_, DesktopState>,
+    input: FormatCitationsInput,
+) -> Result<FormatCitationsResponse, String> {
+    state.db.format_citations(input).await.map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn search_items(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    params: SearchParams,
+) -> Result<SearchResponse, String> {
+    state
+        .db
+        .search_items(workspace_id, params)
+        .await
+        .map_err(Into::into)
+}
+
+// ---- Desktop automation & sync commands ----
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn configure_watch_folder(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    folder_path: Option<String>,
+) -> Result<(), String> {
+    let mut guard = state.watcher.lock().await;
+    *guard = None;
+    if let Some(raw) = folder_path.filter(|s| !s.trim().is_empty()) {
+        let path = PathBuf::from(raw.trim());
+        let handle = WatchFolderHandle::start(state.db.clone(), workspace_id, path)
+            .map_err(String::from)?;
+        state
+            .db
+            .set_setting(&format!("watch_folder:{workspace_id}"), raw.trim())
+            .await
+            .map_err(String::from)?;
+        *guard = Some(handle);
+    } else {
+        state
+            .db
+            .set_setting(&format!("watch_folder:{workspace_id}"), "")
+            .await
+            .map_err(String::from)?;
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn configure_auto_export_bib(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    output_path: Option<String>,
+) -> Result<usize, String> {
+    let key = format!("auto_export_bib:{workspace_id}");
+    if let Some(raw) = output_path.filter(|s| !s.trim().is_empty()) {
+        let trimmed = raw.trim();
+        state
+            .db
+            .set_setting(&key, trimmed)
+            .await
+            .map_err(String::from)?;
+        export_workspace_bibtex_to_file(&state.db, workspace_id, &PathBuf::from(trimmed))
+            .await
+            .map_err(String::from)
+    } else {
+        state
+            .db
+            .set_setting(&key, "")
+            .await
+            .map_err(String::from)?;
+        Ok(0)
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn configure_sync_server(
+    state: State<'_, DesktopState>,
+    server_url: String,
+    token: String,
+) -> Result<(), String> {
+    state
+        .sync_worker
+        .configure(server_url, token)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn trigger_sync_now(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<SyncReport, String> {
+    state
+        .sync_worker
+        .sync_now(workspace_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_sync_status(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<SyncStatus, String> {
+    state
+        .sync_worker
+        .status(workspace_id)
+        .await
+        .map_err(Into::into)
+}

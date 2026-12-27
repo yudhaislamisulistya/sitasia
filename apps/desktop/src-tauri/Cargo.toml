@@ -1,0 +1,47 @@
+[package]
+name = "sitasia-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Tauri v2 offline-first desktop app for Sitasia with SQLite FTS5, Watch Folder, Auto-Export .bib, Local Bridge, and Delta Sync"
+
+[lib]
+name = "sitasia_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sitasia-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+sitasia-core = { path = "../../../crates/sitasia-core" }
+sitasia-sync = { path = "../../../crates/sitasia-sync" }
+tauri.workspace = true
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite", "uuid", "chrono", "json", "migrate", "derive", "macros"] }
+axum.workspace = true
+tower-http = { version = "0.6", features = ["cors"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+notify.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+lopdf.workspace = true
+tower.workspace = true
+http.workspace = true
