@@ -1110,7 +1110,13 @@
                         onclick={async () => {
                           if (!app.activeWorkspaceId) return;
                           await app.api.deleteAttachment(app.activeWorkspaceId, att.id);
-                          app.selectedAttachments = app.selectedAttachments.filter((a) => a.id !== att.id);
+                          const remaining = app.selectedAttachments.filter((a) => a.id !== att.id);
+                          app.selectedAttachments = remaining;
+                          if (item && !remaining.some((a) => a.mime_type === 'application/pdf' || a.file_name.toLowerCase().endsWith('.pdf'))) {
+                            const nextPdfIds = new Set(app.pdfItemIds);
+                            nextPdfIds.delete(item.id);
+                            app.pdfItemIds = nextPdfIds;
+                          }
                           app.notify('Attachment removed', 'info');
                         }}
                       >

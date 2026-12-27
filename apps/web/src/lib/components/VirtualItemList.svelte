@@ -3,10 +3,12 @@
   import {
     ArrowDown,
     ArrowUp,
+    BookOpen,
     Check,
     Clock,
     FileUp,
     GitMerge,
+    Loader2,
     Plus,
     Quote,
     Search,
@@ -657,6 +659,27 @@
                     {/each}
                   </div>
                 </button>
+
+                {#if app.pdfItemIds.has(items[virtualRow.index].id)}
+                  <button
+                    type="button"
+                    disabled={app.openingPdfItemId === items[virtualRow.index].id}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void app.openPrimaryPdfForItem(items[virtualRow.index].id);
+                    }}
+                    title="Read attached PDF"
+                    aria-label={`Read PDF for ${items[virtualRow.index].title}`}
+                    class="box-border flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                  >
+                    {#if app.openingPdfItemId === items[virtualRow.index].id}
+                      <Loader2 class="h-3 w-3 animate-spin" />
+                    {:else}
+                      <BookOpen class="h-3 w-3" />
+                    {/if}
+                    <span>Read</span>
+                  </button>
+                {/if}
               </div>
             </div>
           {/if}

@@ -169,6 +169,7 @@ export class SitasiaStore {
   // Multi-tab PDF Reader
   openTabs = $state<PdfTab[]>([]);
   activeTabId = $state<string>('library');
+  openingPdfItemId = $state<string | null>(null);
 
   // Modals & drawers
   commandPaletteOpen = $state(false);
@@ -1119,6 +1120,41 @@ export class SitasiaStore {
     };
     this.openTabs = [...this.openTabs, tab];
     this.activeTabId = tab.id;
+  }
+
+  async openPrimaryPdfForItem(itemId: string): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    const item = this.itemsById.get(itemId);
+    if (!wid || !item || this.openingPdfItemId === itemId) return;
+
+    this.openingPdfItemId = itemId;
+    try {
+      const attachments =
+        this.selectedItemId === itemId && this.selectedAttachments.length > 0
+          ? this.selectedAttachments
+          : await this.api.listAttachments(wid, itemId);
+
+      const pdf =
+        attachments.find(
+          (a) =>
+            a.mime_type === 'application/pdf' ||
+            a.file_name.toLowerCase().endsWith('.pdf')
+        ) ?? attachments[0];
+
+      if (!pdf) {
+        const next = new Set(this.pdfItemIds);
+        next.delete(itemId);
+        this.pdfItemIds = next;
+        this.notify('No attached PDF found for this reference', 'info');
+        return;
+      }
+
+      this.openPdfTab(pdf, item.title);
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Failed to open PDF', 'error');
+    } finally {
+      this.openingPdfItemId = null;
+    }
   }
 
   closePdfTab(tabId: string): void {
