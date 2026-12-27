@@ -45,8 +45,16 @@ export const ITEM_TYPE_OPTIONS: { value: ItemType; label: string }[] = [
   { value: 'misc', label: 'Other' }
 ];
 
+const ITEM_TYPE_LABELS = ITEM_TYPE_OPTIONS.reduce(
+  (acc, opt) => {
+    acc[opt.value] = opt.label;
+    return acc;
+  },
+  {} as Record<ItemType, string>
+);
+
 export function formatItemType(type: ItemType): string {
-  return ITEM_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
+  return ITEM_TYPE_LABELS[type] ?? type;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -55,15 +63,35 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+] as const;
+
+const ADDED_DATE_CACHE = new Map<string, string>();
+
 export function formatAddedDateTime(iso: string): string {
+  const cached = ADDED_DATE_CACHE.get(iso);
+  if (cached !== undefined) return cached;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = date.toLocaleString('en-US', { month: 'short' });
-  const year = date.getFullYear();
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${day} ${month} ${year}, ${hours}:${minutes}`;
+  const formatted = Number.isNaN(date.getTime())
+    ? '—'
+    : `${String(date.getDate()).padStart(2, '0')} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}, ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  if (ADDED_DATE_CACHE.size > 5000) {
+    ADDED_DATE_CACHE.clear();
+  }
+  ADDED_DATE_CACHE.set(iso, formatted);
+  return formatted;
 }
 
 export function formatDuplicateReason(reason: DuplicateReason): string {

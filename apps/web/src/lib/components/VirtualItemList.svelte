@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { get } from 'svelte/store';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import {
     ArrowDown,
@@ -21,7 +23,7 @@
     X
   } from 'lucide-svelte';
   import SearchableSelect from './SearchableSelect.svelte';
-  import type { ItemType, SlrDecision } from '$lib/api/types';
+  import type { Item, ItemType, SlrDecision } from '$lib/api/types';
   import { app, type SortField } from '$lib/stores/app.svelte';
   import {
     formatAddedDateTime,
@@ -54,21 +56,59 @@
 
   const items = $derived(app.filteredItems);
 
+  const ROW_HEIGHT_PX = 94;
+  const estimateSize = () => ROW_HEIGHT_PX;
+
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: 0,
     getScrollElement: () => scrollEl,
-    estimateSize: () => 94,
-    overscan: 8
+    estimateSize,
+    overscan: 4
   });
 
+  let lastVirtualCount = -1;
+  let lastScrollEl: HTMLDivElement | null = null;
+
   $effect(() => {
-    $virtualizer.setOptions({
-      count: items.length,
-      getScrollElement: () => scrollEl,
-      estimateSize: () => 94,
-      overscan: 8
+    const count = items.length;
+    const el = scrollEl;
+    if (count === lastVirtualCount && el === lastScrollEl) return;
+    lastVirtualCount = count;
+    lastScrollEl = el;
+    untrack(() => {
+      get(virtualizer).setOptions({
+        count,
+        getScrollElement: () => el,
+        estimateSize,
+        overscan: 4
+      });
     });
   });
+
+  interface RowDisplayMeta {
+    authorsShort: string;
+    typeLabel: string;
+    addedLabel: string;
+    sintaQuartile: string | null;
+    isRetracted: boolean;
+  }
+
+  const rowMetaCache = new WeakMap<Item, RowDisplayMeta>();
+
+  function getRowMeta(item: Item): RowDisplayMeta {
+    const cached = rowMetaCache.get(item);
+    if (cached) return cached;
+    const slr = getItemSlr(item);
+    const meta: RowDisplayMeta = {
+      authorsShort: formatAuthorsShort(item.authors),
+      typeLabel: formatItemType(item.item_type),
+      addedLabel: formatAddedDateTime(item.created_at),
+      sintaQuartile: slr.sinta_quartile?.trim() || null,
+      isRetracted: item.extra_json?.retracted === true
+    };
+    rowMetaCache.set(item, meta);
+    return meta;
+  }
 
   const viewTitle = $derived.by(() => {
     switch (app.view) {
@@ -104,6 +144,7 @@
   );
 
   const checkedSet = $derived(new Set(app.checkedIds));
+  const selectedSet = $derived(new Set(app.selectedIds));
   const allVisibleChecked = $derived(
     items.length > 0 && items.every((item) => checkedSet.has(item.id))
   );
@@ -112,7 +153,7 @@
   );
 
   function rowIsSelected(id: string): boolean {
-    return app.selectedItemId === id || app.selectedIds.includes(id);
+    return app.selectedItemId === id || selectedSet.has(id);
   }
 
   function rowMatchedSources(id: string): string[] {
@@ -753,20 +794,25 @@
       </div>
     </div>
 
-    <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto">
+    <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto" style="contain: layout style;">
       <div
         class="relative w-full"
         style={`height: ${$virtualizer.getTotalSize()}px;`}
       >
         {#each $virtualizer.getVirtualItems() as virtualRow (items[virtualRow.index]?.id ?? virtualRow.index)}
-          {#if items[virtualRow.index]}
+          {@const item = items[virtualRow.index]}
+          {#if item}
+            {@const meta = getRowMeta(item)}
+            {@const isChecked = checkedSet.has(item.id)}
+            {@const isSelected = rowIsSelected(item.id)}
+            {@const hasPdf = app.pdfItemIds.has(item.id)}
             <div
-              class="absolute left-0 top-0 w-full border-b border-[var(--border)] transition-colors {checkedSet.has(items[virtualRow.index].id)
+              class="absolute left-0 top-0 w-full border-b border-[var(--border)] {isChecked
                 ? 'bg-[var(--accent-soft)]/55 ring-1 ring-inset ring-[var(--accent)]/25'
-                : rowIsSelected(items[virtualRow.index].id)
+                : isSelected
                   ? 'bg-[var(--bg-selected)]'
                   : 'hover:bg-[var(--bg-hover)]'}"
-              style={`height: ${virtualRow.size}px; transform: translateY(${virtualRow.start}px);`}
+              style={`height: ${virtualRow.size}px; transform: translate3d(0, ${virtualRow.start}px, 0); contain: layout style paint;`}
             >
               <div class="flex h-full w-full items-center gap-2 px-3 py-1.5">
                 <div class="flex shrink-0 items-center gap-1.5">
@@ -778,69 +824,68 @@
                   </span>
                   <input
                     type="checkbox"
-                    aria-label={`Select ${items[virtualRow.index].title}`}
-                    checked={checkedSet.has(items[virtualRow.index].id)}
-                    onchange={() => app.toggleChecked(items[virtualRow.index].id)}
+                    aria-label={`Select ${item.title}`}
+                    checked={isChecked}
+                    onchange={() => app.toggleChecked(item.id)}
                     class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
                   />
                   <button
                     type="button"
-                    aria-label={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    title={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    class="flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] {items[virtualRow.index].is_favorite
+                    aria-label={item.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    title={item.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    class="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] {item.is_favorite
                       ? 'text-amber-500'
                       : 'text-[var(--text-muted)] hover:text-amber-500'}"
                     onclick={(e) => {
                       e.stopPropagation();
-                      const current = items[virtualRow.index];
-                      void app.updateItem(current.id, { is_favorite: !current.is_favorite });
+                      void app.updateItem(item.id, { is_favorite: !item.is_favorite });
                     }}
                   >
-                    <Star class="h-3.5 w-3.5 {items[virtualRow.index].is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
+                    <Star class="h-3.5 w-3.5 {item.is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
                   </button>
                 </div>
 
                 <button
                   type="button"
                   class="flex min-w-0 flex-1 flex-col justify-center py-0.5 text-left"
-                  onclick={(e) => app.selectItem(items[virtualRow.index].id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
+                  onclick={(e) => app.selectItem(item.id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
                 >
                   <div class="flex items-start justify-between gap-2">
                     <div class="flex min-w-0 items-center gap-2">
-                      {#if !items[virtualRow.index].is_read}
+                      {#if !item.is_read}
                         <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
                       {/if}
                       <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
-                        {items[virtualRow.index].title}
+                        {item.title}
                       </span>
                     </div>
                     <div class="flex shrink-0 items-center gap-1.5">
-                      {#if items[virtualRow.index].year}
+                      {#if item.year}
                         <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
-                          {items[virtualRow.index].year}
+                          {item.year}
                         </span>
                       {/if}
                     </div>
                   </div>
 
                   <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                    <span class="truncate">{formatAuthorsShort(items[virtualRow.index].authors)}</span>
-                    {#if items[virtualRow.index].venue}
+                    <span class="truncate">{meta.authorsShort}</span>
+                    {#if item.venue}
                       <span class="text-[var(--border-strong)]" aria-hidden="true">|</span>
-                      <span class="truncate italic text-[var(--text-muted)]">{items[virtualRow.index].venue}</span>
+                      <span class="truncate italic text-[var(--text-muted)]">{item.venue}</span>
                     {/if}
                   </div>
 
                   <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                      {formatItemType(items[virtualRow.index].item_type)}
+                      {meta.typeLabel}
                     </span>
-                    {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    {#if meta.sintaQuartile}
                       <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        {getItemSlr(items[virtualRow.index]).sinta_quartile}
+                        {meta.sintaQuartile}
                       </span>
                     {/if}
-                    {#if items[virtualRow.index].extra_json?.retracted === true}
+                    {#if meta.isRetracted}
                       <span
                         class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
                         title="This publication has been flagged as retracted"
@@ -848,14 +893,14 @@
                         Retracted
                       </span>
                     {/if}
-                    <span class="inline-flex items-center gap-1 tabular-nums text-[10px] text-[var(--text-muted)]" title={`Added at ${items[virtualRow.index].created_at}`}>
+                    <span class="inline-flex items-center gap-1 tabular-nums text-[10px] text-[var(--text-muted)]" title={`Added at ${item.created_at}`}>
                       <Clock class="h-2.5 w-2.5 shrink-0" />
-                      {formatAddedDateTime(items[virtualRow.index].created_at)}
+                      {meta.addedLabel}
                     </span>
                     <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                      {items[virtualRow.index].citation_key}
+                      {item.citation_key}
                     </span>
-                    {#each rowMatchedSources(items[virtualRow.index].id) as source (source)}
+                    {#each rowMatchedSources(item.id) as source (source)}
                       <span class="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
                         match: {source}
                       </span>
@@ -863,19 +908,19 @@
                   </div>
                 </button>
 
-                {#if app.pdfItemIds.has(items[virtualRow.index].id)}
+                {#if hasPdf}
                   <button
                     type="button"
-                    disabled={app.openingPdfItemId === items[virtualRow.index].id}
+                    disabled={app.openingPdfItemId === item.id}
                     onclick={(e) => {
                       e.stopPropagation();
-                      void app.openPrimaryPdfForItem(items[virtualRow.index].id);
+                      void app.openPrimaryPdfForItem(item.id);
                     }}
                     title="Read attached PDF"
-                    aria-label={`Read PDF for ${items[virtualRow.index].title}`}
-                    class="box-border flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                    aria-label={`Read PDF for ${item.title}`}
+                    class="box-border flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
                   >
-                    {#if app.openingPdfItemId === items[virtualRow.index].id}
+                    {#if app.openingPdfItemId === item.id}
                       <Loader2 class="h-3 w-3 animate-spin" />
                     {:else}
                       <BookOpen class="h-3 w-3" />
