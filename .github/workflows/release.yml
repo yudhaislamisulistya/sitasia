@@ -25,6 +25,17 @@ jobs:
               --title "Sitasia $TAG" \
               --generate-notes
           fi
+      - name: Package and upload Office plugin artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          node extensions/libreoffice-writer/scripts/package-oxt.mjs
+          cp extensions/word-addin/manifest.xml /tmp/sitasia-word-manifest.xml
+          gh release upload "$TAG" \
+            extensions/libreoffice-writer/dist/sitasia-writer.oxt \
+            /tmp/sitasia-word-manifest.xml \
+            --clobber
 
   docker-build:
     name: Build Docker Image (${{ matrix.arch }})
