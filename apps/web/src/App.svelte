@@ -24,6 +24,23 @@
 
   onMount(() => {
     void app.init();
+
+    if (!app.isTauri) return;
+    const handleExternalLinkClick = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || anchor.hasAttribute('download')) return;
+      const rawHref = anchor.getAttribute('href')?.trim() ?? '';
+      if (!/^(https?:\/\/|mailto:)/i.test(rawHref)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void app.openExternalUrl(rawHref);
+    };
+    window.addEventListener('click', handleExternalLinkClick, true);
+    return () => {
+      window.removeEventListener('click', handleExternalLinkClick, true);
+    };
   });
 
   function handleWindowKeyDown(event: KeyboardEvent) {

@@ -71,7 +71,7 @@ async fn fetch_citation_graph(
         .fetch_citation_graph(
             req.doi.as_deref(),
             req.title.as_deref(),
-            req.max_per_group.unwrap_or(6),
+            req.max_per_group.unwrap_or(14),
         )
         .await?;
     Ok(Json(graph))

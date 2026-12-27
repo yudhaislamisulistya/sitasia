@@ -528,6 +528,7 @@ function renderResults() {
     const citedNum = citedIndexById.get(item.id);
 
     const li = document.createElement('li');
+    li.dataset.itemId = item.id || '';
     const label = document.createElement('label');
     label.className = `item item-row${isChecked ? ' selected' : ''}`;
 
@@ -688,7 +689,86 @@ async function loadSavedPrefs() {
   syncSettingsVisibility();
 }
 
+function getDocumentSettings() {
+  if (
+    typeof globalThis.Office !== 'undefined' &&
+    globalThis.Office.context &&
+    globalThis.Office.context.document &&
+    globalThis.Office.context.document.settings
+  ) {
+    return globalThis.Office.context.document.settings;
+  }
+  return null;
+}
+
+function saveDocumentSettingsAsync(settings) {
+  return new Promise((resolve) => {
+    if (!settings || typeof settings.saveAsync !== 'function') {
+      resolve(false);
+      return;
+    }
+    try {
+      settings.saveAsync(() => resolve(true));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function applyCitationControlBox(cc) {
+  if (!cc) return;
+  cc.title = 'Sitasia Citation';
+  try {
+    if (
+      typeof globalThis.Word !== 'undefined' &&
+      typeof globalThis.Word.ContentControlAppearance !== 'undefined' &&
+      globalThis.Word.ContentControlAppearance.boundingBox
+    ) {
+      cc.appearance = globalThis.Word.ContentControlAppearance.boundingBox;
+    } else {
+      cc.appearance = 'BoundingBox';
+    }
+    cc.color = '#0E5A5F';
+  } catch {
+    // Older Word builds may ignore appearance/color assignment.
+  }
+}
+
 async function loadCitationStateFromDocument() {
+  const settings = getDocumentSettings();
+  if (settings && typeof settings.get === 'function') {
+    try {
+      const raw = settings.get(CITATION_STATE_PROP_KEY);
+      if (typeof raw === 'string' && raw.length > 0) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.clusters)) {
+          state.clusters = parsed.clusters;
+          if (typeof parsed.style === 'string' && parsed.style) state.style = parsed.style;
+          if (typeof parsed.locale === 'string') {
+            state.locale = parsed.locale;
+            els.localeSelect.value = state.locale;
+          }
+          return;
+        }
+      }
+      const legacyIdsRaw = settings.get(CITED_PROP_KEY);
+      if (typeof legacyIdsRaw === 'string' && legacyIdsRaw.length > 0) {
+        const ids = JSON.parse(legacyIdsRaw);
+        if (Array.isArray(ids)) {
+          state.clusters = ids
+            .filter((id) => typeof id === 'string')
+            .map((id) => ({
+              id: makeClusterId(),
+              items: [{ item_id: id, locator: '', prefix: '', suppress_author: false }]
+            }));
+          return;
+        }
+      }
+    } catch {
+      // Fallback to legacy customProperties below
+    }
+  }
+
   if (!inWordHost()) return;
   try {
     await globalThis.Word.run(async (context) => {
@@ -728,23 +808,38 @@ async function loadCitationStateFromDocument() {
 
 async function persistCitationStateToDocument() {
   rebuildCitedIdsFromClusters();
+  const payload = JSON.stringify({
+    style: state.style,
+    locale: state.locale,
+    clusters: state.clusters
+  });
+  const citedPayload = JSON.stringify(state.citedIds);
+
+  // Primary: Office.context.document.settings (no 255-char OOXML customProperty limit)
+  const settings = getDocumentSettings();
+  if (settings && typeof settings.set === 'function') {
+    try {
+      settings.set(CITATION_STATE_PROP_KEY, payload);
+      settings.set(CITED_PROP_KEY, citedPayload);
+      await saveDocumentSettingsAsync(settings);
+    } catch {
+      // continue to best-effort legacy mirror when short enough
+    }
+  }
+
+  // Secondary legacy mirror only when <= 240 chars (Word customProperties cap is 255)
   if (!inWordHost()) return;
-  try {
-    await globalThis.Word.run(async (context) => {
-      const props = context.document.properties.customProperties;
-      props.add(
-        CITATION_STATE_PROP_KEY,
-        JSON.stringify({
-          style: state.style,
-          locale: state.locale,
-          clusters: state.clusters
-        })
-      );
-      props.add(CITED_PROP_KEY, JSON.stringify(state.citedIds));
-      await context.sync();
-    });
-  } catch {
-    // ignore when document property API is unavailable
+  if (payload.length <= 240 && citedPayload.length <= 240) {
+    try {
+      await globalThis.Word.run(async (context) => {
+        const props = context.document.properties.customProperties;
+        props.add(CITATION_STATE_PROP_KEY, payload);
+        props.add(CITED_PROP_KEY, citedPayload);
+        await context.sync();
+      });
+    } catch {
+      // Never fail citation flow if legacy customProperties is restricted
+    }
   }
 }
 
@@ -1013,7 +1108,7 @@ async function inspectActiveCiteControl() {
     await globalThis.Word.run(async (context) => {
       const sel = context.document.getSelection();
       const parent = sel.parentContentControlOrNullObject;
-      parent.load(['isNullObject', 'tag', 'text']);
+      parent.load('tag,text');
       await context.sync();
       if (
         !parent.isNullObject &&
@@ -1057,6 +1152,15 @@ async function handleDocumentSelectionChanged() {
       renderResults();
       renderSelectedTray();
       syncInsertButtonState();
+      if (state.selectedIds.length > 0 && els.resultsList) {
+        const firstId = state.selectedIds[0];
+        const matchEl = Array.from(els.resultsList.children).find(
+          (el) => el.dataset && el.dataset.itemId === firstId
+        );
+        if (matchEl && typeof matchEl.scrollIntoView === 'function') {
+          matchEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
       return;
     }
   }
@@ -1141,11 +1245,21 @@ async function syncClustersWithDocumentOrder(removedClusterIds = []) {
 }
 
 function moveCursorOutsideAfter(cc) {
-  const after = cc.insertText(' ', globalThis.Word.InsertLocation.after);
-  if (typeof globalThis.Word.SelectionMode !== 'undefined') {
-    after.select(globalThis.Word.SelectionMode.end);
-  } else {
-    after.select('End');
+  try {
+    if (
+      typeof cc.getRange === 'function' &&
+      typeof globalThis.Word.RangeLocation !== 'undefined'
+    ) {
+      const afterRange = cc.getRange(globalThis.Word.RangeLocation.after);
+      const spaceRange = afterRange.insertText(' ', globalThis.Word.InsertLocation.end);
+      if (typeof globalThis.Word.SelectionMode !== 'undefined') {
+        spaceRange.select(globalThis.Word.SelectionMode.end);
+      } else {
+        spaceRange.select('End');
+      }
+    }
+  } catch {
+    // Cursor movement is best-effort and must never fail citation insertion.
   }
 }
 
@@ -1213,17 +1327,22 @@ async function syncWordDocumentControls(
         if (matchedPrefix) {
           const trailing = rawText.slice(matchedPrefix.length);
           parentCc.insertText(expected, globalThis.Word.InsertLocation.replace);
-          const anchor = parentCc.insertText(trailing || ' ', globalThis.Word.InsertLocation.after);
-          const newRange =
+          const afterRange =
+            typeof parentCc.getRange === 'function' &&
             typeof globalThis.Word.RangeLocation !== 'undefined'
+              ? parentCc.getRange(globalThis.Word.RangeLocation.after)
+              : null;
+          const anchor = afterRange
+            ? afterRange.insertText(trailing || ' ', globalThis.Word.InsertLocation.end)
+            : null;
+          const newRange = anchor
+            ? typeof globalThis.Word.RangeLocation !== 'undefined'
               ? anchor.getRange(globalThis.Word.RangeLocation.end)
-              : anchor;
+              : anchor
+            : context.document.getSelection();
           const newCc = newRange.insertContentControl();
           newCc.tag = `${CITE_TAG_PREFIX}${newClusterId}`;
-          newCc.title = 'Sitasia Citation';
-          if (typeof globalThis.Word.ContentControlAppearance !== 'undefined') {
-            newCc.appearance = globalThis.Word.ContentControlAppearance.hidden;
-          }
+          applyCitationControlBox(newCc);
           newCc.insertText(newText, globalThis.Word.InsertLocation.replace);
           moveCursorOutsideAfter(newCc);
           byTag.set(newCc.tag, newCc);
@@ -1247,15 +1366,13 @@ async function syncWordDocumentControls(
         const range = context.document.getSelection();
         const cc = range.insertContentControl();
         cc.tag = tag;
-        cc.title = 'Sitasia Citation';
-        if (typeof globalThis.Word.ContentControlAppearance !== 'undefined') {
-          cc.appearance = globalThis.Word.ContentControlAppearance.hidden;
-        }
+        applyCitationControlBox(cc);
         cc.insertText(text, globalThis.Word.InsertLocation.replace);
         moveCursorOutsideAfter(cc);
         insertedText = text;
       } else if (byTag.has(tag)) {
         const cc = byTag.get(tag);
+        applyCitationControlBox(cc);
         if (cluster.id === newClusterId) {
           insertedText = text;
         } else {
@@ -1320,6 +1437,15 @@ async function handleInsertCitation() {
         suppress_author: Boolean(meta.suppress_author)
       };
     });
+
+    if (inWordHost() && state.clusters.length > 0) {
+      try {
+        const synced = await syncClustersWithDocumentOrder([]);
+        state.clusters = synced.clusters;
+      } catch {
+        // Proceed with existing clusters if document scan fails
+      }
+    }
 
     const activeInfo = await inspectActiveCiteControl();
     const treatAsNew = state.forceNewCitation;

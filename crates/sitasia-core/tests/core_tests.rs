@@ -1997,3 +1997,157 @@ fn bibtex_mendeley_empty_and_missing_keys_import_cleanly() {
         assert!(!key.starts_with("__sitasia_empty_key_"));
     }
 }
+
+#[test]
+fn parse_bibtex_recovers_from_unclosed_brace_and_eof() {
+    let raw = r#"
+@article{first2023,
+  title = {Healthy First Paper},
+  author = {Alice Smith},
+  journal = {Journal A},
+  year = {2023}
+}
+@article{broken2024,
+  title = {Mendeley Paper With Unclosed Brace},
+  author = {Bob Jones and Carol Lee},
+  abstract = {Formula {x = \frac{1}{2} without closing brace in abstract},
+  journal = {Journal B},
+  year = {2024},
+  doi = {10.1000/broken2024}
+}
+@inproceedings{truncated2025,
+  title = {Paper Truncated At EOF},
+  author = {Dan Tan},
+  booktitle = {Conf C},
+  year = {2025}
+"#;
+    let parsed = parse_bibtex(raw).expect("must recover from unclosed brace and EOF truncation");
+    assert_eq!(parsed.len(), 3, "all 3 entries should be recovered");
+    assert_eq!(parsed[0].title, "Healthy First Paper");
+    assert_eq!(parsed[1].doi.as_deref(), Some("10.1000/broken2024"));
+    assert_eq!(parsed[2].title, "Paper Truncated At EOF");
+}
+
+#[test]
+fn parse_bibtex_handles_large_mendeley_batch_with_corrupted_entries() {
+    let mut raw = String::new();
+    for i in 0..250 {
+        if i == 42 {
+            raw.push_str(&format!(
+                "@article{{key{i},\n  title = {{Paper {i} With Stray {{ Brace}},\n  author = {{Author, Test}},\n  year = {{2024}},\n  abstract = {{Unclosed {{brace here}}\n}}\n"
+            ));
+        } else if i == 150 {
+            raw.push_str(&format!(
+                "@article{{,\n  title = {{Empty Key Paper {i}}},\n  author = {{Author, Test}},\n  year = {{2023}}\n}}\n"
+            ));
+        } else if i == 249 {
+            raw.push_str(&format!(
+                "@inproceedings{{dup_key,\n  title = {{Final Truncated Paper {i}}},\n  author = {{Author, Test}},\n  booktitle = {{Conf X}},\n  year = {{2025}}\n"
+            ));
+        } else {
+            let key = if i % 25 == 0 {
+                "dup_key".to_string()
+            } else {
+                format!("key{i}")
+            };
+            raw.push_str(&format!(
+                "@article{{{key},\n  title = {{Valid Paper {i}}},\n  author = {{Doe, Jane}},\n  journal = {{Journal Test}},\n  year = {{{}}}\n}}\n",
+                2000 + (i % 25)
+            ));
+        }
+    }
+    let parsed = parse_bibtex(&raw).expect("250-entry corrupted Mendeley batch must parse");
+    assert_eq!(parsed.len(), 250, "expected all 250 entries to be recovered");
+    let keys: std::collections::HashSet<String> = parsed
+        .iter()
+        .map(|d| d.citation_key.clone().expect("citation key"))
+        .collect();
+    assert_eq!(keys.len(), 250, "all 250 citation keys must be unique");
+}
+
+#[test]
+fn extract_ojs_pdf_url_handles_meta_tags_and_download_links() {
+    use sitasia_core::lookup::open_access::extract_ojs_pdf_url_from_html;
+
+    let meta_html = r#"<html><head>
+        <meta name="citation_pdf_url" content="https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/pdf" />
+    </head><body></body></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            meta_html,
+            "https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/view/1541"
+        )
+        .as_deref(),
+        Some("https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/pdf")
+    );
+
+    let rev_meta_html = r#"<html><head>
+        <meta content='/index.php/JTI/article/download/99/45?inline=0&amp;v=1' name='citation_pdf_url'>
+    </head></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            rev_meta_html,
+            "https://ojs.kampus.ac.id/index.php/JTI/article/view/99"
+        )
+        .as_deref(),
+        Some("https://ojs.kampus.ac.id/index.php/JTI/article/download/99/45?inline=0&v=1")
+    );
+
+    let anchor_html = r#"<html><body>
+        <a class="obj_galley_link pdf" href="/index.php/ILKOM/article/download/1541/888">PDF</a>
+    </body></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            anchor_html,
+            "https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/view/1541"
+        )
+        .as_deref(),
+        Some("https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/888")
+    );
+
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            "<html><body><p>No PDF here</p></body></html>",
+            "https://example.com"
+        ),
+        None
+    );
+}
+
+#[test]
+fn citation_graph_builds_inter_node_edges_and_clusters() {
+    use sitasia_core::lookup::citation_graph::build_enriched_citation_graph;
+    use std::collections::HashMap;
+
+    let make_work = |id: &str, title: &str, author: &str, topic: &str, rel: &str| {
+        let val = serde_json::json!({
+            "id": format!("https://openalex.org/{id}"),
+            "display_name": title,
+            "publication_year": 2022,
+            "cited_by_count": 100,
+            "authorships": [{ "author": { "display_name": author } }],
+            "primary_topic": { "display_name": topic }
+        });
+        parse_openalex_work_summary(&val, rel).expect("parse work")
+    };
+
+    let seed = make_work("W1", "Seed Paper", "Alice Smith", "Transformers", "seed");
+    let r1 = make_work("W2", "Ref One", "Bob Jones", "Transformers", "reference");
+    let c1 = make_work("W3", "Citing One", "Bob Jones", "Vision", "cited_by");
+    let c2 = make_work("W4", "Citing Two", "Carol Lee", "Vision", "cited_by");
+
+    let mut ref_map = HashMap::new();
+    // Both W3 and W4 share references W90 and W91 -> co_cited edge!
+    // W3 directly cites W2 -> inter-node cites edge!
+    ref_map.insert("W3".to_string(), vec!["W2".to_string(), "W90".to_string(), "W91".to_string()]);
+    ref_map.insert("W4".to_string(), vec!["W90".to_string(), "W91".to_string()]);
+
+    let graph = build_enriched_citation_graph(seed, vec![r1], vec![c1, c2], vec![], None, &ref_map);
+    assert_eq!(graph.nodes.len(), 4);
+    assert_eq!(graph.clusters.len(), 2);
+    assert!(graph.edges.iter().any(|e| e.source == "W3" && e.target == "W2" && e.kind == "cites"));
+    assert!(graph.edges.iter().any(|e| e.kind == "co_cited"));
+    assert!(graph.edges.iter().any(|e| e.kind == "shared_author"));
+    assert!(graph.edges.iter().any(|e| e.kind == "shared_topic"));
+    assert!(graph.nodes.iter().all(|n| n.degree >= 2));
+}

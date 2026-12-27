@@ -207,7 +207,7 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<CitationGraph>('fetch_citation_graph', {
       doi: input.doi || null,
       title: input.title || null,
-      max_per_group: input.max_per_group ?? 6
+      max_per_group: input.max_per_group ?? 14
     });
   }
 
@@ -319,6 +319,14 @@ export class TauriApiClient implements SitasiaApiClient {
   async fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array> {
     const data = await tauriInvoke<number[]>('read_attachment_bytes', { workspace_id: wid, id });
     return new Uint8Array(data);
+  }
+
+  saveAttachmentToDownloads(wid: string, id: string, fileName: string): Promise<string> {
+    return tauriInvoke<string>('save_attachment_to_downloads', {
+      workspace_id: wid,
+      id,
+      file_name: fileName
+    });
   }
 
   listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]> {
@@ -466,6 +474,10 @@ export class TauriApiClient implements SitasiaApiClient {
   // Desktop Automation & Sync
   getDesktopSettings(wid: string): Promise<DesktopSettingsSnapshot> {
     return tauriInvoke<DesktopSettingsSnapshot>('get_desktop_settings', { workspace_id: wid });
+  }
+
+  openExternalUrl(url: string): Promise<void> {
+    return tauriInvoke<void>('open_external_url', { url });
   }
 
   checkForUpdates(): Promise<UpdateInfo> {

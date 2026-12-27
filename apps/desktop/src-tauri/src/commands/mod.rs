@@ -19,7 +19,7 @@ use sitasia_core::models::{
 use sitasia_core::parsers::{render_obsidian_note_markdown, ReferenceFormat};
 use sitasia_core::plugins::{google_docs_bundle, GoogleDocsBundle};
 use sitasia_sync::{SyncReport, SyncStatus};
-use tauri::State;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 use crate::db::{
@@ -1016,7 +1016,7 @@ pub async fn fetch_citation_graph(
         .fetch_citation_graph(
             doi.as_deref(),
             title.as_deref(),
-            max_per_group.unwrap_or(6),
+            max_per_group.unwrap_or(14),
         )
         .await
         .map_err(|e| e.to_string())
@@ -1227,4 +1227,124 @@ pub async fn install_libreoffice_plugin(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn get_google_docs_bundle() -> Result<GoogleDocsBundle, String> {
     Ok(google_docs_bundle())
+}
+
+/// Strictly validate an external URL before handing it to the OS opener without a shell.
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL cannot be empty".to_string());
+    }
+    if trimmed.len() > 2048 {
+        return Err("URL exceeds maximum allowed length".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL contains invalid control characters".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    match parsed.scheme().to_ascii_lowercase().as_str() {
+        "http" | "https" | "mailto" => Ok(parsed.as_str().to_string()),
+        scheme => Err(format!("Unsupported URL scheme: {scheme}")),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    let clean = validate_external_url(&url)?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via macOS open: {e}"))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &clean])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via Windows handler: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via xdg-open: {e}"))?;
+    }
+    Ok(())
+}
+
+fn sanitize_download_filename(raw: &str) -> String {
+    let base = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("paper.pdf");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "paper.pdf".to_string()
+    } else if !trimmed.to_ascii_lowercase().ends_with(".pdf") {
+        format!("{trimmed}.pdf")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_attachment_to_downloads(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    file_name: Option<String>,
+) -> Result<String, String> {
+    let bytes = state
+        .db
+        .read_attachment_bytes(workspace_id, id)
+        .await
+        .map_err(String::from)?;
+
+    let downloads_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().desktop_dir())
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("Failed to resolve Downloads folder: {e}"))?;
+
+    std::fs::create_dir_all(&downloads_dir)
+        .map_err(|e| format!("Failed to access Downloads folder: {e}"))?;
+
+    let safe_name = sanitize_download_filename(file_name.as_deref().unwrap_or("paper.pdf"));
+    let mut target = downloads_dir.join(&safe_name);
+    if target.exists() {
+        let stem = std::path::Path::new(&safe_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("paper");
+        let ext = std::path::Path::new(&safe_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("pdf");
+        let mut idx = 2usize;
+        while target.exists() && idx < 1000 {
+            target = downloads_dir.join(format!("{stem} ({idx}).{ext}"));
+            idx += 1;
+        }
+    }
+
+    std::fs::write(&target, &bytes)
+        .map_err(|e| format!("Failed to write PDF to {}: {e}", target.display()))?;
+
+    Ok(target.to_string_lossy().to_string())
 }

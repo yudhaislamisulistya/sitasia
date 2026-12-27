@@ -144,6 +144,7 @@ export interface SitasiaApiClient {
   renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment>;
   deleteAttachment(wid: string, id: string): Promise<void>;
   fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array>;
+  saveAttachmentToDownloads?(wid: string, id: string, fileName: string): Promise<string>;
 
   // Annotations
   listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]>;
@@ -237,6 +238,7 @@ export interface SitasiaApiClient {
   removeWorkspaceMember?(wid: string, userId: string): Promise<void>;
 
   // Desktop Automation & Sync
+  openExternalUrl?(url: string): Promise<void>;
   getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
   checkForUpdates?(): Promise<UpdateInfo>;
   configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;

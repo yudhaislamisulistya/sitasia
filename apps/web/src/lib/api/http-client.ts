@@ -782,7 +782,7 @@ export class HttpApiClient implements SitasiaApiClient {
       // fall through to direct GitHub Releases check
     }
 
-    const currentVersion = '0.4.1';
+    const currentVersion = '0.5.0';
     const parseSemver = (raw: string): [number, number, number] | null => {
       const clean = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0] ?? '';
       const parts = clean.split('.').map((p) => Number.parseInt(p, 10));
@@ -832,6 +832,28 @@ export class HttpApiClient implements SitasiaApiClient {
       release_notes: body ? (body.length > 500 ? `${body.slice(0, 499)}…` : body) : undefined,
       published_at: typeof release.published_at === 'string' ? release.published_at : undefined
     };
+  }
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  async saveAttachmentToDownloads(wid: string, id: string, fileName: string): Promise<string> {
+    const bytes = await this.fetchAttachmentBytes(wid, id);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || 'paper.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return fileName || 'paper.pdf';
   }
 
   getWordManifestDownloadUrl(origin?: string | null): string {

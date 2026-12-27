@@ -1,7 +1,7 @@
 {
   "name": "@sitasia/web",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "description": "Shared Svelte 5 frontend for Sitasia Web & Tauri Desktop",
   "scripts": {
