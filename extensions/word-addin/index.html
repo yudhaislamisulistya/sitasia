@@ -4,20 +4,30 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sitasia Cite — Microsoft Word</title>
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
     <link rel="stylesheet" href="./taskpane.css" />
   </head>
   <body>
     <header class="header">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">S</span>
+        <span class="brand-logo" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="28" height="28">
+            <path d="M 88 20 H 48 C 31.4 20 18 33.4 18 50 C 18 66.6 31.4 80 48 80 H 59 V 59 H 48 C 43 59 39 55 39 50 C 39 45 43 41 48 41 H 88 C 93.8 41 98.5 36.3 98.5 30.5 C 98.5 24.7 93.8 20 88 20 Z" fill="#0E5A5F"/>
+            <path d="M 40 108 H 80 C 96.6 108 110 94.6 110 78 C 110 61.4 96.6 48 80 48 H 69 V 69 H 80 C 85 69 89 73 89 78 C 89 83 85 87 80 87 H 40 C 34.2 87 29.5 91.7 29.5 97.5 C 29.5 103.3 34.2 108 40 108 Z" fill="#D94E28"/>
+            <circle cx="107" cy="30.5" r="8.5" fill="#F2B705"/>
+          </svg>
+        </span>
         <div>
           <h1>Sitasia Cite</h1>
-          <p id="bridge-status" class="status status-checking">Connecting…</p>
+          <p id="bridge-status" class="status status-checking">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="bridge-status-text">Connecting…</span>
+          </p>
         </div>
       </div>
       <button id="toggle-settings" type="button" class="icon-btn" title="Connection settings">
-        Settings
+        Connection
       </button>
     </header>
 
@@ -50,12 +60,6 @@
               placeholder="sit_..."
             />
           </div>
-          <div class="field">
-            <label class="label" for="workspace-select">Workspace</label>
-            <select id="workspace-select">
-              <option value="">Connect to load workspaces…</option>
-            </select>
-          </div>
         </div>
 
         <button id="save-bridge-url" type="button" class="btn btn-secondary btn-block">
@@ -64,61 +68,181 @@
       </div>
     </section>
 
+    <nav class="tabs" role="tablist" aria-label="Sitasia Add-in views">
+      <button
+        id="tab-btn-refs"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="tab-refs"
+        class="tab-btn active"
+      >
+        References
+      </button>
+      <button
+        id="tab-btn-citation-settings"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tab-citation-settings"
+        class="tab-btn"
+      >
+        Citation Settings
+      </button>
+    </nav>
+
     <main class="main">
-      <div class="field">
-        <label class="label" for="style-select">Citation Style</label>
-        <select id="style-select">
-          <option value="apa">APA 7th Edition</option>
-          <option value="ieee">IEEE</option>
-          <option value="vancouver">Vancouver (NLM)</option>
-          <option value="chicago">Chicago Author-Date</option>
-          <option value="harvard">Harvard</option>
-          <option value="mla">MLA</option>
-          <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
-          <option value="indonesia-ieee">Indonesia IEEE (Numeric)</option>
-        </select>
+      <div id="feedback" class="feedback hidden" role="status" aria-live="polite"></div>
+
+      <!-- TAB 1: References -->
+      <div id="tab-refs" role="tabpanel" aria-labelledby="tab-btn-refs" class="tab-panel stack-lg">
+        <div class="filter-grid">
+          <div class="field">
+            <label class="label label-row" for="scope-workspace-select">
+              <span>Library / Group</span>
+              <span id="workspace-spinner" class="inline-spinner hidden" aria-hidden="true"></span>
+            </label>
+            <select id="scope-workspace-select">
+              <option value="">All References</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="label label-row" for="scope-collection-select">
+              <span>Collection</span>
+              <span id="collection-spinner" class="inline-spinner hidden" aria-hidden="true"></span>
+            </label>
+            <select id="scope-collection-select">
+              <option value="">All Collections</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="active-style-pill">
+          <span class="active-style-label">Style:</span>
+          <span id="active-style-badge" class="active-style-name">APA 7th Edition</span>
+          <button id="jump-style-settings" type="button" class="link-btn">Change</button>
+        </div>
+
+        <form id="search-form" class="search-row">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Search title, author, DOI…"
+            autocomplete="off"
+          />
+          <button id="search-submit-btn" type="submit" class="btn btn-primary">Search</button>
+        </form>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>Library Matches (<span id="results-count">0</span>)</h2>
+            <button id="refresh-btn" type="button" class="link-btn">Reconnect</button>
+          </div>
+          <ul id="results-list" class="list" aria-live="polite">
+            <li class="empty">Connecting to your Sitasia library…</li>
+          </ul>
+        </section>
+
+        <section id="selected-tray" class="section tray hidden" aria-label="Selected papers to cite">
+          <div class="section-head">
+            <h2>Selected to Cite (<span id="selected-count">0</span>)</h2>
+            <button id="clear-selected-btn" type="button" class="link-btn">Clear</button>
+          </div>
+          <ul id="selected-list" class="list list-compact"></ul>
+        </section>
+
+        <div class="actions">
+          <button id="insert-citation-btn" type="button" class="btn btn-primary btn-block" disabled>
+            Insert Citation
+          </button>
+        </div>
+
+        <section class="section">
+          <div class="section-head">
+            <h2>Cited in Document (<span id="cited-count">0</span>)</h2>
+            <div class="head-actions">
+              <button id="refresh-cites-btn" type="button" class="link-btn" disabled>
+                Refresh
+              </button>
+              <button id="clear-cited-btn" type="button" class="link-btn">Clear</button>
+            </div>
+          </div>
+          <ul id="cited-list" class="list list-compact">
+            <li class="empty">No citations inserted yet.</li>
+          </ul>
+          <button id="insert-bib-btn" type="button" class="btn btn-secondary btn-block" disabled>
+            Insert / Update Bibliography
+          </button>
+        </section>
       </div>
 
-      <form id="search-form" class="search-row">
-        <input
-          id="search-input"
-          type="search"
-          placeholder="Search title, author, DOI…"
-          autocomplete="off"
-        />
-        <button type="submit" class="btn btn-primary">Search</button>
-      </form>
-
-      <div id="feedback" class="feedback hidden" role="status"></div>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Library Matches</h2>
-          <button id="refresh-btn" type="button" class="link-btn">Reconnect</button>
+      <!-- TAB 2: Citation Settings -->
+      <div
+        id="tab-citation-settings"
+        role="tabpanel"
+        aria-labelledby="tab-btn-citation-settings"
+        class="tab-panel stack-lg hidden"
+      >
+        <div class="field">
+          <label class="label label-row" for="style-search-input">
+            <span>Search Citation Style</span>
+            <span id="styles-count" class="muted-count">8 styles</span>
+          </label>
+          <input
+            id="style-search-input"
+            type="search"
+            placeholder="Filter APA, IEEE, ACM, Nature, Springer, SINTA…"
+            autocomplete="off"
+          />
         </div>
-        <ul id="results-list" class="list">
-          <li class="empty">Type a query or press Search to browse your Sitasia library.</li>
-        </ul>
-      </section>
 
-      <div class="actions">
-        <button id="insert-citation-btn" type="button" class="btn btn-primary btn-block" disabled>
-          Insert Citation
+        <div class="field">
+          <label class="label" for="style-select">Citation Style</label>
+          <select id="style-select" size="6" class="style-listbox">
+            <option value="apa">APA 7th Edition</option>
+            <option value="ieee">IEEE</option>
+            <option value="vancouver">Vancouver (NLM)</option>
+            <option value="chicago">Chicago Author-Date (17th/18th ed.)</option>
+            <option value="harvard">Harvard (Cite Them Right)</option>
+            <option value="mla">MLA 9th Edition</option>
+            <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
+            <option value="indonesia-ieee">Indonesia IEEE (Numeric)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="label" for="locale-select">Citation Language / Locale</label>
+          <select id="locale-select">
+            <option value="">Auto (Style default)</option>
+            <option value="en-US">English (US) — en-US</option>
+            <option value="en-GB">English (UK) — en-GB</option>
+            <option value="id-ID">Bahasa Indonesia — id-ID</option>
+            <option value="de-DE">Deutsch — de-DE</option>
+            <option value="fr-FR">Français — fr-FR</option>
+            <option value="es-ES">Español — es-ES</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="label" for="bib-heading-input">Bibliography Heading</label>
+          <input
+            id="bib-heading-input"
+            type="text"
+            value="References"
+            placeholder="References / Daftar Pustaka"
+          />
+        </div>
+
+        <label class="checkbox-row" for="auto-update-cites">
+          <input id="auto-update-cites" type="checkbox" checked />
+          <span>Auto-update existing citations when style changes</span>
+        </label>
+
+        <button id="apply-style-btn" type="button" class="btn btn-primary btn-block">
+          Apply &amp; Update Document Citations
         </button>
       </div>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Cited in Document (<span id="cited-count">0</span>)</h2>
-          <button id="clear-cited-btn" type="button" class="link-btn">Clear</button>
-        </div>
-        <ul id="cited-list" class="list list-compact">
-          <li class="empty">No citations inserted yet.</li>
-        </ul>
-        <button id="insert-bib-btn" type="button" class="btn btn-secondary btn-block" disabled>
-          Insert / Update Bibliography
-        </button>
-      </section>
     </main>
 
     <script type="module" src="./taskpane.js"></script>

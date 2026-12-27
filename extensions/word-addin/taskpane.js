@@ -3,8 +3,15 @@ const BRIDGE_STORAGE_KEY = 'sitasia.word.bridgeUrl';
 const SERVER_STORAGE_KEY = 'sitasia.word.serverUrl';
 const API_KEY_STORAGE_KEY = 'sitasia.word.apiKey';
 const WORKSPACE_STORAGE_KEY = 'sitasia.word.workspaceId';
+const COLLECTION_STORAGE_KEY = 'sitasia.word.collectionId';
 const STYLE_STORAGE_KEY = 'sitasia.word.style';
+const LOCALE_STORAGE_KEY = 'sitasia.word.locale';
+const BIB_HEADING_STORAGE_KEY = 'sitasia.word.bibHeading';
+const AUTO_UPDATE_STORAGE_KEY = 'sitasia.word.autoUpdate';
 const CITED_PROP_KEY = 'SitasiaCitedIds';
+const CITATION_STATE_PROP_KEY = 'SitasiaCitationState';
+const BIB_CONTROL_TAG = 'sitasia-bibliography';
+const CITE_TAG_PREFIX = 'sitasia-cite:';
 const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:23119';
 
 function detectDefaults() {
@@ -45,13 +52,23 @@ const state = {
   serverUrl: defaults.serverUrl,
   apiKey: '',
   workspaceId: '',
+  collectionId: '',
   workspaces: [],
+  collections: [],
+  styles: [],
   style: 'apa',
+  styleFilter: '',
+  locale: '',
+  bibHeading: 'References',
+  autoUpdateCites: true,
   results: [],
-  selectedId: null,
+  selectedIds: [],
+  selectedMeta: new Map(),
+  clusters: [],
   citedIds: [],
   citedItems: new Map(),
-  connected: false
+  connected: false,
+  loadingResults: false
 };
 
 const els = {};
@@ -113,6 +130,10 @@ function getEl(id) {
   return document.getElementById(id);
 }
 
+function makeClusterId() {
+  return `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function formatAuthors(authors) {
   if (!Array.isArray(authors) || authors.length === 0) return 'Unknown author';
   const last = (a) => a.family || a.literal || a.given || 'Unknown';
@@ -127,12 +148,47 @@ function setFeedback(message, isError = false) {
   els.feedback.classList.toggle('hidden', !message);
 }
 
-function setStatus(label, online) {
-  state.connected = online;
-  els.status.textContent = label;
-  els.status.classList.toggle('status-online', online);
-  els.status.classList.toggle('status-offline', !online);
-  els.status.classList.remove('status-checking');
+function setStatus(label, statusKind) {
+  state.connected = statusKind === 'online';
+  els.statusText.textContent = label;
+  els.status.classList.toggle('status-online', statusKind === 'online');
+  els.status.classList.toggle('status-offline', statusKind === 'offline');
+  els.status.classList.toggle('status-checking', statusKind === 'checking');
+}
+
+function setButtonLoading(btn, loading, loadingLabel) {
+  if (!btn) return;
+  if (loading) {
+    if (!btn.dataset.origLabel) {
+      btn.dataset.origLabel = btn.textContent.trim();
+    }
+    btn.disabled = true;
+    btn.innerHTML = '';
+    const spinner = document.createElement('span');
+    spinner.className = 'btn-spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    const txt = document.createElement('span');
+    txt.textContent = loadingLabel || btn.dataset.origLabel;
+    btn.appendChild(spinner);
+    btn.appendChild(txt);
+  } else {
+    if (btn.dataset.origLabel) {
+      btn.textContent = btn.dataset.origLabel;
+      delete btn.dataset.origLabel;
+    }
+    btn.disabled = false;
+  }
+}
+
+function switchTab(tab) {
+  const isRefs = tab === 'refs';
+  els.tabBtnRefs.classList.toggle('active', isRefs);
+  els.tabBtnRefs.setAttribute('aria-selected', String(isRefs));
+  els.tabRefs.classList.toggle('hidden', !isRefs);
+
+  els.tabBtnCiteSettings.classList.toggle('active', !isRefs);
+  els.tabBtnCiteSettings.setAttribute('aria-selected', String(!isRefs));
+  els.tabCiteSettings.classList.toggle('hidden', isRefs);
 }
 
 function syncSettingsVisibility() {
@@ -141,28 +197,10 @@ function syncSettingsVisibility() {
   els.serverSettings.classList.toggle('hidden', !isServer);
 }
 
-function renderWorkspaceSelect() {
-  els.workspaceSelect.innerHTML = '';
-  if (state.workspaces.length === 0) {
-    const opt = document.createElement('option');
-    opt.value = '';
-    opt.textContent = 'Connect to load workspaces…';
-    els.workspaceSelect.appendChild(opt);
-    return;
-  }
-  for (const ws of state.workspaces) {
-    const opt = document.createElement('option');
-    opt.value = ws.id;
-    opt.textContent = ws.name;
-    els.workspaceSelect.appendChild(opt);
-  }
-  if (state.workspaces.some((w) => w.id === state.workspaceId)) {
-    els.workspaceSelect.value = state.workspaceId;
-  } else {
-    state.workspaceId = state.workspaces[0].id;
-    els.workspaceSelect.value = state.workspaceId;
-    writePref(WORKSPACE_STORAGE_KEY, state.workspaceId);
-  }
+function activeBaseUrl() {
+  return state.mode === 'server'
+    ? state.serverUrl.trim() || defaults.serverUrl || ''
+    : state.bridgeUrl.trim() || DEFAULT_BRIDGE_URL;
 }
 
 async function apiFetch(baseUrl, path, options = {}, apiKey = '') {
@@ -184,22 +222,351 @@ async function apiFetch(baseUrl, path, options = {}, apiKey = '') {
   return res.json();
 }
 
-function activeBaseUrl() {
-  return state.mode === 'server'
-    ? state.serverUrl.trim() || defaults.serverUrl || ''
-    : state.bridgeUrl.trim() || DEFAULT_BRIDGE_URL;
-}
-
-function bridgeFetch(path, options = {}) {
-  return apiFetch(activeBaseUrl(), path, options);
-}
-
-function serverFetch(path, options = {}) {
+function activeFetch(path, options = {}) {
   const base = activeBaseUrl();
   if (!base) {
-    throw new Error('Set your Sitasia Server URL in Settings.');
+    throw new Error('Set your Sitasia Server URL in Connection settings.');
   }
-  return apiFetch(base, path, options, state.apiKey);
+  return apiFetch(base, path, options, state.mode === 'server' ? state.apiKey : '');
+}
+
+function buildFlattenedCollections(collections) {
+  const byParent = new Map();
+  for (const col of collections) {
+    const pid = col.parent_id || '';
+    if (!byParent.has(pid)) byParent.set(pid, []);
+    byParent.get(pid).push(col);
+  }
+  const out = [];
+  function walk(parentId, depth) {
+    const children = (byParent.get(parentId) || []).sort((a, b) =>
+      (a.name || '').localeCompare(b.name || '')
+    );
+    for (const c of children) {
+      out.push({ ...c, depth });
+      walk(c.id, depth + 1);
+    }
+  }
+  walk('', 0);
+  // Append any orphans whose parent wasn't returned
+  const seen = new Set(out.map((c) => c.id));
+  for (const col of collections) {
+    if (!seen.has(col.id)) out.push({ ...col, depth: 0 });
+  }
+  return out;
+}
+
+function renderWorkspaceSelect() {
+  els.scopeWorkspaceSelect.innerHTML = '';
+  if (state.workspaces.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'All References';
+    els.scopeWorkspaceSelect.appendChild(opt);
+    return;
+  }
+
+  for (const ws of state.workspaces) {
+    const opt = document.createElement('option');
+    opt.value = ws.id;
+    const prefix = ws.type === 'group' ? '[Group] ' : '';
+    opt.textContent = `${prefix}${ws.name || 'All References'}`;
+    els.scopeWorkspaceSelect.appendChild(opt);
+  }
+
+  if (state.workspaces.some((w) => w.id === state.workspaceId)) {
+    els.scopeWorkspaceSelect.value = state.workspaceId;
+  } else {
+    state.workspaceId = state.workspaces[0].id;
+    els.scopeWorkspaceSelect.value = state.workspaceId;
+    writePref(WORKSPACE_STORAGE_KEY, state.workspaceId);
+  }
+}
+
+function renderCollectionSelect() {
+  els.scopeCollectionSelect.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = 'All Collections';
+  els.scopeCollectionSelect.appendChild(allOpt);
+
+  const flat = buildFlattenedCollections(state.collections);
+  for (const col of flat) {
+    const opt = document.createElement('option');
+    opt.value = col.id;
+    const indent = col.depth > 0 ? `${'  '.repeat(col.depth)}↳ ` : '';
+    opt.textContent = `${indent}${col.name}`;
+    els.scopeCollectionSelect.appendChild(opt);
+  }
+
+  if (state.collectionId && state.collections.some((c) => c.id === state.collectionId)) {
+    els.scopeCollectionSelect.value = state.collectionId;
+  } else {
+    state.collectionId = '';
+    els.scopeCollectionSelect.value = '';
+  }
+}
+
+function updateActiveStyleBadge() {
+  const found = state.styles.find((s) => s.id === state.style);
+  els.activeStyleBadge.textContent = found ? found.name : state.style;
+}
+
+function renderStylesDropdown() {
+  const all = state.styles;
+  const q = state.styleFilter.trim().toLowerCase();
+  const filtered = q
+    ? all.filter(
+        (s) =>
+          (s.name || '').toLowerCase().includes(q) ||
+          (s.id || '').toLowerCase().includes(q)
+      )
+    : all;
+
+  els.stylesCount.textContent = q
+    ? `${filtered.length} / ${all.length} styles`
+    : `${all.length} styles`;
+
+  els.styleSelect.innerHTML = '';
+  if (filtered.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.disabled = true;
+    opt.textContent = 'No matching styles';
+    els.styleSelect.appendChild(opt);
+    return;
+  }
+  for (const s of filtered) {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = s.custom ? `${s.name} (Custom CSL)` : s.name;
+    els.styleSelect.appendChild(opt);
+  }
+  if (filtered.some((s) => s.id === state.style)) {
+    els.styleSelect.value = state.style;
+  }
+  updateActiveStyleBadge();
+}
+
+function renderLoadingSkeletons(count = 5) {
+  els.resultsList.innerHTML = '';
+  for (let i = 0; i < count; i += 1) {
+    const li = document.createElement('li');
+    li.className = 'skeleton-item';
+    li.setAttribute('aria-hidden', 'true');
+    const l1 = document.createElement('div');
+    l1.className = 'skeleton-line skeleton-w-85';
+    const l2 = document.createElement('div');
+    l2.className = 'skeleton-line skeleton-w-55';
+    li.appendChild(l1);
+    li.appendChild(l2);
+    els.resultsList.appendChild(li);
+  }
+}
+
+function syncInsertButtonState() {
+  const count = state.selectedIds.length;
+  els.insertCitationBtn.disabled = count === 0;
+  els.insertCitationBtn.textContent =
+    count > 1 ? `Insert Citation (${count} papers)` : count === 1 ? 'Insert Citation (1 paper)' : 'Insert Citation';
+}
+
+function toggleSelectItem(item) {
+  const id = item.id;
+  if (!id) return;
+  const idx = state.selectedIds.indexOf(id);
+  if (idx >= 0) {
+    state.selectedIds = state.selectedIds.filter((x) => x !== id);
+  } else {
+    state.selectedIds = [...state.selectedIds, id];
+    if (!state.selectedMeta.has(id)) {
+      state.selectedMeta.set(id, { locator: '', prefix: '', suppress_author: false });
+    }
+    state.citedItems.set(id, item);
+  }
+  renderResults();
+  renderSelectedTray();
+  syncInsertButtonState();
+}
+
+function renderSelectedTray() {
+  const count = state.selectedIds.length;
+  els.selectedCount.textContent = String(count);
+  els.selectedTray.classList.toggle('hidden', count === 0);
+  els.selectedList.innerHTML = '';
+
+  for (const id of state.selectedIds) {
+    const item = state.citedItems.get(id);
+    const meta = state.selectedMeta.get(id) || {
+      locator: '',
+      prefix: '',
+      suppress_author: false
+    };
+    const li = document.createElement('li');
+    li.className = 'staged-item';
+
+    const head = document.createElement('div');
+    head.className = 'staged-head';
+    const title = document.createElement('span');
+    title.className = 'item-title';
+    title.textContent = item ? item.title : id;
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'staged-remove';
+    removeBtn.setAttribute('aria-label', 'Remove from selection');
+    removeBtn.textContent = '×';
+    removeBtn.onclick = () => {
+      state.selectedIds = state.selectedIds.filter((x) => x !== id);
+      renderResults();
+      renderSelectedTray();
+      syncInsertButtonState();
+    };
+    head.appendChild(title);
+    head.appendChild(removeBtn);
+
+    const opts = document.createElement('div');
+    opts.className = 'staged-opts';
+
+    const pageInput = document.createElement('input');
+    pageInput.type = 'text';
+    pageInput.placeholder = 'Page (e.g. 42)';
+    pageInput.value = meta.locator || '';
+    pageInput.oninput = () => {
+      const current = state.selectedMeta.get(id) || {};
+      state.selectedMeta.set(id, { ...current, locator: pageInput.value });
+    };
+
+    const prefixInput = document.createElement('input');
+    prefixInput.type = 'text';
+    prefixInput.placeholder = 'Prefix (e.g. see)';
+    prefixInput.value = meta.prefix || '';
+    prefixInput.oninput = () => {
+      const current = state.selectedMeta.get(id) || {};
+      state.selectedMeta.set(id, { ...current, prefix: prefixInput.value });
+    };
+
+    opts.appendChild(pageInput);
+    opts.appendChild(prefixInput);
+
+    const suppressLabel = document.createElement('label');
+    suppressLabel.className = 'checkbox-row';
+    const suppressCheck = document.createElement('input');
+    suppressCheck.type = 'checkbox';
+    suppressCheck.checked = Boolean(meta.suppress_author);
+    suppressCheck.onchange = () => {
+      const current = state.selectedMeta.get(id) || {};
+      state.selectedMeta.set(id, { ...current, suppress_author: suppressCheck.checked });
+    };
+    const suppressSpan = document.createElement('span');
+    suppressSpan.textContent = 'Suppress author';
+    suppressLabel.appendChild(suppressCheck);
+    suppressLabel.appendChild(suppressSpan);
+
+    li.appendChild(head);
+    li.appendChild(opts);
+    li.appendChild(suppressLabel);
+    els.selectedList.appendChild(li);
+  }
+}
+
+function renderResults() {
+  els.resultsCount.textContent = String(state.results.length);
+  els.resultsList.innerHTML = '';
+  if (state.results.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'No matching references found.';
+    els.resultsList.appendChild(li);
+    syncInsertButtonState();
+    return;
+  }
+
+  const selectedSet = new Set(state.selectedIds);
+  for (const hit of state.results) {
+    const item = hit.item || hit;
+    const isChecked = selectedSet.has(item.id);
+
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    label.className = `item item-row${isChecked ? ' selected' : ''}`;
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'item-check';
+    checkbox.checked = isChecked;
+    checkbox.onchange = () => toggleSelectItem(item);
+
+    const body = document.createElement('div');
+    body.className = 'item-body';
+
+    const title = document.createElement('span');
+    title.className = 'item-title';
+    title.textContent = item.title || 'Untitled';
+
+    const meta = document.createElement('span');
+    meta.className = 'item-meta';
+    const year = item.year ? ` (${item.year})` : '';
+    const venue = item.venue ? ` · ${item.venue}` : '';
+    meta.textContent = `${formatAuthors(item.authors)}${year}${venue}`;
+
+    body.appendChild(title);
+    body.appendChild(meta);
+    label.appendChild(checkbox);
+    label.appendChild(body);
+    li.appendChild(label);
+    els.resultsList.appendChild(li);
+  }
+
+  syncInsertButtonState();
+}
+
+function rebuildCitedIdsFromClusters() {
+  const unique = [];
+  for (const cluster of state.clusters) {
+    for (const entry of cluster.items || []) {
+      if (entry.item_id && !unique.includes(entry.item_id)) {
+        unique.push(entry.item_id);
+      }
+    }
+  }
+  state.citedIds = unique;
+}
+
+function renderCited() {
+  rebuildCitedIdsFromClusters();
+  els.citedCount.textContent = String(state.citedIds.length);
+  els.insertBibBtn.disabled = state.citedIds.length === 0;
+  els.refreshCitesBtn.disabled = state.clusters.length === 0;
+  els.citedList.innerHTML = '';
+
+  if (state.citedIds.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'No citations inserted yet.';
+    els.citedList.appendChild(li);
+    return;
+  }
+
+  state.citedIds.forEach((id, idx) => {
+    const cached = state.citedItems.get(id);
+    const li = document.createElement('li');
+    li.className = 'item';
+    const title = document.createElement('span');
+    title.className = 'item-title';
+    const badge = document.createElement('span');
+    badge.className = 'cluster-badge';
+    badge.textContent = `#${idx + 1}`;
+    title.appendChild(badge);
+    title.appendChild(document.createTextNode(cached ? cached.title : id));
+    const meta = document.createElement('span');
+    meta.className = 'item-meta';
+    meta.textContent = cached
+      ? `${formatAuthors(cached.authors)}${cached.year ? ` (${cached.year})` : ''}`
+      : 'Stored in document';
+    li.appendChild(title);
+    li.appendChild(meta);
+    els.citedList.appendChild(li);
+  });
 }
 
 async function loadSavedPrefs() {
@@ -215,29 +582,57 @@ async function loadSavedPrefs() {
   if (savedApiKey) state.apiKey = savedApiKey;
   const savedWorkspace = readPref(WORKSPACE_STORAGE_KEY);
   if (savedWorkspace) state.workspaceId = savedWorkspace;
+  const savedCollection = readPref(COLLECTION_STORAGE_KEY);
+  if (savedCollection) state.collectionId = savedCollection;
   const savedStyle = readPref(STYLE_STORAGE_KEY);
   if (savedStyle) state.style = savedStyle;
+  const savedLocale = readPref(LOCALE_STORAGE_KEY);
+  if (savedLocale !== null) state.locale = savedLocale;
+  const savedHeading = readPref(BIB_HEADING_STORAGE_KEY);
+  if (savedHeading) state.bibHeading = savedHeading;
+  const savedAutoUpdate = readPref(AUTO_UPDATE_STORAGE_KEY);
+  if (savedAutoUpdate === '0') state.autoUpdateCites = false;
 
   els.modeSelect.value = state.mode;
   els.bridgeUrlInput.value = state.bridgeUrl;
   els.serverUrlInput.value = state.serverUrl;
   els.serverApiKeyInput.value = state.apiKey;
-  els.styleSelect.value = state.style;
+  els.localeSelect.value = state.locale;
+  els.bibHeadingInput.value = state.bibHeading;
+  els.autoUpdateCites.checked = state.autoUpdateCites;
   syncSettingsVisibility();
 }
 
-async function loadCitedIdsFromDocument() {
+async function loadCitationStateFromDocument() {
   if (!inWordHost()) return;
   try {
     await globalThis.Word.run(async (context) => {
       const props = context.document.properties.customProperties;
-      const item = props.getItemOrNullObject(CITED_PROP_KEY);
-      item.load('value');
+      const stateProp = props.getItemOrNullObject(CITATION_STATE_PROP_KEY);
+      const legacyProp = props.getItemOrNullObject(CITED_PROP_KEY);
+      stateProp.load('value');
+      legacyProp.load('value');
       await context.sync();
-      if (!item.isNullObject && typeof item.value === 'string') {
-        const parsed = JSON.parse(item.value);
-        if (Array.isArray(parsed)) {
-          state.citedIds = parsed.filter((id) => typeof id === 'string');
+
+      if (!stateProp.isNullObject && typeof stateProp.value === 'string') {
+        const parsed = JSON.parse(stateProp.value);
+        if (parsed && Array.isArray(parsed.clusters)) {
+          state.clusters = parsed.clusters;
+          if (typeof parsed.style === 'string' && parsed.style) state.style = parsed.style;
+          if (typeof parsed.locale === 'string') state.locale = parsed.locale;
+          els.localeSelect.value = state.locale;
+          return;
+        }
+      }
+      if (!legacyProp.isNullObject && typeof legacyProp.value === 'string') {
+        const ids = JSON.parse(legacyProp.value);
+        if (Array.isArray(ids)) {
+          state.clusters = ids
+            .filter((id) => typeof id === 'string')
+            .map((id) => ({
+              id: makeClusterId(),
+              items: [{ item_id: id, locator: '', prefix: '', suppress_author: false }]
+            }));
         }
       }
     });
@@ -246,11 +641,20 @@ async function loadCitedIdsFromDocument() {
   }
 }
 
-async function persistCitedIdsToDocument() {
+async function persistCitationStateToDocument() {
+  rebuildCitedIdsFromClusters();
   if (!inWordHost()) return;
   try {
     await globalThis.Word.run(async (context) => {
       const props = context.document.properties.customProperties;
+      props.add(
+        CITATION_STATE_PROP_KEY,
+        JSON.stringify({
+          style: state.style,
+          locale: state.locale,
+          clusters: state.clusters
+        })
+      );
       props.add(CITED_PROP_KEY, JSON.stringify(state.citedIds));
       await context.sync();
     });
@@ -259,104 +663,37 @@ async function persistCitedIdsToDocument() {
   }
 }
 
-function renderStylesDropdown(styles) {
-  if (!Array.isArray(styles) || styles.length === 0) return;
-  const current = state.style;
-  els.styleSelect.innerHTML = '';
-  for (const s of styles) {
-    const opt = document.createElement('option');
-    opt.value = s.id;
-    opt.textContent = s.name;
-    els.styleSelect.appendChild(opt);
-  }
-  if (styles.some((s) => s.id === current)) {
-    els.styleSelect.value = current;
-  } else {
-    state.style = styles[0].id;
-    els.styleSelect.value = state.style;
-  }
-}
-
-function renderResults() {
-  els.resultsList.innerHTML = '';
-  if (state.results.length === 0) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No matching references found.';
-    els.resultsList.appendChild(li);
-    els.insertCitationBtn.disabled = true;
-    return;
-  }
-
-  for (const hit of state.results) {
-    const item = hit.item || hit;
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `item${state.selectedId === item.id ? ' selected' : ''}`;
-    btn.onclick = () => {
-      state.selectedId = item.id;
-      renderResults();
-    };
-
-    const title = document.createElement('span');
-    title.className = 'item-title';
-    title.textContent = item.title || 'Untitled';
-
-    const meta = document.createElement('span');
-    meta.className = 'item-meta';
-    const year = item.year ? ` (${item.year})` : '';
-    const venue = item.venue ? ` · ${item.venue}` : '';
-    meta.textContent = `${formatAuthors(item.authors)}${year}${venue}`;
-
-    btn.appendChild(title);
-    btn.appendChild(meta);
-    li.appendChild(btn);
-    els.resultsList.appendChild(li);
-  }
-
-  els.insertCitationBtn.disabled = !state.selectedId;
-}
-
-function renderCited() {
-  els.citedCount.textContent = String(state.citedIds.length);
-  els.insertBibBtn.disabled = state.citedIds.length === 0;
-  els.citedList.innerHTML = '';
-
-  if (state.citedIds.length === 0) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No citations inserted yet.';
-    els.citedList.appendChild(li);
-    return;
-  }
-
-  for (const id of state.citedIds) {
-    const cached = state.citedItems.get(id);
-    const li = document.createElement('li');
-    li.className = 'item';
-    const title = document.createElement('span');
-    title.className = 'item-title';
-    title.textContent = cached ? cached.title : id;
-    const meta = document.createElement('span');
-    meta.className = 'item-meta';
-    meta.textContent = cached
-      ? `${formatAuthors(cached.authors)}${cached.year ? ` (${cached.year})` : ''}`
-      : 'Stored in document';
-    li.appendChild(title);
-    li.appendChild(meta);
-    els.citedList.appendChild(li);
+async function loadCollectionsForWorkspace(wid) {
+  els.collectionSpinner.classList.remove('hidden');
+  try {
+    if (!wid) {
+      state.collections = [];
+      renderCollectionSelect();
+      return;
+    }
+    const cols =
+      state.mode === 'server'
+        ? await activeFetch(`/api/v1/workspaces/${encodeURIComponent(wid)}/collections`)
+        : await activeFetch(`/collections?workspace_id=${encodeURIComponent(wid)}`);
+    state.collections = Array.isArray(cols) ? cols : [];
+    renderCollectionSelect();
+  } catch {
+    state.collections = [];
+    renderCollectionSelect();
+  } finally {
+    els.collectionSpinner.classList.add('hidden');
   }
 }
 
 async function connectAndLoadStyles() {
   setFeedback('');
+  els.workspaceSpinner.classList.remove('hidden');
   if (state.mode === 'server') {
-    setStatus('Connecting to Server…', false);
+    setStatus('Connecting to Server…', 'checking');
     try {
       const health = await apiFetch(activeBaseUrl(), '/api/v1/health');
       if (!state.apiKey.trim()) {
-        setStatus('API key required', false);
+        setStatus('API key required', 'offline');
         els.settingsPanel.classList.remove('hidden');
         setFeedback(
           'Create an API key in Sitasia Settings → API Keys and paste it above.',
@@ -364,65 +701,108 @@ async function connectAndLoadStyles() {
         );
         return;
       }
-      const workspaces = await serverFetch('/api/v1/workspaces');
+      const workspaces = await activeFetch('/api/v1/workspaces');
       state.workspaces = Array.isArray(workspaces) ? workspaces : [];
       renderWorkspaceSelect();
       if (!state.workspaceId) {
-        setStatus('No workspace found', false);
+        setStatus('No workspace found', 'offline');
         setFeedback('No accessible workspace was returned for this API key.', true);
         return;
       }
-      setStatus(`Server (v${health.version || 'web'})`, true);
-      const styles = await serverFetch(
+      setStatus(`Server (v${health.version || 'web'})`, 'online');
+      const styles = await activeFetch(
         `/api/v1/citations/styles?workspace_id=${encodeURIComponent(state.workspaceId)}`
       ).catch(() => []);
-      renderStylesDropdown(styles);
-      await runSearch('');
+      if (Array.isArray(styles) && styles.length > 0) {
+        state.styles = styles;
+        renderStylesDropdown();
+      }
+      await loadCollectionsForWorkspace(state.workspaceId);
+      await runSearch(els.searchInput.value || '');
     } catch (err) {
-      setStatus('Server unreachable', false);
+      setStatus('Server unreachable', 'offline');
       setFeedback(
         err instanceof Error
           ? `Could not connect to Sitasia Server (${err.message}).`
           : 'Could not connect to Sitasia Server.',
         true
       );
+      state.results = [];
+      renderResults();
+    } finally {
+      els.workspaceSpinner.classList.add('hidden');
     }
     return;
   }
 
-  setStatus('Connecting to Desktop…', false);
+  setStatus('Connecting to Desktop…', 'checking');
   try {
-    const ping = await bridgeFetch('/ping');
-    setStatus(`Desktop (v${ping.version || 'local'})`, true);
-    const styles = await bridgeFetch('/cite/styles').catch(() => []);
-    renderStylesDropdown(styles);
-    await runSearch('');
+    const ping = await activeFetch('/ping');
+    setStatus(`Desktop (v${ping.version || 'local'})`, 'online');
+    const workspaces = await activeFetch('/workspaces').catch(() => []);
+    state.workspaces = Array.isArray(workspaces) ? workspaces : [];
+    renderWorkspaceSelect();
+    const styles = await activeFetch(
+      state.workspaceId
+        ? `/cite/styles?workspace_id=${encodeURIComponent(state.workspaceId)}`
+        : '/cite/styles'
+    ).catch(() => []);
+    if (Array.isArray(styles) && styles.length > 0) {
+      state.styles = styles;
+      renderStylesDropdown();
+    }
+    await loadCollectionsForWorkspace(state.workspaceId);
+    await runSearch(els.searchInput.value || '');
   } catch (err) {
-    setStatus('Desktop bridge offline', false);
+    setStatus('Desktop bridge offline', 'offline');
     setFeedback(
       err instanceof Error
-        ? `Open Sitasia Desktop or switch to Self-Hosted Server mode in Settings (${err.message}).`
-        : 'Open Sitasia Desktop or switch to Self-Hosted Server mode in Settings.',
+        ? `Open Sitasia Desktop or switch to Self-Hosted Server mode in Connection (${err.message}).`
+        : 'Open Sitasia Desktop or switch to Self-Hosted Server mode in Connection.',
       true
     );
+    state.results = [];
+    renderResults();
+  } finally {
+    els.workspaceSpinner.classList.add('hidden');
   }
 }
 
 async function runSearch(query) {
   setFeedback('');
+  state.loadingResults = true;
+  setButtonLoading(els.searchSubmitBtn, true, 'Searching…');
+  renderLoadingSkeletons(5);
+
   try {
-    const params = new URLSearchParams({ q: query.trim(), limit: '25' });
+    const trimmed = String(query || '').trim();
+    const params = new URLSearchParams({ limit: '50' });
+    if (state.collectionId) {
+      params.set('collection_id', state.collectionId);
+    }
+
     let data;
     if (state.mode === 'server') {
       if (!state.workspaceId) {
         setFeedback('Connect to a Sitasia Server workspace first.', true);
+        state.results = [];
         return;
       }
-      data = await serverFetch(
-        `/api/v1/workspaces/${encodeURIComponent(state.workspaceId)}/search?${params.toString()}`
-      );
+      if (!trimmed) {
+        params.set('is_trashed', 'false');
+        data = await activeFetch(
+          `/api/v1/workspaces/${encodeURIComponent(state.workspaceId)}/items?${params.toString()}`
+        );
+      } else {
+        params.set('q', trimmed);
+        data = await activeFetch(
+          `/api/v1/workspaces/${encodeURIComponent(state.workspaceId)}/search?${params.toString()}`
+        );
+      }
     } else {
-      data = await bridgeFetch(`/cite/search?${params.toString()}`);
+      if (state.workspaceId) params.set('workspace_id', state.workspaceId);
+      params.set('q', trimmed);
+      data = await activeFetch(`/cite/search?${params.toString()}`);
     }
 
     state.results = Array.isArray(data.hits) ? data.hits : Array.isArray(data) ? data : [];
@@ -432,25 +812,34 @@ async function runSearch(query) {
         state.citedItems.set(item.id, item);
       }
     }
-    if (!state.selectedId && state.results.length > 0) {
-      const first = state.results[0].item || state.results[0];
-      state.selectedId = first.id;
-    }
-    renderResults();
   } catch (err) {
     setFeedback(err instanceof Error ? err.message : 'Search failed', true);
+    state.results = [];
+  } finally {
+    state.loadingResults = false;
+    setButtonLoading(els.searchSubmitBtn, false);
+    renderResults();
+    renderCited();
   }
 }
 
-async function formatCitationRequest(itemIds, mode) {
+async function formatClustersRequest(clusters, mode = null) {
   const payload = {
-    item_ids: itemIds,
+    clusters: clusters.map((c) =>
+      c.items.map((entry) => ({
+        item_id: entry.item_id,
+        locator: entry.locator || undefined,
+        prefix: entry.prefix || undefined,
+        suppress_author: Boolean(entry.suppress_author)
+      }))
+    ),
     style: state.style,
-    mode,
+    locale: state.locale || undefined,
+    mode: mode || undefined,
     format: 'plain'
   };
   if (state.mode === 'server') {
-    return serverFetch('/api/v1/citations/format', {
+    return activeFetch('/api/v1/citations/format', {
       method: 'POST',
       body: JSON.stringify({
         workspace_id: state.workspaceId || undefined,
@@ -458,81 +847,197 @@ async function formatCitationRequest(itemIds, mode) {
       })
     });
   }
-  return bridgeFetch('/cite/format', {
+  return activeFetch('/cite/format', {
     method: 'POST',
-    body: JSON.stringify(payload)
+    body: JSON.stringify({
+      workspace_id: state.workspaceId || undefined,
+      ...payload
+    })
   });
 }
 
-async function insertTextOrCopy(text, label) {
-  if (inWordHost()) {
-    await globalThis.Word.run(async (context) => {
-      const range = context.document.getSelection();
-      range.insertText(text, globalThis.Word.InsertLocation.replace);
-      await context.sync();
-    });
-    setFeedback(`Inserted ${label}.`);
-    return;
+async function syncWordDocumentControls(clusters, inTextList, bibEntries, newClusterId = null) {
+  if (!inWordHost()) {
+    const newIdx = newClusterId
+      ? clusters.findIndex((c) => c.id === newClusterId)
+      : inTextList.length - 1;
+    const text = inTextList[newIdx] || inTextList[inTextList.length - 1] || '';
+    if (text) {
+      await navigator.clipboard.writeText(text);
+    }
+    return { insertedText: text, mode: 'clipboard' };
   }
-  await navigator.clipboard.writeText(text);
-  setFeedback(`Copied ${label} (Word host not detected).`);
+
+  let insertedText = '';
+  await globalThis.Word.run(async (context) => {
+    const body = context.document.body;
+    const controls = body.contentControls;
+    controls.load('items/tag');
+    await context.sync();
+
+    const byTag = new Map();
+    for (const cc of controls.items) {
+      if (cc.tag) byTag.set(cc.tag, cc);
+    }
+
+    // Update all existing citation Content Controls in-place for live renumbering / style switch
+    for (let i = 0; i < clusters.length; i += 1) {
+      const cluster = clusters[i];
+      const text = inTextList[i];
+      if (!text) continue;
+      const tag = `${CITE_TAG_PREFIX}${cluster.id}`;
+      if (cluster.id === newClusterId) {
+        const range = context.document.getSelection();
+        const cc = range.insertContentControl();
+        cc.tag = tag;
+        cc.title = 'Sitasia Citation';
+        if (typeof globalThis.Word.ContentControlAppearance !== 'undefined') {
+          cc.appearance = globalThis.Word.ContentControlAppearance.hidden;
+        }
+        cc.insertText(text, globalThis.Word.InsertLocation.replace);
+        insertedText = text;
+      } else if (byTag.has(tag)) {
+        const cc = byTag.get(tag);
+        cc.insertText(text, globalThis.Word.InsertLocation.replace);
+      }
+    }
+
+    // Auto-update bibliography Content Control if already inserted in the document
+    if (Array.isArray(bibEntries) && bibEntries.length > 0 && byTag.has(BIB_CONTROL_TAG)) {
+      const heading = (state.bibHeading || 'References').trim() || 'References';
+      const bibText = `${heading}\n\n${bibEntries.join('\n')}`;
+      byTag.get(BIB_CONTROL_TAG).insertText(bibText, globalThis.Word.InsertLocation.replace);
+    }
+
+    await context.sync();
+  });
+
+  return { insertedText, mode: 'word' };
 }
 
 async function handleInsertCitation() {
-  if (!state.selectedId) return;
+  if (state.selectedIds.length === 0) return;
+  setButtonLoading(els.insertCitationBtn, true, 'Inserting…');
+  setFeedback('');
   try {
-    const formatted = await formatCitationRequest([state.selectedId], 'in-text');
-    const inText =
-      (Array.isArray(formatted.in_text) && formatted.in_text[0]) ||
-      (Array.isArray(formatted.bibliography) && formatted.bibliography[0]) ||
-      '';
-    if (!inText) {
+    const newCluster = {
+      id: makeClusterId(),
+      items: state.selectedIds.map((id) => {
+        const meta = state.selectedMeta.get(id) || {};
+        return {
+          item_id: id,
+          locator: (meta.locator || '').trim(),
+          prefix: (meta.prefix || '').trim(),
+          suppress_author: Boolean(meta.suppress_author)
+        };
+      })
+    };
+    const nextClusters = [...state.clusters, newCluster];
+    const formatted = await formatClustersRequest(nextClusters, null);
+    const inTextList = Array.isArray(formatted.in_text) ? formatted.in_text : [];
+    const bibEntries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
+    const lastText = inTextList[inTextList.length - 1] || '';
+    if (!lastText) {
       setFeedback('Empty citation returned from Sitasia.', true);
       return;
     }
 
-    await insertTextOrCopy(inText, 'citation');
-    if (!state.citedIds.includes(state.selectedId)) {
-      state.citedIds = [...state.citedIds, state.selectedId];
-      await persistCitedIdsToDocument();
-      renderCited();
+    const res = await syncWordDocumentControls(nextClusters, inTextList, bibEntries, newCluster.id);
+    state.clusters = nextClusters;
+    await persistCitationStateToDocument();
+    state.selectedIds = [];
+    renderResults();
+    renderSelectedTray();
+    renderCited();
+
+    if (res.mode === 'word') {
+      setFeedback(
+        `Inserted ${res.insertedText} (${newCluster.items.length} paper${newCluster.items.length > 1 ? 's' : ''}).`
+      );
+    } else {
+      setFeedback(`Copied ${res.insertedText} (Word host not detected).`);
     }
   } catch (err) {
     setFeedback(err instanceof Error ? err.message : 'Failed to insert citation', true);
+  } finally {
+    setButtonLoading(els.insertCitationBtn, false);
+    syncInsertButtonState();
+  }
+}
+
+async function handleRefreshAllCitations(triggerBtn = null) {
+  if (state.clusters.length === 0) {
+    setFeedback('No document citations to update yet.');
+    return;
+  }
+  const btn = triggerBtn || els.refreshCitesBtn;
+  setButtonLoading(btn, true, 'Updating…');
+  setFeedback('');
+  try {
+    const formatted = await formatClustersRequest(state.clusters, null);
+    const inTextList = Array.isArray(formatted.in_text) ? formatted.in_text : [];
+    const bibEntries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
+    await syncWordDocumentControls(state.clusters, inTextList, bibEntries, null);
+    await persistCitationStateToDocument();
+    setFeedback(`Updated ${state.clusters.length} citation(s) using ${state.style}.`);
+  } catch (err) {
+    setFeedback(err instanceof Error ? err.message : 'Failed to refresh citations', true);
+  } finally {
+    setButtonLoading(btn, false);
+    renderCited();
   }
 }
 
 async function handleInsertBibliography() {
-  if (state.citedIds.length === 0) return;
+  if (state.clusters.length === 0) return;
+  setButtonLoading(els.insertBibBtn, true, 'Building bibliography…');
+  setFeedback('');
   try {
-    const formatted = await formatCitationRequest(state.citedIds, 'bibliography');
+    const formatted = await formatClustersRequest(state.clusters, 'bibliography');
     const entries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
     if (entries.length === 0) {
       setFeedback('No bibliography entries returned.', true);
       return;
     }
 
+    const heading = (state.bibHeading || 'References').trim() || 'References';
     if (inWordHost()) {
       await globalThis.Word.run(async (context) => {
         const body = context.document.body;
-        body.insertParagraph('References', globalThis.Word.InsertLocation.end);
-        for (const entry of entries) {
-          body.insertParagraph(entry, globalThis.Word.InsertLocation.end);
+        const controls = body.contentControls;
+        controls.load('items/tag');
+        await context.sync();
+        const existing = controls.items.find((c) => c.tag === BIB_CONTROL_TAG);
+        const text = `${heading}\n\n${entries.join('\n')}`;
+        if (existing) {
+          existing.insertText(text, globalThis.Word.InsertLocation.replace);
+        } else {
+          const cc = body.insertParagraph('', globalThis.Word.InsertLocation.end).insertContentControl();
+          cc.tag = BIB_CONTROL_TAG;
+          cc.title = 'Sitasia Bibliography';
+          if (typeof globalThis.Word.ContentControlAppearance !== 'undefined') {
+            cc.appearance = globalThis.Word.ContentControlAppearance.hidden;
+          }
+          cc.insertText(text, globalThis.Word.InsertLocation.replace);
         }
         await context.sync();
       });
-      setFeedback(`Inserted bibliography (${entries.length} entries).`);
+      setFeedback(`Inserted / updated bibliography (${entries.length} entries).`);
     } else {
-      await navigator.clipboard.writeText(`References\n\n${entries.join('\n\n')}`);
+      await navigator.clipboard.writeText(`${heading}\n\n${entries.join('\n\n')}`);
       setFeedback(`Copied bibliography (${entries.length} entries).`);
     }
   } catch (err) {
     setFeedback(err instanceof Error ? err.message : 'Failed to insert bibliography', true);
+  } finally {
+    setButtonLoading(els.insertBibBtn, false);
+    renderCited();
   }
 }
 
 async function bootstrap() {
   els.status = getEl('bridge-status');
+  els.statusText = getEl('bridge-status-text');
   els.settingsPanel = getEl('settings-panel');
   els.toggleSettings = getEl('toggle-settings');
   els.modeSelect = getEl('mode-select');
@@ -541,35 +1046,77 @@ async function bootstrap() {
   els.bridgeUrlInput = getEl('bridge-url-input');
   els.serverUrlInput = getEl('server-url-input');
   els.serverApiKeyInput = getEl('server-api-key-input');
-  els.workspaceSelect = getEl('workspace-select');
   els.saveBridgeUrl = getEl('save-bridge-url');
+
+  els.tabBtnRefs = getEl('tab-btn-refs');
+  els.tabRefs = getEl('tab-refs');
+  els.tabBtnCiteSettings = getEl('tab-btn-citation-settings');
+  els.tabCiteSettings = getEl('tab-citation-settings');
+  els.jumpStyleSettings = getEl('jump-style-settings');
+
+  els.scopeWorkspaceSelect = getEl('scope-workspace-select');
+  els.scopeCollectionSelect = getEl('scope-collection-select');
+  els.workspaceSpinner = getEl('workspace-spinner');
+  els.collectionSpinner = getEl('collection-spinner');
+  els.activeStyleBadge = getEl('active-style-badge');
+
+  els.styleSearchInput = getEl('style-search-input');
+  els.stylesCount = getEl('styles-count');
   els.styleSelect = getEl('style-select');
+  els.localeSelect = getEl('locale-select');
+  els.bibHeadingInput = getEl('bib-heading-input');
+  els.autoUpdateCites = getEl('auto-update-cites');
+  els.applyStyleBtn = getEl('apply-style-btn');
+
   els.searchForm = getEl('search-form');
   els.searchInput = getEl('search-input');
+  els.searchSubmitBtn = getEl('search-submit-btn');
   els.feedback = getEl('feedback');
+  els.resultsCount = getEl('results-count');
   els.resultsList = getEl('results-list');
   els.refreshBtn = getEl('refresh-btn');
+
+  els.selectedTray = getEl('selected-tray');
+  els.selectedCount = getEl('selected-count');
+  els.selectedList = getEl('selected-list');
+  els.clearSelectedBtn = getEl('clear-selected-btn');
   els.insertCitationBtn = getEl('insert-citation-btn');
+
   els.citedCount = getEl('cited-count');
   els.citedList = getEl('cited-list');
+  els.refreshCitesBtn = getEl('refresh-cites-btn');
   els.clearCitedBtn = getEl('clear-cited-btn');
   els.insertBibBtn = getEl('insert-bib-btn');
 
   await loadSavedPrefs();
-  await loadCitedIdsFromDocument();
+  await loadCitationStateFromDocument();
   renderCited();
+  updateActiveStyleBadge();
 
   els.toggleSettings.onclick = () => {
     els.settingsPanel.classList.toggle('hidden');
   };
+  els.tabBtnRefs.onclick = () => switchTab('refs');
+  els.tabBtnCiteSettings.onclick = () => switchTab('citation-settings');
+  els.jumpStyleSettings.onclick = () => switchTab('citation-settings');
 
   els.modeSelect.onchange = () => {
     syncSettingsVisibility();
   };
 
-  els.workspaceSelect.onchange = () => {
-    state.workspaceId = els.workspaceSelect.value;
+  els.scopeWorkspaceSelect.onchange = async () => {
+    state.workspaceId = els.scopeWorkspaceSelect.value;
+    state.collectionId = '';
     writePref(WORKSPACE_STORAGE_KEY, state.workspaceId);
+    writePref(COLLECTION_STORAGE_KEY, '');
+    await loadCollectionsForWorkspace(state.workspaceId);
+    await runSearch(els.searchInput.value || '');
+  };
+
+  els.scopeCollectionSelect.onchange = async () => {
+    state.collectionId = els.scopeCollectionSelect.value;
+    writePref(COLLECTION_STORAGE_KEY, state.collectionId);
+    await runSearch(els.searchInput.value || '');
   };
 
   els.saveBridgeUrl.onclick = async () => {
@@ -577,23 +1124,70 @@ async function bootstrap() {
     state.bridgeUrl = els.bridgeUrlInput.value.trim() || DEFAULT_BRIDGE_URL;
     state.serverUrl = els.serverUrlInput.value.trim() || defaults.serverUrl;
     state.apiKey = els.serverApiKeyInput.value.trim();
-    state.workspaceId = els.workspaceSelect.value || state.workspaceId;
 
     writePref(MODE_STORAGE_KEY, state.mode);
     writePref(BRIDGE_STORAGE_KEY, state.bridgeUrl);
     writePref(SERVER_STORAGE_KEY, state.serverUrl);
     writePref(API_KEY_STORAGE_KEY, state.apiKey);
-    if (state.workspaceId) {
-      writePref(WORKSPACE_STORAGE_KEY, state.workspaceId);
-    }
 
-    els.settingsPanel.classList.add('hidden');
-    await connectAndLoadStyles();
+    setButtonLoading(els.saveBridgeUrl, true, 'Connecting…');
+    try {
+      els.settingsPanel.classList.add('hidden');
+      await connectAndLoadStyles();
+    } finally {
+      setButtonLoading(els.saveBridgeUrl, false);
+    }
   };
 
-  els.styleSelect.onchange = () => {
+  els.styleSearchInput.oninput = () => {
+    state.styleFilter = els.styleSearchInput.value;
+    renderStylesDropdown();
+  };
+
+  els.styleSelect.onchange = async () => {
+    if (!els.styleSelect.value) return;
     state.style = els.styleSelect.value;
     writePref(STYLE_STORAGE_KEY, state.style);
+    updateActiveStyleBadge();
+    if (state.autoUpdateCites && state.clusters.length > 0) {
+      await handleRefreshAllCitations(els.applyStyleBtn);
+    }
+  };
+
+  els.localeSelect.onchange = async () => {
+    state.locale = els.localeSelect.value;
+    writePref(LOCALE_STORAGE_KEY, state.locale);
+    if (state.autoUpdateCites && state.clusters.length > 0) {
+      await handleRefreshAllCitations(els.applyStyleBtn);
+    }
+  };
+
+  els.bibHeadingInput.onchange = () => {
+    state.bibHeading = els.bibHeadingInput.value.trim() || 'References';
+    writePref(BIB_HEADING_STORAGE_KEY, state.bibHeading);
+  };
+
+  els.autoUpdateCites.onchange = () => {
+    state.autoUpdateCites = els.autoUpdateCites.checked;
+    writePref(AUTO_UPDATE_STORAGE_KEY, state.autoUpdateCites ? '1' : '0');
+  };
+
+  els.applyStyleBtn.onclick = async () => {
+    if (els.styleSelect.value) {
+      state.style = els.styleSelect.value;
+      writePref(STYLE_STORAGE_KEY, state.style);
+    }
+    state.locale = els.localeSelect.value;
+    state.bibHeading = els.bibHeadingInput.value.trim() || 'References';
+    writePref(LOCALE_STORAGE_KEY, state.locale);
+    writePref(BIB_HEADING_STORAGE_KEY, state.bibHeading);
+    updateActiveStyleBadge();
+    if (state.clusters.length > 0) {
+      await handleRefreshAllCitations(els.applyStyleBtn);
+    } else {
+      setFeedback(`Saved citation settings (${state.style}).`);
+    }
+    switchTab('refs');
   };
 
   els.searchForm.onsubmit = async (event) => {
@@ -601,13 +1195,23 @@ async function bootstrap() {
     await runSearch(els.searchInput.value);
   };
 
+  els.clearSelectedBtn.onclick = () => {
+    state.selectedIds = [];
+    renderResults();
+    renderSelectedTray();
+    syncInsertButtonState();
+  };
+
   els.refreshBtn.onclick = () => connectAndLoadStyles();
+  els.refreshCitesBtn.onclick = () => handleRefreshAllCitations(els.refreshCitesBtn);
   els.insertCitationBtn.onclick = () => handleInsertCitation();
   els.insertBibBtn.onclick = () => handleInsertBibliography();
   els.clearCitedBtn.onclick = async () => {
+    state.clusters = [];
     state.citedIds = [];
-    await persistCitedIdsToDocument();
+    await persistCitationStateToDocument();
     renderCited();
+    setFeedback('Cleared document citation list.');
   };
 
   await connectAndLoadStyles();

@@ -31,10 +31,25 @@ print("ok")
   assert.match(wordManifest, /TaskPaneApp/);
   assert.match(wordManifest, /Sitasia Cite/);
   assert.match(wordManifest, /127\.0\.0\.1:23119/);
+  assert.match(wordManifest, /<IconUrl /);
+  assert.match(wordManifest, /<HighResolutionIconUrl /);
+
+  const wordHtml = readFileSync(resolve(root, 'extensions/word-addin/index.html'), 'utf8');
+  assert.match(wordHtml, /#0E5A5F/);
+  assert.match(wordHtml, /scope-workspace-select/);
+  assert.match(wordHtml, /scope-collection-select/);
+  assert.match(wordHtml, /selected-tray/);
+  assert.match(wordHtml, /tab-citation-settings/);
+  assert.match(wordHtml, /style-search-input/);
+
+  const wordCss = readFileSync(resolve(root, 'extensions/word-addin/taskpane.css'), 'utf8');
+  assert.match(wordCss, /sitasia-spin/);
+  assert.match(wordCss, /sitasia-shimmer/);
 
   const loDesc = readFileSync(resolve(root, 'extensions/libreoffice-writer/description.xml'), 'utf8');
   assert.match(loDesc, /org\.sitasia\.writer/);
   assert.match(loDesc, /0\.3\.0/);
+  assert.match(loDesc, /icon\.png/);
 });
 
 test('Word taskpane JS and LibreOffice packager pass node --check', () => {
