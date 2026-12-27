@@ -1228,3 +1228,52 @@ pub async fn install_libreoffice_plugin(
 pub async fn get_google_docs_bundle() -> Result<GoogleDocsBundle, String> {
     Ok(google_docs_bundle())
 }
+
+/// Strictly validate an external URL before handing it to the OS opener without a shell.
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL cannot be empty".to_string());
+    }
+    if trimmed.len() > 2048 {
+        return Err("URL exceeds maximum allowed length".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("URL contains invalid control characters".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
+    match parsed.scheme().to_ascii_lowercase().as_str() {
+        "http" | "https" | "mailto" => Ok(parsed.as_str().to_string()),
+        scheme => Err(format!("Unsupported URL scheme: {scheme}")),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    let clean = validate_external_url(&url)?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via macOS open: {e}"))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &clean])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via Windows handler: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&clean)
+            .spawn()
+            .map_err(|e| format!("Failed to open link via xdg-open: {e}"))?;
+    }
+    Ok(())
+}

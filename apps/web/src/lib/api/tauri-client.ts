@@ -468,6 +468,10 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<DesktopSettingsSnapshot>('get_desktop_settings', { workspace_id: wid });
   }
 
+  openExternalUrl(url: string): Promise<void> {
+    return tauriInvoke<void>('open_external_url', { url });
+  }
+
   checkForUpdates(): Promise<UpdateInfo> {
     return tauriInvoke<UpdateInfo>('check_for_updates');
   }

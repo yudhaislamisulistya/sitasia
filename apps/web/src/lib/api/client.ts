@@ -237,6 +237,7 @@ export interface SitasiaApiClient {
   removeWorkspaceMember?(wid: string, userId: string): Promise<void>;
 
   // Desktop Automation & Sync
+  openExternalUrl?(url: string): Promise<void>;
   getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
   checkForUpdates?(): Promise<UpdateInfo>;
   configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;

@@ -156,6 +156,7 @@ pub fn run() {
             commands::uninstall_word_plugin,
             commands::install_libreoffice_plugin,
             commands::get_google_docs_bundle,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sitasia desktop application");

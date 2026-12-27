@@ -1935,6 +1935,26 @@ export class SitasiaStore {
     this.notify(`Created tag "${tag.name}"`, 'success');
   }
 
+  async openExternalUrl(rawUrl: string): Promise<void> {
+    const trimmed = rawUrl.trim();
+    if (!/^(https?:\/\/|mailto:)/i.test(trimmed)) {
+      this.notify('Blocked unsupported link scheme', 'error');
+      return;
+    }
+    try {
+      if (this.api.openExternalUrl) {
+        await this.api.openExternalUrl(trimmed);
+      } else if (typeof window !== 'undefined') {
+        window.open(trimmed, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      this.notify(
+        err instanceof Error ? `Failed to open link: ${err.message}` : 'Failed to open link',
+        'error'
+      );
+    }
+  }
+
   async deleteTag(tid: string): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid) return;

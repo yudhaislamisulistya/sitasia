@@ -615,3 +615,36 @@ fn auto_refresh_word_manifest_upgrades_version_and_preserves_origin() {
     )
     .unwrap());
 }
+
+#[test]
+fn validate_external_url_allows_http_https_mailto_and_blocks_dangerous_schemes() {
+    use sitasia_desktop_lib::commands::validate_external_url;
+
+    assert_eq!(
+        validate_external_url("https://github.com/yudhaislamisulistya/sitasia/releases/tag/v0.5.0")
+            .unwrap(),
+        "https://github.com/yudhaislamisulistya/sitasia/releases/tag/v0.5.0"
+    );
+    assert_eq!(
+        validate_external_url("http://doi.org/10.1038/nature14539").unwrap(),
+        "http://doi.org/10.1038/nature14539"
+    );
+    assert_eq!(
+        validate_external_url("mailto:support@sitasia.app").unwrap(),
+        "mailto:support@sitasia.app"
+    );
+
+    for bad in [
+        "",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "cmd://calc",
+        "https://example.com/\ninjected",
+        "not a url",
+    ] {
+        assert!(
+            validate_external_url(bad).is_err(),
+            "expected invalid URL to be rejected: {bad:?}"
+        );
+    }
+}

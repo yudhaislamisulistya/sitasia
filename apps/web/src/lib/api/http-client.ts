@@ -834,6 +834,12 @@ export class HttpApiClient implements SitasiaApiClient {
     };
   }
 
+  async openExternalUrl(url: string): Promise<void> {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+
   getWordManifestDownloadUrl(origin?: string | null): string {
     const trimmed = origin?.trim();
     const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';
