@@ -9,8 +9,9 @@ use sitasia_core::citation::{
 };
 use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
 use sitasia_core::models::{
-    generate_citation_key, normalize_doi, Annotation, AnnotationType, Attachment, Author,
-    Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace, WorkspaceType,
+    disambiguate_citation_key, generate_citation_key, normalize_doi, Annotation, AnnotationType,
+    Attachment, Author, Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace,
+    WorkspaceType,
 };
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes};
@@ -1083,8 +1084,27 @@ impl DesktopDb {
         collection_id: Option<Uuid>,
     ) -> DesktopResult<ImportResult> {
         let drafts = parse_references(format, content)?;
+        let existing_keys: Vec<String> = sqlx::query_scalar(
+            "SELECT citation_key FROM items WHERE workspace_id = ?1 AND deleted_at IS NULL",
+        )
+        .bind(wid.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut used_keys: std::collections::HashSet<String> = existing_keys
+            .into_iter()
+            .map(|k| k.trim().to_ascii_lowercase())
+            .filter(|k| !k.is_empty())
+            .collect();
+
         let mut created = Vec::with_capacity(drafts.len());
-        for draft in drafts {
+        for mut draft in drafts {
+            let base_key = draft
+                .citation_key
+                .clone()
+                .filter(|k| !k.trim().is_empty())
+                .unwrap_or_else(|| generate_citation_key(&draft.authors, draft.year, &draft.title));
+            draft.citation_key = Some(disambiguate_citation_key(&base_key, &mut used_keys));
+
             let item = self.create_item(wid, draft).await?;
             if let Some(cid) = collection_id {
                 self.add_item_to_collection(wid, cid, item.id).await?;

@@ -328,3 +328,44 @@ pub fn format_pdf_filename(
     let final_stem = if stem.is_empty() { "reference" } else { stem };
     format!("{final_stem}.pdf")
 }
+
+/// Disambiguate a citation key against `used_lower` (case-insensitive set of taken keys).
+///
+/// Tries `base`, then `{base}a`..`{base}z`, then `{base}_27`, `{base}_28`, …
+/// Inserts the chosen lowercased key into `used_lower` and returns the unique key.
+pub fn disambiguate_citation_key(
+    base: &str,
+    used_lower: &mut std::collections::HashSet<String>,
+) -> String {
+    let clean_base = {
+        let trimmed = base.trim();
+        if trimmed.is_empty() {
+            "ref".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    let lower = clean_base.to_ascii_lowercase();
+    if used_lower.insert(lower) {
+        return clean_base;
+    }
+
+    for suffix in b'a'..=b'z' {
+        let candidate = format!("{clean_base}{}", suffix as char);
+        let cand_lower = candidate.to_ascii_lowercase();
+        if used_lower.insert(cand_lower) {
+            return candidate;
+        }
+    }
+
+    let mut n = 27usize;
+    loop {
+        let candidate = format!("{clean_base}_{n}");
+        let cand_lower = candidate.to_ascii_lowercase();
+        if used_lower.insert(cand_lower) {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
+}

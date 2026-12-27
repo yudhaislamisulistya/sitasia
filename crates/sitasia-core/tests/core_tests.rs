@@ -1381,3 +1381,51 @@ fn ai_custom_provider_validation_and_paths() {
         "https://my-gateway.example/v1/chat/completions"
     );
 }
+
+#[test]
+fn bibtex_duplicate_keys_auto_disambiguate_and_dedup_detects_true_duplicates() {
+    use sitasia_core::dedup::{find_duplicates, DedupConfig};
+    use sitasia_core::parsers::parse_bibtex;
+
+    let bib = r#"
+@article{sulistya2024,
+  title = {Optimasi Jaringan Komputer Kampus},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Informatika},
+  note = {contact: test@example.org}
+}
+
+@article{sulistya2024,
+  title = {Analisis Keamanan Sistem Informasi Modern},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Teknologi}
+}
+
+@article{sulistya2024,
+  title = {Optimasi Jaringan Komputer Kampus},
+  author = {Sulistya, Yudha Islami},
+  year = {2024},
+  journal = {Jurnal Informatika}
+}
+"#;
+
+    let drafts = parse_bibtex(bib).expect("duplicate keys must not fail parsing");
+    assert_eq!(drafts.len(), 3);
+    assert_eq!(drafts[0].citation_key.as_deref(), Some("sulistya2024"));
+    assert_eq!(drafts[1].citation_key.as_deref(), Some("sulistya2024a"));
+    assert_eq!(drafts[2].citation_key.as_deref(), Some("sulistya2024b"));
+
+    let ws = Uuid::now_v7();
+    let items: Vec<Item> = drafts.into_iter().map(|d| d.into_item(ws, None)).collect();
+    let dups = find_duplicates(&items, &DedupConfig::default());
+    assert!(
+        !dups.is_empty(),
+        "true duplicate paper imported with disambiguated key must be flagged by Duplicates detector"
+    );
+    assert!(dups
+        .iter()
+        .any(|c| (c.primary_id == items[0].id && c.duplicate_id == items[2].id)
+            || (c.primary_id == items[2].id && c.duplicate_id == items[0].id)));
+}

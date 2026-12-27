@@ -1,9 +1,12 @@
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use biblatex::{Bibliography, ChunksExt, DateValue, Entry, EntryType, PermissiveType};
 
 use crate::error::{CoreError, CoreResult};
-use crate::models::{generate_citation_key, normalize_doi, Author, ItemDraft, ItemType};
+use crate::models::{
+    disambiguate_citation_key, generate_citation_key, normalize_doi, Author, ItemDraft, ItemType,
+};
 
 fn map_biblatex_entry_type(entry_type: &EntryType) -> ItemType {
     match entry_type {
@@ -127,6 +130,109 @@ fn extract_arxiv_id(entry: &Entry) -> Option<String> {
     None
 }
 
+/// Rewrite duplicate citation keys in raw BibTeX/BibLaTeX text so every entry can be parsed
+/// without `biblatex` failing on `DuplicateKey` errors.
+///
+/// Respects `{...}` and `(...)` entry delimiters and ignores `@` inside quoted/nested values.
+pub fn deduplicate_bibtex_keys(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut out = String::with_capacity(len + 32);
+    let mut used_lower: HashSet<String> = HashSet::new();
+
+    while i < len {
+        if bytes[i] == b'@' {
+            let entry_start = i;
+            let mut j = i + 1;
+            while j < len && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_' || bytes[j] == b'-')
+            {
+                j += 1;
+            }
+            let entry_type = &input[i + 1..j];
+            let mut k = j;
+            while k < len && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+
+            if !entry_type.is_empty() && k < len && (bytes[k] == b'{' || bytes[k] == b'(') {
+                let open = bytes[k];
+                let close = if open == b'{' { b'}' } else { b')' };
+                let lower_type = entry_type.to_ascii_lowercase();
+                let is_special = matches!(lower_type.as_str(), "comment" | "preamble" | "string");
+
+                if !is_special {
+                    // Locate entry citation key up to the first comma (or entry close).
+                    let key_start = k + 1;
+                    let mut p = key_start;
+                    while p < len && bytes[p] != b',' && bytes[p] != close && bytes[p] != b'\n' && bytes[p] != b'\r' {
+                        p += 1;
+                    }
+                    if p < len && bytes[p] == b',' {
+                        let raw_key = &input[key_start..p];
+                        let trimmed_key = raw_key.trim();
+                        if !trimmed_key.is_empty() {
+                            let lead_ws = raw_key.len() - raw_key.trim_start().len();
+                            let trail_ws = raw_key.len() - raw_key.trim_end().len();
+                            let unique_key = disambiguate_citation_key(trimmed_key, &mut used_lower);
+                            out.push_str(&input[entry_start..key_start]);
+                            out.push_str(&raw_key[..lead_ws]);
+                            out.push_str(&unique_key);
+                            out.push_str(&raw_key[raw_key.len() - trail_ws..]);
+                            out.push(',');
+                            i = p + 1;
+                            // Advance through the remainder of the entry without misreading `@` inside values.
+                            let mut brace_depth: usize = if open == b'{' { 1 } else { 0 };
+                            let mut paren_depth: usize = if open == b'(' { 1 } else { 0 };
+                            let mut in_quotes = false;
+                            let body_start = i;
+                            while i < len {
+                                let b = bytes[i];
+                                if b == b'\\' && i + 1 < len {
+                                    i += 2;
+                                    continue;
+                                }
+                                if b == b'"' && brace_depth == (if open == b'{' { 1 } else { 0 }) {
+                                    in_quotes = !in_quotes;
+                                } else if !in_quotes {
+                                    if b == b'{' {
+                                        brace_depth += 1;
+                                    } else if b == b'}' && brace_depth > 0 {
+                                        brace_depth -= 1;
+                                        if open == b'{' && brace_depth == 0 {
+                                            i += 1;
+                                            break;
+                                        }
+                                    } else if open == b'(' {
+                                        if b == b'(' {
+                                            paren_depth += 1;
+                                        } else if b == b')' && paren_depth > 0 {
+                                            paren_depth -= 1;
+                                            if paren_depth == 0 && brace_depth == 0 {
+                                                i += 1;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                i += 1;
+                            }
+                            out.push_str(&input[body_start..i]);
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
 /// Parse a BibTeX/BibLaTeX document string into `ItemDraft` records.
 pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
     let cleaned_input = input.trim_start_matches('\u{feff}');
@@ -134,7 +240,8 @@ pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
         return Ok(Vec::new());
     }
 
-    let bibliography = Bibliography::parse(cleaned_input)
+    let normalized_input = deduplicate_bibtex_keys(cleaned_input);
+    let bibliography = Bibliography::parse(&normalized_input)
         .map_err(|e| CoreError::BibTeXParse(e.to_string()))?;
 
     let mut drafts = Vec::with_capacity(bibliography.len());

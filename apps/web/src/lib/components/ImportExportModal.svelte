@@ -44,7 +44,15 @@
         app.activeCollectionId ?? undefined
       );
       await app.refreshWorkspaceData();
-      app.notify(`Imported ${res.imported} references`, 'success');
+      const dupCount = app.duplicateCandidates.length;
+      if (dupCount > 0) {
+        app.notify(
+          `Imported ${res.imported} references (${dupCount} potential duplicate${dupCount === 1 ? '' : 's'} detected — check Duplicates menu)`,
+          'info'
+        );
+      } else {
+        app.notify(`Imported ${res.imported} references`, 'success');
+      }
       content = '';
       close();
     } catch (err) {
