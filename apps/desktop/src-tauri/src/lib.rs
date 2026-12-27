@@ -85,6 +85,7 @@ pub fn run() {
             commands::create_item,
             commands::get_item,
             commands::update_item,
+            commands::check_item_retraction,
             commands::delete_item,
             commands::import_items,
             commands::export_items,

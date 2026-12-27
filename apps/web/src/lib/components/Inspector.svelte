@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    AlertTriangle,
     Check,
     Copy,
     Download,
@@ -10,6 +11,7 @@
     RefreshCw,
     RotateCcw,
     Save,
+    ShieldAlert,
     Star,
     Trash2,
     Upload,
@@ -57,9 +59,21 @@
   let citeBib = $state('');
   let citeLoading = $state(false);
   let fetchingOa = $state(false);
+  let checkingRetraction = $state(false);
   let pdfInputEl = $state<HTMLInputElement | null>(null);
 
   const item = $derived(app.selectedItem);
+  const isRetracted = $derived(item?.extra_json?.retracted === true);
+  const retractionReason = $derived(
+    typeof item?.extra_json?.retraction_reason === 'string'
+      ? item.extra_json.retraction_reason
+      : null
+  );
+  const retractionNoticeDoi = $derived(
+    typeof item?.extra_json?.retraction_notice_doi === 'string'
+      ? item.extra_json.retraction_notice_doi
+      : null
+  );
 
   $effect(() => {
     const current = app.selectedItem;
@@ -242,6 +256,34 @@
     }
   }
 
+  async function handleCheckRetraction() {
+    if (!item || !app.activeWorkspaceId || !item.doi || checkingRetraction) return;
+    checkingRetraction = true;
+    try {
+      const res = await app.api.checkItemRetraction(app.activeWorkspaceId, item.id);
+      if (res.item.is_trashed) {
+        app.trashItems = app.trashItems.map((i) => (i.id === res.item.id ? res.item : i));
+      } else {
+        app.items = app.items.map((i) => (i.id === res.item.id ? res.item : i));
+      }
+      if (res.status.retracted) {
+        app.notify(
+          `Retraction alert: ${res.status.reason ?? 'marked as retracted'} (${res.status.source})`,
+          'error'
+        );
+      } else {
+        app.notify(`No retraction notice found (${res.status.source})`, 'success');
+      }
+    } catch (err) {
+      app.notify(
+        err instanceof Error ? err.message : 'Failed to check retraction status',
+        'error'
+      );
+    } finally {
+      checkingRetraction = false;
+    }
+  }
+
   async function assignCollection(cid: string) {
     if (!item || !app.activeWorkspaceId || !cid) return;
     try {
@@ -305,6 +347,32 @@
         {item.title}
       </h2>
 
+      {#if isRetracted}
+        <div
+          role="alert"
+          class="mt-2.5 flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/10 p-2.5 text-[11px] text-red-800 dark:text-red-200"
+        >
+          <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <p class="font-semibold">Retracted publication</p>
+            {#if retractionReason}
+              <p class="leading-snug opacity-90">{retractionReason}</p>
+            {/if}
+            {#if retractionNoticeDoi}
+              <a
+                href={`https://doi.org/${retractionNoticeDoi}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 font-mono underline hover:opacity-80"
+              >
+                doi:{retractionNoticeDoi}
+                <ExternalLink class="h-2.5 w-2.5" />
+              </a>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
@@ -337,6 +405,23 @@
           <Copy class="h-3 w-3" />
           Copy cite
         </button>
+
+        {#if item.doi}
+          <button
+            type="button"
+            disabled={checkingRetraction}
+            class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
+            onclick={handleCheckRetraction}
+            title="Check Crossref and OpenAlex for retraction notices"
+          >
+            {#if checkingRetraction}
+              <Loader2 class="h-3 w-3 animate-spin" />
+            {:else}
+              <ShieldAlert class="h-3 w-3" />
+            {/if}
+            Check retraction
+          </button>
+        {/if}
 
         {#if item.is_trashed}
           <button

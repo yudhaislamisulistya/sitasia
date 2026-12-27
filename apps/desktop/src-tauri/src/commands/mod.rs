@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
+use serde::Serialize;
 use serde_json::json;
 use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
     Workspace, WorkspaceType, DEFAULT_PDF_FILENAME_TEMPLATE,
@@ -779,4 +781,55 @@ pub async fn fetch_open_access_pdf(
     res.oa_source = Some(candidate.source);
     res.oa_url = Some(candidate.url);
     Ok(res)
+}
+
+#[derive(Debug, Serialize)]
+pub struct CheckRetractionResponse {
+    pub item: Item,
+    pub status: RetractionStatus,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_item_retraction(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    item_id: Uuid,
+) -> Result<CheckRetractionResponse, String> {
+    let item = state
+        .db
+        .get_item(workspace_id, item_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let doi = item
+        .doi
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Reference has no DOI to check retraction status".to_string())?
+        .to_string();
+
+    let status = state
+        .lookup
+        .check_retraction(&doi)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut extra = item.extra_json.clone();
+    apply_retraction_to_extra(&mut extra, &status);
+    let updated = state
+        .db
+        .update_item(
+            workspace_id,
+            item_id,
+            UpdateItemInput {
+                extra_json: Some(extra),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(CheckRetractionResponse {
+        item: updated,
+        status,
+    })
 }

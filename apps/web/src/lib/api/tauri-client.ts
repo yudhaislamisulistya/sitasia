@@ -6,6 +6,7 @@ import type {
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
   CitationMode,
   CitationStyle,
@@ -110,6 +111,13 @@ export class TauriApiClient implements SitasiaApiClient {
 
   updateItem(wid: string, id: string, input: UpdateItemInput): Promise<Item> {
     return tauriInvoke<Item>('update_item', { workspace_id: wid, id, input });
+  }
+
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse> {
+    return tauriInvoke<CheckRetractionResponse>('check_item_retraction', {
+      workspace_id: wid,
+      item_id: itemId
+    });
   }
 
   deleteItem(wid: string, id: string): Promise<void> {

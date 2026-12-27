@@ -205,7 +205,7 @@ pub struct ListItemsParams {
     pub offset: Option<i64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct UpdateItemInput {
     pub item_type: Option<ItemType>,
     pub citation_key: Option<String>,

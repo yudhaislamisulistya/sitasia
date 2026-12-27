@@ -13,6 +13,9 @@ use sitasia_core::lookup::open_access::{
 };
 use sitasia_core::lookup::openlibrary::parse_openlibrary_json;
 use sitasia_core::lookup::pubmed::parse_pubmed_json;
+use sitasia_core::lookup::retraction::{
+    apply_retraction_to_extra, parse_crossref_retraction_json, parse_openalex_retraction_json,
+};
 use sitasia_core::lookup::{detect_identifier, Identifier};
 use sitasia_core::models::{
     format_pdf_filename, generate_citation_key, generate_citation_key_with_template,
@@ -881,4 +884,63 @@ fn open_access_pdf_parsers_and_ssrf_guard() {
     assert!(validate_oa_pdf_url("http://[::1]/a.pdf").is_err());
     assert!(validate_oa_pdf_url("file:///etc/passwd").is_err());
     assert!(validate_oa_pdf_url("https://arxiv.org/pdf/1706.03762.pdf").is_ok());
+}
+
+#[test]
+fn retraction_detection_crossref_and_openalex() {
+    let crossref_relation = r#"{
+        "message": {
+            "title": ["Sample Retracted Study"],
+            "DOI": "10.1000/retracted-1",
+            "relation": {
+                "is-retracted-by": [{ "id-type": "doi", "id": "10.1000/notice-1" }]
+            }
+        }
+    }"#;
+    let status = parse_crossref_retraction_json(crossref_relation).expect("parse crossref relation");
+    assert!(status.retracted);
+    assert_eq!(status.notice_doi.as_deref(), Some("10.1000/notice-1"));
+    assert_eq!(status.source, "crossref");
+
+    let draft = parse_crossref_json(crossref_relation).expect("crossref draft flags retraction");
+    assert_eq!(draft.extra_json["retracted"], serde_json::json!(true));
+    assert_eq!(
+        draft.extra_json["retraction_notice_doi"],
+        serde_json::json!("10.1000/notice-1")
+    );
+
+    let crossref_update = r#"{
+        "message": {
+            "title": ["Another Study"],
+            "update-to": [
+                {
+                    "DOI": "10.1000/notice-2",
+                    "type": "retraction",
+                    "label": "Retraction note",
+                    "updated": { "date-parts": [[2024, 5, 10]] }
+                }
+            ]
+        }
+    }"#;
+    let upd_status = parse_crossref_retraction_json(crossref_update).expect("parse crossref update");
+    assert!(upd_status.retracted);
+    assert_eq!(upd_status.notice_doi.as_deref(), Some("10.1000/notice-2"));
+    assert_eq!(upd_status.reason.as_deref(), Some("Retraction note"));
+    assert_eq!(upd_status.updated_at.as_deref(), Some("2024-05-10"));
+
+    let clean_crossref = r#"{ "message": { "title": ["Valid Paper"], "DOI": "10.1000/ok" } }"#;
+    let mut extra = serde_json::json!({ "retracted": true, "retraction_notice_doi": "10.1000/old" });
+    let clean_status = parse_crossref_retraction_json(clean_crossref).expect("parse clean crossref");
+    assert!(!clean_status.retracted);
+    apply_retraction_to_extra(&mut extra, &clean_status);
+    assert_eq!(extra["retracted"], serde_json::json!(false));
+    assert!(extra.get("retraction_notice_doi").is_none());
+
+    let openalex_retracted = r#"{ "id": "https://openalex.org/W1", "is_retracted": true, "updated_date": "2025-01-01" }"#;
+    let oa_status = parse_openalex_retraction_json(openalex_retracted).expect("parse openalex retracted");
+    assert!(oa_status.retracted);
+    assert_eq!(oa_status.source, "openalex");
+
+    let openalex_clean = r#"{ "id": "https://openalex.org/W2", "is_retracted": false }"#;
+    assert!(!parse_openalex_retraction_json(openalex_clean).expect("parse openalex clean").retracted);
 }

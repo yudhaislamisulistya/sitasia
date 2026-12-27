@@ -6,6 +6,7 @@ import type {
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
   CitationMode,
   CitationStyle,
@@ -71,6 +72,7 @@ export interface SitasiaApiClient {
   createItem(wid: string, draft: ItemDraft): Promise<Item>;
   getItem(wid: string, id: string): Promise<Item>;
   updateItem(wid: string, id: string, input: UpdateItemInput): Promise<Item>;
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse>;
   deleteItem(wid: string, id: string): Promise<void>;
   importItems(
     wid: string,

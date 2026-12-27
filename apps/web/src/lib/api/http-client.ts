@@ -7,6 +7,7 @@ import type {
   Attachment,
   AuthResponse,
   AuthTokens,
+  CheckRetractionResponse,
   CitationFormat,
   CitationMode,
   CitationStyle,
@@ -255,6 +256,13 @@ export class HttpApiClient implements SitasiaApiClient {
       method: 'PATCH',
       body: JSON.stringify(input)
     });
+  }
+
+  checkItemRetraction(wid: string, itemId: string): Promise<CheckRetractionResponse> {
+    return this.requestJson<CheckRetractionResponse>(
+      `/workspaces/${wid}/items/${itemId}/check-retraction`,
+      { method: 'POST' }
+    );
   }
 
   deleteItem(wid: string, id: string): Promise<void> {

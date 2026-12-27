@@ -217,6 +217,20 @@ export interface UploadAttachmentResponse {
   oa_url?: string;
 }
 
+export interface RetractionStatus {
+  retracted: boolean;
+  reason?: string;
+  notice_doi?: string;
+  updated_at?: string;
+  source: string;
+  checked_at: string;
+}
+
+export interface CheckRetractionResponse {
+  item: Item;
+  status: RetractionStatus;
+}
+
 export type AnnotationType = 'highlight' | 'note' | 'area';
 
 export interface AnnotationRect {

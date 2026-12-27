@@ -360,6 +360,14 @@
                   <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                     {formatItemType(items[virtualRow.index].item_type)}
                   </span>
+                  {#if items[virtualRow.index].extra_json?.retracted === true}
+                    <span
+                      class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
+                      title="This publication has been flagged as retracted"
+                    >
+                      Retracted
+                    </span>
+                  {/if}
                   <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
                     {items[virtualRow.index].citation_key}
                   </span>

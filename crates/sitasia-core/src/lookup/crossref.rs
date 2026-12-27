@@ -162,6 +162,12 @@ pub fn parse_crossref_json(body: &str) -> CoreResult<ItemDraft> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let mut extra_json = Value::Object(serde_json::Map::new());
+    let ret = crate::lookup::retraction::detect_crossref_retraction_value(msg);
+    if ret.retracted {
+        crate::lookup::retraction::apply_retraction_to_extra(&mut extra_json, &ret);
+    }
+
     Ok(ItemDraft {
         item_type,
         citation_key: None,
@@ -182,7 +188,7 @@ pub fn parse_crossref_json(body: &str) -> CoreResult<ItemDraft> {
         pmid: None,
         url,
         language,
-        extra_json: Value::Object(serde_json::Map::new()),
+        extra_json,
     })
 }
 
