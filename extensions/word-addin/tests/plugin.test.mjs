@@ -64,7 +64,7 @@ print("ok")
 
   const loDesc = readFileSync(resolve(root, 'extensions/libreoffice-writer/description.xml'), 'utf8');
   assert.match(loDesc, /org\.sitasia\.writer/);
-  assert.match(loDesc, /0\.5\.1/);
+  assert.match(loDesc, /0\.5\.2/);
   assert.match(loDesc, /icon\.png/);
 });
 
