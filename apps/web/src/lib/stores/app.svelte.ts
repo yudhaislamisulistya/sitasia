@@ -26,6 +26,7 @@ import {
   formatPdfFilenameFromTemplate,
   getItemSlr
 } from '$lib/utils/format';
+import { evaluateSmartCollection } from '$lib/utils/smart-collections';
 
 export type LibraryView =
   | 'all'
@@ -154,6 +155,7 @@ export class SitasiaStore {
   activeSmartId = $state<string | null>(null);
   smartCollections = $state<SmartCollection[]>([]);
   smartTagItemIds = $state<Record<string, string[]>>({});
+  smartCollectionItemIds = $state<Record<string, string[]>>({});
   pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
@@ -641,41 +643,57 @@ export class SitasiaStore {
           .filter((id): id is string => Boolean(id))
       )
     );
+    const colIds = Array.from(
+      new Set(
+        this.smartCollections
+          .map((s) => s.collection_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
     if (tagIds.length === 0) {
       this.smartTagItemIds = {};
-      return;
+    } else {
+      const entries = await Promise.all(
+        tagIds.map(async (tid) => {
+          try {
+            const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
+            return [tid, rows.map((r) => r.id)] as const;
+          } catch {
+            return [tid, [] as string[]] as const;
+          }
+        })
+      );
+      this.smartTagItemIds = Object.fromEntries(entries);
     }
-    const entries = await Promise.all(
-      tagIds.map(async (tid) => {
-        try {
-          const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
-          return [tid, rows.map((r) => r.id)] as const;
-        } catch {
-          return [tid, [] as string[]] as const;
-        }
-      })
-    );
-    this.smartTagItemIds = Object.fromEntries(entries);
+
+    if (colIds.length === 0) {
+      this.smartCollectionItemIds = {};
+    } else {
+      const entries = await Promise.all(
+        colIds.map(async (cid) => {
+          try {
+            const rows = await this.api.listItems(wid, {
+              collection_id: cid,
+              is_trashed: false,
+              limit: 500
+            });
+            return [cid, rows.map((r) => r.id)] as const;
+          } catch {
+            return [cid, [] as string[]] as const;
+          }
+        })
+      );
+      this.smartCollectionItemIds = Object.fromEntries(entries);
+    }
   }
 
   matchesSmartCollection(item: Item, rule: Omit<SmartCollection, 'id'>): boolean {
-    if (rule.item_type && item.item_type !== rule.item_type) return false;
-    if (rule.year_from != null && (item.year == null || item.year < rule.year_from)) return false;
-    if (rule.year_to != null && (item.year == null || item.year > rule.year_to)) return false;
-    if (rule.is_favorite && !item.is_favorite) return false;
-    if (rule.unread_only && item.is_read) return false;
-    if (rule.has_doi && !item.doi?.trim()) return false;
-    if (rule.has_pdf && !this.pdfItemIds.has(item.id)) return false;
-    if (rule.tag_id) {
-      const taggedIds = this.smartTagItemIds[rule.tag_id];
-      if (!taggedIds || !taggedIds.includes(item.id)) return false;
-    }
-    const q = rule.query?.trim().toLowerCase();
-    if (q) {
-      const hay = `${item.title} ${formatAuthorsShort(item.authors)} ${item.venue ?? ''} ${item.doi ?? ''} ${item.citation_key}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+    return evaluateSmartCollection(item, rule, {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    });
   }
 
   countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {

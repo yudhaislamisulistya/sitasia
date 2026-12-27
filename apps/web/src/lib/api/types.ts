@@ -502,10 +502,13 @@ export interface SmartCollection {
   id: string;
   name: string;
   query?: string;
+  match_mode?: 'phrase' | 'all_words' | 'any_word';
+  search_scope?: 'title_abstract' | 'title_only' | 'all_metadata';
   item_type?: ItemType | '';
   year_from?: number | null;
   year_to?: number | null;
   tag_id?: string | null;
+  collection_id?: string | null;
   is_favorite?: boolean;
   unread_only?: boolean;
   has_doi?: boolean;
