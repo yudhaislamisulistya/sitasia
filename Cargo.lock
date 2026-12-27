@@ -3937,7 +3937,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "sitasia-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "biblatex 0.11.0",
  "chrono",
@@ -3959,7 +3959,7 @@ dependencies = [
 
 [[package]]
 name = "sitasia-desktop"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "sitasia-server"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4022,7 +4022,7 @@ dependencies = [
 
 [[package]]
 name = "sitasia-sync"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "async-trait",
  "chrono",

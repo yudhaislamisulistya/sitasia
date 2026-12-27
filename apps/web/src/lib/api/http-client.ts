@@ -790,7 +790,7 @@ export class HttpApiClient implements SitasiaApiClient {
       // fall through to direct GitHub Releases check
     }
 
-    const currentVersion = '0.5.0';
+    const currentVersion = '0.5.1';
     const parseSemver = (raw: string): [number, number, number] | null => {
       const clean = raw.trim().replace(/^[vV]/, '').split(/[-+]/)[0] ?? '';
       const parts = clean.split('.').map((p) => Number.parseInt(p, 10));
