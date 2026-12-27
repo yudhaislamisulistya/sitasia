@@ -29,7 +29,7 @@ import {
   generateCitationKeyFromTemplate,
   getItemSlr
 } from '$lib/utils/format';
-import { evaluateSmartCollection } from '$lib/utils/smart-collections';
+import { evaluateSmartCollection, filterItemsBySmartRule } from '$lib/utils/smart-collections';
 import {
   LANGUAGE_OPTIONS,
   translate,
@@ -297,14 +297,24 @@ export class SitasiaStore {
     this.items.filter((i) => i.extra_json?.my_publication === true)
   );
 
+  smartCollectionMatches = $derived.by(() => {
+    const map = new Map<string, Item[]>();
+    if (this.smartCollections.length === 0) return map;
+    const ctx = {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    };
+    for (const sc of this.smartCollections) {
+      map.set(sc.id, filterItemsBySmartRule(this.items, sc, ctx));
+    }
+    return map;
+  });
+
   smartCollectionCounts = $derived.by(() => {
     const counts: Record<string, number> = {};
-    for (const sc of this.smartCollections) {
-      let n = 0;
-      for (const item of this.items) {
-        if (this.matchesSmartCollection(item, sc)) n += 1;
-      }
-      counts[sc.id] = n;
+    for (const [id, matched] of this.smartCollectionMatches) {
+      counts[id] = matched.length;
     }
     return counts;
   });
@@ -342,7 +352,14 @@ export class SitasiaStore {
   });
 
   filteredItems = $derived.by(() => {
-    let list: Item[] = this.view === 'trash' ? [...this.trashItems] : [...this.items];
+    let list: Item[];
+    if (this.view === 'trash') {
+      list = [...this.trashItems];
+    } else if (this.view === 'smart' && this.activeSmartId) {
+      list = [...(this.smartCollectionMatches.get(this.activeSmartId) ?? [])];
+    } else {
+      list = [...this.items];
+    }
 
     if (this.view === 'favorites') {
       list = list.filter((i) => i.is_favorite);
@@ -352,11 +369,6 @@ export class SitasiaStore {
       list = list.filter((i) => i.extra_json?.my_publication === true);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
-    } else if (this.view === 'smart' && this.activeSmartId) {
-      const rule = this.smartCollections.find((s) => s.id === this.activeSmartId);
-      if (rule) {
-        list = list.filter((i) => this.matchesSmartCollection(i, rule));
-      }
     }
 
     if (this.searchQuery.trim() && this.searchHitIds !== null && this.view !== 'trash') {
@@ -922,7 +934,9 @@ export class SitasiaStore {
     );
 
     if (tagIds.length === 0) {
-      this.smartTagItemIds = {};
+      if (Object.keys(this.smartTagItemIds).length > 0) {
+        this.smartTagItemIds = {};
+      }
     } else {
       const entries = await Promise.all(
         tagIds.map(async (tid) => {
@@ -938,7 +952,9 @@ export class SitasiaStore {
     }
 
     if (colIds.length === 0) {
-      this.smartCollectionItemIds = {};
+      if (Object.keys(this.smartCollectionItemIds).length > 0) {
+        this.smartCollectionItemIds = {};
+      }
     } else {
       const entries = await Promise.all(
         colIds.map(async (cid) => {
@@ -967,7 +983,11 @@ export class SitasiaStore {
   }
 
   countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {
-    return this.items.filter((i) => this.matchesSmartCollection(i, rule)).length;
+    return filterItemsBySmartRule(this.items, rule, {
+      pdfItemIds: this.pdfItemIds,
+      tagItemIds: this.smartTagItemIds,
+      collectionItemIds: this.smartCollectionItemIds
+    }).length;
   }
 
   openCreateSmartCollection(): void {
@@ -1173,7 +1193,14 @@ export class SitasiaStore {
       const scoped = await this.api.listItems(wid, { tag_id: id, is_trashed: false, limit: 500 });
       this.scopedItemIds = new Set(scoped.map((i) => i.id));
     } else if (view === 'smart' && id) {
-      await this.refreshSmartTagCaches(wid);
+      const rule = this.smartCollections.find((s) => s.id === id);
+      const missingTag = Boolean(rule?.tag_id && !(rule.tag_id in this.smartTagItemIds));
+      const missingCol = Boolean(
+        rule?.collection_id && !(rule.collection_id in this.smartCollectionItemIds)
+      );
+      if (missingTag || missingCol) {
+        await this.refreshSmartTagCaches(wid);
+      }
     } else if (view === 'duplicates') {
       this.duplicateCandidates = await this.api.findDuplicates(wid);
     }

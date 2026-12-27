@@ -45,11 +45,6 @@ function extractScopeText(
   }
 }
 
-function containsWholePhrase(normalizedHaystack: string, normalizedPhrase: string): boolean {
-  if (!normalizedPhrase) return false;
-  return ` ${normalizedHaystack} `.includes(` ${normalizedPhrase} `);
-}
-
 function tokenizeNormalized(normalized: string): string[] {
   return normalized.split(' ').filter((tok) => tok.length > 0);
 }
@@ -70,55 +65,143 @@ export function hasExplicitSmartCriteria(rule: Omit<SmartCollection, 'id'>): boo
   );
 }
 
+type ScopeKey = 'title_only' | 'title_abstract' | 'all_metadata';
+
+const normalizedScopeCache = new WeakMap<Item, Partial<Record<ScopeKey, string>>>();
+const scopeTokenCache = new WeakMap<Item, Partial<Record<ScopeKey, Set<string>>>>();
+
+function getNormalizedScopeText(item: Item, scope: ScopeKey): string {
+  let entry = normalizedScopeCache.get(item);
+  if (!entry) {
+    entry = {};
+    normalizedScopeCache.set(item, entry);
+  }
+  const cached = entry[scope];
+  if (cached !== undefined) return cached;
+  const computed = normalizeForMatch(extractScopeText(item, scope));
+  entry[scope] = computed;
+  return computed;
+}
+
+function getScopeTokenSet(item: Item, scope: ScopeKey): Set<string> {
+  let entry = scopeTokenCache.get(item);
+  if (!entry) {
+    entry = {};
+    scopeTokenCache.set(item, entry);
+  }
+  const cached = entry[scope];
+  if (cached) return cached;
+  const computed = new Set(tokenizeNormalized(getNormalizedScopeText(item, scope)));
+  entry[scope] = computed;
+  return computed;
+}
+
+export interface CompiledSmartRule {
+  item_type?: SmartCollection['item_type'];
+  year_from?: number | null;
+  year_to?: number | null;
+  is_favorite?: boolean;
+  unread_only?: boolean;
+  has_doi?: boolean;
+  has_pdf?: boolean;
+  tagIdSet: Set<string> | null;
+  collectionIdSet: Set<string> | null;
+  hasQuery: boolean;
+  needle: string;
+  paddedNeedle: string;
+  queryTokens: string[];
+  mode: 'phrase' | 'all_words' | 'any_word';
+  scope: ScopeKey;
+}
+
+/** Precompile a Smart Collection rule once before filtering many items. */
+export function compileSmartRule(
+  rule: Omit<SmartCollection, 'id'>,
+  ctx: SmartMatchContext
+): CompiledSmartRule {
+  const explicit = hasExplicitSmartCriteria(rule);
+  const effectiveQuery = explicit ? rule.query?.trim() ?? '' : rule.name?.trim() ?? '';
+  const needle = effectiveQuery ? normalizeForMatch(effectiveQuery) : '';
+  const mode = explicit ? rule.match_mode ?? 'phrase' : 'phrase';
+  const scope: ScopeKey = rule.search_scope ?? 'title_abstract';
+
+  return {
+    item_type: rule.item_type,
+    year_from: rule.year_from,
+    year_to: rule.year_to,
+    is_favorite: rule.is_favorite,
+    unread_only: rule.unread_only,
+    has_doi: rule.has_doi,
+    has_pdf: rule.has_pdf,
+    tagIdSet: rule.tag_id ? new Set(ctx.tagItemIds[rule.tag_id] ?? []) : null,
+    collectionIdSet: rule.collection_id ? new Set(ctx.collectionItemIds[rule.collection_id] ?? []) : null,
+    hasQuery: Boolean(effectiveQuery),
+    needle,
+    paddedNeedle: needle ? ` ${needle} ` : '',
+    queryTokens: needle && mode !== 'phrase' ? tokenizeNormalized(needle) : [],
+    mode,
+    scope
+  };
+}
+
+/** Fast evaluation against a precompiled rule using WeakMap-cached normalized item text. */
+export function evaluateCompiledSmartRule(
+  item: Item,
+  compiled: CompiledSmartRule,
+  pdfItemIds: Set<string>
+): boolean {
+  if (compiled.item_type && item.item_type !== compiled.item_type) return false;
+  if (compiled.year_from != null && (item.year == null || item.year < compiled.year_from)) return false;
+  if (compiled.year_to != null && (item.year == null || item.year > compiled.year_to)) return false;
+  if (compiled.is_favorite && !item.is_favorite) return false;
+  if (compiled.unread_only && item.is_read) return false;
+  if (compiled.has_doi && !item.doi?.trim()) return false;
+  if (compiled.has_pdf && !pdfItemIds.has(item.id)) return false;
+  if (compiled.tagIdSet && !compiled.tagIdSet.has(item.id)) return false;
+  if (compiled.collectionIdSet && !compiled.collectionIdSet.has(item.id)) return false;
+
+  if (compiled.hasQuery) {
+    if (!compiled.needle) return false;
+    if (compiled.mode === 'phrase') {
+      const haystack = getNormalizedScopeText(item, compiled.scope);
+      if (!haystack || !` ${haystack} `.includes(compiled.paddedNeedle)) return false;
+    } else {
+      if (compiled.queryTokens.length === 0) return false;
+      const hayTokens = getScopeTokenSet(item, compiled.scope);
+      if (compiled.mode === 'all_words') {
+        if (!compiled.queryTokens.every((t) => hayTokens.has(t))) return false;
+      } else {
+        if (!compiled.queryTokens.some((t) => hayTokens.has(t))) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/** Filter an entire item list against a Smart Collection rule, compiling the rule only once. */
+export function filterItemsBySmartRule(
+  items: Item[],
+  rule: Omit<SmartCollection, 'id'>,
+  ctx: SmartMatchContext
+): Item[] {
+  const compiled = compileSmartRule(rule, ctx);
+  const out: Item[] = [];
+  for (const item of items) {
+    if (evaluateCompiledSmartRule(item, compiled, ctx.pdfItemIds)) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 /** Strictly evaluate whether `item` matches a Smart Collection rule. */
 export function evaluateSmartCollection(
   item: Item,
   rule: Omit<SmartCollection, 'id'>,
   ctx: SmartMatchContext
 ): boolean {
-  if (rule.item_type && item.item_type !== rule.item_type) return false;
-  if (rule.year_from != null && (item.year == null || item.year < rule.year_from)) return false;
-  if (rule.year_to != null && (item.year == null || item.year > rule.year_to)) return false;
-  if (rule.is_favorite && !item.is_favorite) return false;
-  if (rule.unread_only && item.is_read) return false;
-  if (rule.has_doi && !item.doi?.trim()) return false;
-  if (rule.has_pdf && !ctx.pdfItemIds.has(item.id)) return false;
-
-  if (rule.tag_id) {
-    const tagged = ctx.tagItemIds[rule.tag_id];
-    if (!tagged || !tagged.includes(item.id)) return false;
-  }
-  if (rule.collection_id) {
-    const members = ctx.collectionItemIds[rule.collection_id];
-    if (!members || !members.includes(item.id)) return false;
-  }
-
-  // Legacy empty-criteria fallback: prevent showing every paper when the user only entered a name.
-  const effectiveQuery = hasExplicitSmartCriteria(rule)
-    ? rule.query?.trim() ?? ''
-    : rule.name?.trim() ?? '';
-
-  if (effectiveQuery) {
-    const haystack = normalizeForMatch(extractScopeText(item, rule.search_scope));
-    const needle = normalizeForMatch(effectiveQuery);
-    if (!needle) return false;
-
-    const mode = hasExplicitSmartCriteria(rule) ? rule.match_mode ?? 'phrase' : 'phrase';
-    if (mode === 'phrase') {
-      if (!containsWholePhrase(haystack, needle)) return false;
-    } else {
-      const hayTokens = new Set(tokenizeNormalized(haystack));
-      const queryTokens = tokenizeNormalized(needle);
-      if (queryTokens.length === 0) return false;
-      if (mode === 'all_words') {
-        if (!queryTokens.every((t) => hayTokens.has(t))) return false;
-      } else {
-        if (!queryTokens.some((t) => hayTokens.has(t))) return false;
-      }
-    }
-  }
-
-  return true;
+  return evaluateCompiledSmartRule(item, compileSmartRule(rule, ctx), ctx.pdfItemIds);
 }
 
 export interface SmartCollectionSuggestion {
