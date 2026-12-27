@@ -15,7 +15,8 @@ use sitasia_core::models::{
 use sitasia_core::plugins::{
     build_libreoffice_oxt_bytes, google_docs_bundle, render_word_manifest_xml,
     sanitize_plugin_origin, GoogleDocsBundle, DEFAULT_DESKTOP_BRIDGE_ORIGIN, WORD_ADDIN_CSS,
-    WORD_ADDIN_HTML, WORD_ADDIN_JS,
+    WORD_ADDIN_HTML, WORD_ADDIN_ICON_128, WORD_ADDIN_ICON_32, WORD_ADDIN_ICON_64, WORD_ADDIN_JS,
+    WORD_ADDIN_LOGO_SVG,
 };
 use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -343,8 +344,39 @@ async fn word_addin_css() -> Response {
     static_plugin_asset("text/css; charset=utf-8", WORD_ADDIN_CSS)
 }
 
+fn static_plugin_binary_asset(content_type: &'static str, body: &'static [u8]) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn word_addin_js() -> Response {
     static_plugin_asset("application/javascript; charset=utf-8", WORD_ADDIN_JS)
+}
+
+async fn word_addin_logo_svg() -> Response {
+    static_plugin_asset("image/svg+xml; charset=utf-8", WORD_ADDIN_LOGO_SVG)
+}
+
+async fn word_addin_icon_32() -> Response {
+    static_plugin_binary_asset("image/png", WORD_ADDIN_ICON_32)
+}
+
+async fn word_addin_icon_64() -> Response {
+    static_plugin_binary_asset("image/png", WORD_ADDIN_ICON_64)
+}
+
+async fn word_addin_icon_128() -> Response {
+    static_plugin_binary_asset("image/png", WORD_ADDIN_ICON_128)
 }
 
 #[derive(Debug, Deserialize)]
@@ -428,6 +460,10 @@ pub fn build_bridge_router(db: DesktopDb) -> Router {
         .route("/word-addin/index.html", get(word_addin_html))
         .route("/word-addin/taskpane.css", get(word_addin_css))
         .route("/word-addin/taskpane.js", get(word_addin_js))
+        .route("/word-addin/logo.svg", get(word_addin_logo_svg))
+        .route("/word-addin/icon-32.png", get(word_addin_icon_32))
+        .route("/word-addin/icon-64.png", get(word_addin_icon_64))
+        .route("/word-addin/icon-128.png", get(word_addin_icon_128))
         .route("/word-addin/manifest.xml", get(word_addin_manifest))
         .route("/plugins/sitasia-writer.oxt", get(libreoffice_oxt_download))
         .route("/plugins/google-docs", get(google_docs_bundle_handler))

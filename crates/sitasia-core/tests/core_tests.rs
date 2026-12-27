@@ -1241,6 +1241,12 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     );
     assert!(manifest.contains("<Version>0.2.0.0</Version>"));
     assert!(manifest.contains(
+        r#"<IconUrl DefaultValue="https://sitasia.example.com/word-addin/icon-64.png" />"#
+    ));
+    assert!(manifest.contains(
+        r#"<HighResolutionIconUrl DefaultValue="https://sitasia.example.com/word-addin/icon-128.png" />"#
+    ));
+    assert!(manifest.contains(
         r#"<SourceLocation DefaultValue="https://sitasia.example.com/word-addin/index.html?a=1&amp;b=2" />"#
     ));
 
@@ -1253,12 +1259,13 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     let eocd_pos = oxt.len() - 22;
     assert_eq!(&oxt[eocd_pos..eocd_pos + 4], b"PK\x05\x06");
     let total_entries = u16::from_le_bytes([oxt[eocd_pos + 10], oxt[eocd_pos + 11]]);
-    assert_eq!(total_entries, 4);
+    assert_eq!(total_entries, 5);
     let oxt_lossy = String::from_utf8_lossy(&oxt);
     for entry in [
         "META-INF/manifest.xml",
         "description.xml",
         "Addons.xcu",
+        "icon.png",
         "python/sitasia_writer.py",
     ] {
         assert!(oxt_lossy.contains(entry), "missing entry {entry} in .oxt");

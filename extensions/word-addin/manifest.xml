@@ -9,6 +9,8 @@
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Sitasia Cite" />
   <Description DefaultValue="Insert scientific citations and bibliographies from Sitasia Desktop (127.0.0.1:23119) or Sitasia Self-Hosted Server." />
+  <IconUrl DefaultValue="http://127.0.0.1:23119/word-addin/icon-64.png" />
+  <HighResolutionIconUrl DefaultValue="http://127.0.0.1:23119/word-addin/icon-128.png" />
   <Hosts>
     <Host Name="Document" />
   </Hosts>

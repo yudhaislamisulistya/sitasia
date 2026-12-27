@@ -6,7 +6,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use sitasia_core::plugins::{
     build_libreoffice_oxt_bytes, google_docs_bundle, render_word_manifest_xml,
-    sanitize_plugin_origin, GoogleDocsBundle, WORD_ADDIN_CSS, WORD_ADDIN_HTML, WORD_ADDIN_JS,
+    sanitize_plugin_origin, GoogleDocsBundle, WORD_ADDIN_CSS, WORD_ADDIN_HTML, WORD_ADDIN_ICON_128,
+    WORD_ADDIN_ICON_32, WORD_ADDIN_ICON_64, WORD_ADDIN_JS, WORD_ADDIN_LOGO_SVG,
 };
 
 use crate::error::{ApiError, ApiResult};
@@ -91,8 +92,36 @@ async fn word_addin_css() -> Response {
     static_asset("text/css; charset=utf-8", WORD_ADDIN_CSS)
 }
 
+fn static_binary_asset(content_type: &'static str, body: &'static [u8]) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn word_addin_js() -> Response {
     static_asset("application/javascript; charset=utf-8", WORD_ADDIN_JS)
+}
+
+async fn word_addin_logo_svg() -> Response {
+    static_asset("image/svg+xml; charset=utf-8", WORD_ADDIN_LOGO_SVG)
+}
+
+async fn word_addin_icon_32() -> Response {
+    static_binary_asset("image/png", WORD_ADDIN_ICON_32)
+}
+
+async fn word_addin_icon_64() -> Response {
+    static_binary_asset("image/png", WORD_ADDIN_ICON_64)
+}
+
+async fn word_addin_icon_128() -> Response {
+    static_binary_asset("image/png", WORD_ADDIN_ICON_128)
 }
 
 async fn word_manifest_xml(
@@ -157,6 +186,10 @@ pub fn word_addin_router() -> Router<AppState> {
         .route("/word-addin/index.html", get(word_addin_html))
         .route("/word-addin/taskpane.css", get(word_addin_css))
         .route("/word-addin/taskpane.js", get(word_addin_js))
+        .route("/word-addin/logo.svg", get(word_addin_logo_svg))
+        .route("/word-addin/icon-32.png", get(word_addin_icon_32))
+        .route("/word-addin/icon-64.png", get(word_addin_icon_64))
+        .route("/word-addin/icon-128.png", get(word_addin_icon_128))
         .route("/word-addin/manifest.xml", get(word_manifest_xml))
 }
 

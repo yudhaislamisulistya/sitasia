@@ -13,7 +13,7 @@ mkdirSync(distDir, { recursive: true });
 const pyScript = `
 import os, sys, zipfile
 root, out_path = sys.argv[1], sys.argv[2]
-entries = ['META-INF/manifest.xml', 'description.xml', 'Addons.xcu', 'python/sitasia_writer.py']
+entries = ['META-INF/manifest.xml', 'description.xml', 'Addons.xcu', 'icon.png', 'python/sitasia_writer.py']
 with zipfile.ZipFile(out_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
     for rel in entries:
         zf.write(os.path.join(root, rel), arcname=rel)
