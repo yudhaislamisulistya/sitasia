@@ -1973,6 +1973,14 @@ export class SitasiaStore {
     this.notify(`Created tag "${tag.name}"`, 'success');
   }
 
+  async updateTag(tid: string, input: { name?: string; color_hex?: string }): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    const updated = await this.api.updateTag(wid, tid, input);
+    this.tags = this.tags.map((t) => (t.id === updated.id ? updated : t));
+    this.notify(`Updated tag "${updated.name}"`, 'success');
+  }
+
   async openExternalUrl(rawUrl: string): Promise<void> {
     const trimmed = rawUrl.trim();
     if (!/^(https?:\/\/|mailto:)/i.test(trimmed)) {
