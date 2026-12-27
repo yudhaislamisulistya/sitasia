@@ -27,6 +27,7 @@ use crate::db::{
     UploadAttachmentResponse, UploadStyleInput,
 };
 use crate::state::DesktopState;
+use crate::updater::{check_github_updates, UpdateInfo};
 use crate::watcher::{export_workspace_bibtex_to_file, WatchFolderHandle};
 
 #[tauri::command(rename_all = "snake_case")]
@@ -643,6 +644,11 @@ pub async fn get_desktop_settings(
         sync_configured: sync_server_url.is_some() && has_token,
         sync_server_url,
     })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn check_for_updates() -> Result<UpdateInfo, String> {
+    check_github_updates().await
 }
 
 #[tauri::command(rename_all = "snake_case")]

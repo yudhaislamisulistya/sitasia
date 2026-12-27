@@ -30,6 +30,7 @@ import type {
   SyncReport,
   SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
@@ -426,6 +427,10 @@ export class TauriApiClient implements SitasiaApiClient {
   // Desktop Automation & Sync
   getDesktopSettings(wid: string): Promise<DesktopSettingsSnapshot> {
     return tauriInvoke<DesktopSettingsSnapshot>('get_desktop_settings', { workspace_id: wid });
+  }
+
+  checkForUpdates(): Promise<UpdateInfo> {
+    return tauriInvoke<UpdateInfo>('check_for_updates');
   }
 
   configureWatchFolder(wid: string, folderPath: string | null): Promise<void> {

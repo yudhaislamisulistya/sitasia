@@ -32,6 +32,7 @@ import type {
   SyncReport,
   SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
@@ -221,6 +222,7 @@ export interface SitasiaApiClient {
 
   // Desktop Automation & Sync
   getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
+  checkForUpdates?(): Promise<UpdateInfo>;
   configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;
   configureAutoExportBib?(wid: string, outputPath: string | null): Promise<number>;
   exportObsidianVault?(wid: string, vaultDir: string): Promise<number>;

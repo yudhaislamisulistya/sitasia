@@ -212,6 +212,17 @@
       {/if}
     </button>
 
+    {#if app.isTauri && app.availableUpdate?.update_available}
+      <button
+        type="button"
+        class="hidden items-center gap-1 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] hover:bg-[var(--accent)]/15 sm:flex"
+        onclick={() => (app.settingsOpen = true)}
+        title="A new Sitasia Desktop release is available"
+      >
+        Update v{app.availableUpdate.latest_version}
+      </button>
+    {/if}
+
     {#if app.isTauri}
       <button
         type="button"

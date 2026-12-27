@@ -6,6 +6,7 @@ pub mod db;
 pub mod error;
 pub mod state;
 pub mod sync_client;
+pub mod updater;
 pub mod watcher;
 
 use std::path::PathBuf;
@@ -127,6 +128,7 @@ pub fn run() {
             commands::format_citations,
             commands::search_items,
             commands::get_desktop_settings,
+            commands::check_for_updates,
             commands::configure_watch_folder,
             commands::configure_auto_export_bib,
             commands::export_obsidian_vault,

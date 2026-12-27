@@ -11,6 +11,7 @@ import type {
   SmartCollection,
   SyncStatus,
   Tag,
+  UpdateInfo,
   UpdateItemInput,
   User,
   Workspace
@@ -145,9 +146,11 @@ export class SitasiaStore {
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
 
-  // Desktop Sync state
+  // Desktop Sync & Updater state
   syncStatus = $state<SyncStatus | null>(null);
   syncing = $state(false);
+  availableUpdate = $state<UpdateInfo | null>(null);
+  checkingUpdates = $state(false);
 
   // Toasts
   toasts = $state<ToastMessage[]>([]);
@@ -352,6 +355,30 @@ export class SitasiaStore {
     }
   }
 
+  async checkForUpdates(silent = false): Promise<UpdateInfo | null> {
+    if (!this.isTauri || !this.api.checkForUpdates || this.checkingUpdates) return null;
+    this.checkingUpdates = true;
+    try {
+      const info = await this.api.checkForUpdates();
+      this.availableUpdate = info;
+      if (!silent) {
+        if (info.update_available) {
+          this.notify(`Update available: Sitasia v${info.latest_version}`, 'info');
+        } else {
+          this.notify(`Sitasia v${info.current_version} is up to date`, 'success');
+        }
+      }
+      return info;
+    } catch (err) {
+      if (!silent) {
+        this.notify(err instanceof Error ? err.message : 'Unable to check updates', 'error');
+      }
+      return null;
+    } finally {
+      this.checkingUpdates = false;
+    }
+  }
+
   async init(): Promise<void> {
     if (typeof document !== 'undefined') {
       this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
@@ -386,6 +413,7 @@ export class SitasiaStore {
       try {
         this.user = await this.api.me();
         await this.loadWorkspaces();
+        void this.checkForUpdates(true);
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Failed to initialize desktop library', 'error');
       } finally {

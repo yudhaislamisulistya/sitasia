@@ -674,6 +674,49 @@
 
         {:else if activeTab === 'desktop' && app.isTauri}
           <div class="space-y-5">
+            <!-- App Updates -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">App Updates</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Current version: <code class="font-mono text-[var(--text-primary)]">v{app.availableUpdate?.current_version ?? '0.1.1'}</code>
+                    {#if app.availableUpdate?.update_available}
+                      · <strong class="text-[var(--accent)]">v{app.availableUpdate.latest_version} available</strong>
+                    {:else if app.availableUpdate}
+                      · Up to date
+                    {/if}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={app.checkingUpdates}
+                  class="flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                  onclick={() => app.checkForUpdates(false)}
+                >
+                  <RefreshCw class="h-3.5 w-3.5 {app.checkingUpdates ? 'animate-spin' : ''}" />
+                  {app.checkingUpdates ? 'Checking...' : 'Check for updates'}
+                </button>
+              </div>
+              {#if app.availableUpdate?.update_available}
+                <div class="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
+                  {#if app.availableUpdate.release_notes}
+                    <p class="whitespace-pre-line text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {app.availableUpdate.release_notes}
+                    </p>
+                  {/if}
+                  <a
+                    href={app.availableUpdate.download_url || app.availableUpdate.release_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)]"
+                  >
+                    Download {app.availableUpdate.asset_name || `v${app.availableUpdate.latest_version}`}
+                  </a>
+                </div>
+              {/if}
+            </div>
+
             <!-- Watch Folder -->
             <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
               <div class="mb-2 flex items-center gap-2">
