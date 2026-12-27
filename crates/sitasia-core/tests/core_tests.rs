@@ -1319,7 +1319,7 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
     let py_result = std::process::Command::new("python3")
         .args([
             "-c",
-            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'python/sitasia_writer.py'], names",
+            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'icon.png', 'python/sitasia_writer.py'], names",
         ])
         .arg(&tmp_path)
         .output();
