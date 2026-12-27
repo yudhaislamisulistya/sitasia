@@ -2,9 +2,12 @@
   import {
     Check,
     Copy,
+    Download,
+    ExternalLink,
     FolderOpen,
     KeyRound,
     Loader2,
+    Puzzle,
     RefreshCw,
     Sliders,
     Trash2,
@@ -16,6 +19,9 @@
   import type {
     AiProvider,
     ApiKeyInfo,
+    GoogleDocsBundle,
+    PluginActionResult,
+    PluginInstallStatus,
     WorkspaceMember,
     WorkspaceRole
   } from '$lib/api/types';
@@ -45,9 +51,18 @@
     formatPdfFilenameFromTemplate(app.pdfFilenameTemplate, SAMPLE_PAPER)
   );
 
-  type SettingsTab = 'general' | 'ai' | 'desktop' | 'api-keys' | 'members';
+  type SettingsTab = 'general' | 'ai' | 'plugins' | 'desktop' | 'api-keys' | 'members';
 
   let activeTab = $state<SettingsTab>('general');
+
+  // Office Plugins & 1-click installer
+  let pluginStatus = $state<PluginInstallStatus | null>(null);
+  let wordServerOrigin = $state('');
+  let wordResult = $state<PluginActionResult | null>(null);
+  let loResult = $state<PluginActionResult | null>(null);
+  let googleDocsBundle = $state<GoogleDocsBundle | null>(null);
+  let pluginsBusy = $state(false);
+  let copiedPluginFile = $state<string | null>(null);
 
   // AI Research Assistant local preferences
   let aiProvider = $state<AiProvider>('ollama');
@@ -137,10 +152,122 @@
       } catch (err) {
         app.notify(err instanceof Error ? err.message : 'Failed to load desktop settings', 'error');
       }
+      await loadPluginData();
       return;
     }
 
-    await Promise.all([refreshApiKeys(), refreshMembers()]);
+    await Promise.all([refreshApiKeys(), refreshMembers(), loadPluginData()]);
+  }
+
+  async function loadPluginData() {
+    if (app.isTauri && app.api.getPluginInstallStatus) {
+      try {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      } catch (err) {
+        app.notify(err instanceof Error ? err.message : 'Failed to read plugin status', 'error');
+      }
+    }
+    if (!googleDocsBundle && app.api.getGoogleDocsBundle) {
+      try {
+        googleDocsBundle = await app.api.getGoogleDocsBundle();
+      } catch (err) {
+        app.notify(
+          err instanceof Error ? err.message : 'Failed to load Google Docs script bundle',
+          'error'
+        );
+      }
+    }
+  }
+
+  async function handleInstallWord() {
+    if (!app.api.installWordPlugin) return;
+    pluginsBusy = true;
+    try {
+      const origin = wordServerOrigin.trim() || null;
+      const res = await app.api.installWordPlugin(origin);
+      wordResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Word add-in install failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleUninstallWord() {
+    if (!app.api.uninstallWordPlugin) return;
+    pluginsBusy = true;
+    try {
+      const res = await app.api.uninstallWordPlugin();
+      wordResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Word add-in uninstall failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleInstallLibreOffice() {
+    if (!app.api.installLibreOfficePlugin) return;
+    pluginsBusy = true;
+    try {
+      const res = await app.api.installLibreOfficePlugin();
+      loResult = res;
+      if (app.api.getPluginInstallStatus) {
+        pluginStatus = await app.api.getPluginInstallStatus();
+      }
+      app.notify(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'LibreOffice install failed', 'error');
+    } finally {
+      pluginsBusy = false;
+    }
+  }
+
+  async function handleCopyGoogleDocsFile(key: 'code_gs' | 'sidebar_html' | 'appsscript_json', label: string) {
+    if (!googleDocsBundle && app.api.getGoogleDocsBundle) {
+      googleDocsBundle = await app.api.getGoogleDocsBundle();
+    }
+    if (!googleDocsBundle) return;
+    await copyToClipboard(googleDocsBundle[key]);
+    copiedPluginFile = key;
+    app.notify(`Copied ${label} to clipboard`, 'success');
+    setTimeout(() => {
+      if (copiedPluginFile === key) copiedPluginFile = null;
+    }, 2000);
+  }
+
+  function wordManifestHref(): string {
+    if (app.api.getWordManifestDownloadUrl) {
+      return app.api.getWordManifestDownloadUrl(app.isTauri ? wordServerOrigin : null);
+    }
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/word-addin/manifest.xml'
+      : '/word-addin/manifest.xml';
+  }
+
+  function libreOfficeOxtHref(): string {
+    if (app.api.getLibreOfficeOxtDownloadUrl) {
+      return app.api.getLibreOfficeOxtDownloadUrl();
+    }
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/plugins/sitasia-writer.oxt'
+      : '/api/v1/plugins/libreoffice/sitasia-writer.oxt';
+  }
+
+  function wordTaskPaneHref(): string {
+    const customOrigin = app.isTauri ? wordServerOrigin.trim().replace(/\/+$/, '') : '';
+    if (customOrigin) return `${customOrigin}/word-addin/index.html`;
+    return app.isTauri
+      ? 'http://127.0.0.1:23119/word-addin/index.html'
+      : '/word-addin/index.html';
   }
 
   async function refreshApiKeys() {
@@ -379,6 +506,21 @@
           onclick={() => (activeTab = 'ai')}
         >
           AI Assistant
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'plugins'}
+          class="rounded-t-md border-b-2 px-3 py-2 text-xs font-medium transition-colors {activeTab === 'plugins'
+            ? 'border-[var(--accent)] text-[var(--accent)]'
+            : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+          onclick={() => {
+            activeTab = 'plugins';
+            void loadPluginData();
+          }}
+        >
+          Plugins
         </button>
 
         {#if app.isTauri}
@@ -671,6 +813,239 @@
               </div>
             </div>
           </form>
+
+        {:else if activeTab === 'plugins'}
+          <div class="space-y-4">
+            <div class="flex items-start gap-2 text-[var(--text-muted)]">
+              <Puzzle class="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <p class="leading-relaxed">
+                Sitasia now hosts the Word add-in task pane and packages the LibreOffice extension directly —
+                no manual <code class="font-mono text-[var(--text-primary)]">http-server</code> required.
+              </p>
+            </div>
+
+            <!-- Microsoft Word Add-in -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">Microsoft Word Add-in</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Hosted at <code class="font-mono text-[10.5px] text-[var(--text-primary)]">{wordTaskPaneHref()}</code>
+                  </p>
+                </div>
+                {#if app.isTauri && pluginStatus}
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10.5px] font-medium {pluginStatus.word_installed
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'}"
+                  >
+                    {pluginStatus.word_installed ? 'Installed' : 'Not installed'}
+                  </span>
+                {:else}
+                  <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--accent)]">
+                    Built-in Hosting
+                  </span>
+                {/if}
+              </div>
+
+              {#if app.isTauri}
+                <div class="mt-3">
+                  <label for="word-server-origin" class="mb-1 block font-medium text-[var(--text-secondary)]">
+                    Optional Self-Hosted HTTPS Server URL (leave blank for Local Bridge)
+                  </label>
+                  <input
+                    id="word-server-origin"
+                    type="url"
+                    bind:value={wordServerOrigin}
+                    placeholder={syncServerUrl || 'http://127.0.0.1:23119 (default Desktop Bridge)'}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              {/if}
+
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                {#if app.isTauri}
+                  <button
+                    type="button"
+                    disabled={pluginsBusy}
+                    class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    onclick={handleInstallWord}
+                  >
+                    {#if pluginsBusy}
+                      <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    {:else}
+                      <Puzzle class="h-3.5 w-3.5" />
+                    {/if}
+                    {pluginStatus?.word_installed ? 'Reinstall Word Add-in' : '1-Click Install Word Add-in'}
+                  </button>
+                  {#if pluginStatus?.word_installed}
+                    <button
+                      type="button"
+                      disabled={pluginsBusy}
+                      class="rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+                      onclick={handleUninstallWord}
+                    >
+                      Uninstall
+                    </button>
+                  {/if}
+                {/if}
+                <a
+                  href={wordManifestHref()}
+                  download="sitasia-word-manifest.xml"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  Download manifest.xml
+                </a>
+                <a
+                  href={wordTaskPaneHref()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <ExternalLink class="h-3.5 w-3.5" />
+                  Open Task Pane
+                </a>
+              </div>
+
+              {#if wordResult}
+                <div class="mt-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed">
+                  <div class="font-medium text-[var(--text-primary)]">{wordResult.message}</div>
+                  <div class="mt-1 text-[var(--text-secondary)]">{wordResult.next_step}</div>
+                </div>
+              {:else if app.isTauri && pluginStatus?.word_installed}
+                <div class="mt-3 flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  <span class="truncate">{pluginStatus.word_manifest_path}</span>
+                  <button
+                    type="button"
+                    aria-label="Copy Word manifest path"
+                    class="shrink-0 rounded p-1 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    onclick={() => {
+                      if (!pluginStatus) return;
+                      void copyToClipboard(pluginStatus.word_manifest_path);
+                      app.notify('Manifest path copied', 'success');
+                    }}
+                  >
+                    <Copy class="h-3 w-3" />
+                  </button>
+                </div>
+              {:else if !app.isTauri}
+                <p class="mt-2.5 text-[11px] text-[var(--text-muted)]">
+                  Download <code>manifest.xml</code> and upload it in Word (<strong>Insert → Add-ins → Upload My Add-in</strong>). Inside the task pane, switch mode to <strong>Sitasia Self-Hosted Server</strong> and paste an API key from the API Keys tab.
+                </p>
+              {/if}
+            </div>
+
+            <!-- LibreOffice Writer (.oxt) -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-semibold text-[var(--text-primary)]">LibreOffice Writer Extension (.oxt)</h3>
+                  <p class="mt-0.5 text-[var(--text-muted)]">
+                    Connects Writer directly to your Sitasia Desktop Local Bridge.
+                  </p>
+                </div>
+                {#if app.isTauri && pluginStatus}
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[10.5px] font-medium {pluginStatus.libreoffice_installed
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'}"
+                  >
+                    {#if pluginStatus.libreoffice_installed}
+                      Installed
+                    {:else if pluginStatus.libreoffice_unopkg_path}
+                      unopkg ready
+                    {:else}
+                      Manual .oxt
+                    {/if}
+                  </span>
+                {/if}
+              </div>
+
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                {#if app.isTauri}
+                  <button
+                    type="button"
+                    disabled={pluginsBusy}
+                    class="flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    onclick={handleInstallLibreOffice}
+                  >
+                    {#if pluginsBusy}
+                      <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    {:else}
+                      <Puzzle class="h-3.5 w-3.5" />
+                    {/if}
+                    1-Click Install to LibreOffice
+                  </button>
+                {/if}
+                <a
+                  href={libreOfficeOxtHref()}
+                  download="sitasia-writer.oxt"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                  Download sitasia-writer.oxt
+                </a>
+              </div>
+
+              {#if loResult}
+                <div class="mt-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed">
+                  <div class="font-medium {loResult.ok ? 'text-[var(--text-primary)]' : 'text-[var(--danger)]'}">
+                    {loResult.message}
+                  </div>
+                  <div class="mt-1 text-[var(--text-secondary)]">{loResult.next_step}</div>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Google Docs Add-on (Apps Script) -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <h3 class="font-semibold text-[var(--text-primary)]">Google Docs Add-on (Apps Script)</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                1. Open your Google Doc → <strong>Extensions → Apps Script</strong>.
+                2. Paste the three files below (enable <em>appsscript.json</em> under Project Settings).
+                3. Reload the document and enter your Server URL + API key in <strong>Sitasia Cite</strong>.
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('code_gs', 'Code.gs')}
+                >
+                  {#if copiedPluginFile === 'code_gs'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy Code.gs
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('sidebar_html', 'Sidebar.html')}
+                >
+                  {#if copiedPluginFile === 'sidebar_html'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy Sidebar.html
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  onclick={() => handleCopyGoogleDocsFile('appsscript_json', 'appsscript.json')}
+                >
+                  {#if copiedPluginFile === 'appsscript_json'}
+                    <Check class="h-3.5 w-3.5 text-[var(--accent)]" />
+                  {:else}
+                    <Copy class="h-3.5 w-3.5" />
+                  {/if}
+                  Copy appsscript.json
+                </button>
+              </div>
+            </div>
+          </div>
 
         {:else if activeTab === 'desktop' && app.isTauri}
           <div class="space-y-5">

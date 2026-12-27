@@ -4,6 +4,7 @@ pub mod bridge;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod plugin_installer;
 pub mod state;
 pub mod sync_client;
 pub mod updater;
@@ -135,6 +136,11 @@ pub fn run() {
             commands::configure_sync_server,
             commands::trigger_sync_now,
             commands::get_sync_status,
+            commands::get_plugin_install_status,
+            commands::install_word_plugin,
+            commands::uninstall_word_plugin,
+            commands::install_libreoffice_plugin,
+            commands::get_google_docs_bundle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sitasia desktop application");

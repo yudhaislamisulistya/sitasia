@@ -548,6 +548,14 @@ impl DesktopDb {
         Ok((key, path))
     }
 
+    /// Return the desktop app data directory backing this SQLite database and blob store.
+    pub fn data_dir(&self) -> PathBuf {
+        self.blobs_dir
+            .parent()
+            .unwrap_or(&self.blobs_dir)
+            .to_path_buf()
+    }
+
     pub async fn put_blob(&self, sha256: &str, data: &[u8]) -> DesktopResult<(String, bool)> {
         let (key, path) = self.blob_path(sha256)?;
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {

@@ -474,3 +474,69 @@ async fn bridge_hosts_word_addin_and_plugin_downloads() {
     let oxt = to_bytes(oxt_resp.into_body(), 5 * 1024 * 1024).await.unwrap();
     assert!(oxt.starts_with(b"PK\x03\x04"));
 }
+
+#[test]
+fn plugin_installer_word_and_oxt_files() {
+    use sitasia_desktop_lib::plugin_installer::{
+        get_plugin_install_status_with, install_libreoffice_plugin_with, install_word_plugin_with,
+        resolve_word_manifest_path, uninstall_word_plugin_with,
+    };
+
+    let home = tempfile::tempdir().expect("home tempdir");
+    let data = tempfile::tempdir().expect("data tempdir");
+
+    // macOS sideload path uses Microsoft Word container wef directory.
+    let mac_path = resolve_word_manifest_path("macos", Some(home.path()), data.path());
+    assert!(mac_path
+        .to_string_lossy()
+        .ends_with("Library/Containers/com.microsoft.Word/Data/Documents/wef/sitasia-word-manifest.xml"));
+
+    // Install with default Desktop Bridge origin.
+    let installed = install_word_plugin_with("macos", Some(home.path()), data.path(), None)
+        .expect("install word plugin");
+    assert!(installed.ok && installed.installed);
+    assert_eq!(
+        installed.source_url.as_deref(),
+        Some("http://127.0.0.1:23119/word-addin/index.html")
+    );
+
+    let status = get_plugin_install_status_with("macos", Some(home.path()), data.path(), None);
+    assert!(status.word_installed);
+    assert!(status.word_auto_sideload_supported);
+    assert_eq!(
+        status.word_source_url.as_deref(),
+        Some("http://127.0.0.1:23119/word-addin/index.html")
+    );
+
+    // Re-install with custom HTTPS self-hosted server origin.
+    let custom = install_word_plugin_with(
+        "macos",
+        Some(home.path()),
+        data.path(),
+        Some("https://sitasia.campus.edu/"),
+    )
+    .expect("install word plugin with server origin");
+    assert_eq!(
+        custom.source_url.as_deref(),
+        Some("https://sitasia.campus.edu/word-addin/index.html")
+    );
+    assert!(install_word_plugin_with(
+        "macos",
+        Some(home.path()),
+        data.path(),
+        Some("javascript:alert(1)"),
+    )
+    .is_err());
+
+    // Uninstall removes manifest cleanly.
+    let removed = uninstall_word_plugin_with("macos", Some(home.path()), data.path())
+        .expect("uninstall word plugin");
+    assert!(removed.ok && !removed.installed);
+    assert!(!mac_path.exists());
+
+    // LibreOffice .oxt saved cleanly even when unopkg is absent.
+    let lo_res = install_libreoffice_plugin_with(data.path(), None).expect("save oxt");
+    assert!(lo_res.ok && !lo_res.installed);
+    let oxt_bytes = std::fs::read(&lo_res.path).expect("read saved oxt");
+    assert!(oxt_bytes.starts_with(b"PK\x03\x04"));
+}

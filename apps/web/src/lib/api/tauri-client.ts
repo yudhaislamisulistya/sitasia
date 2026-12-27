@@ -17,11 +17,14 @@ import type {
   DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
   ListItemsParams,
   Note,
+  PluginActionResult,
+  PluginInstallStatus,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -464,5 +467,38 @@ export class TauriApiClient implements SitasiaApiClient {
 
   getSyncStatus(wid: string): Promise<SyncStatus> {
     return tauriInvoke<SyncStatus>('get_sync_status', { workspace_id: wid });
+  }
+
+  // Office Plugins & 1-Click Installer
+  getPluginInstallStatus(): Promise<PluginInstallStatus> {
+    return tauriInvoke<PluginInstallStatus>('get_plugin_install_status');
+  }
+
+  installWordPlugin(serverOrigin?: string | null): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('install_word_plugin', {
+      server_origin: serverOrigin?.trim() || null
+    });
+  }
+
+  uninstallWordPlugin(): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('uninstall_word_plugin');
+  }
+
+  installLibreOfficePlugin(): Promise<PluginActionResult> {
+    return tauriInvoke<PluginActionResult>('install_libreoffice_plugin');
+  }
+
+  getGoogleDocsBundle(): Promise<GoogleDocsBundle> {
+    return tauriInvoke<GoogleDocsBundle>('get_google_docs_bundle');
+  }
+
+  getWordManifestDownloadUrl(origin?: string | null): string {
+    const trimmed = origin?.trim();
+    const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';
+    return `http://127.0.0.1:23119/word-addin/manifest.xml${qs}`;
+  }
+
+  getLibreOfficeOxtDownloadUrl(): string {
+    return 'http://127.0.0.1:23119/plugins/sitasia-writer.oxt';
   }
 }

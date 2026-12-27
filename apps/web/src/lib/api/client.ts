@@ -19,11 +19,14 @@ import type {
   DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
   ListItemsParams,
   Note,
+  PluginActionResult,
+  PluginInstallStatus,
   ReferenceFormat,
   SearchParams,
   SearchResponse,
@@ -229,6 +232,15 @@ export interface SitasiaApiClient {
   configureSyncServer?(serverUrl: string, token: string): Promise<void>;
   triggerSyncNow?(wid: string): Promise<SyncReport>;
   getSyncStatus?(wid: string): Promise<SyncStatus>;
+
+  // Office Plugins & 1-Click Installer
+  getPluginInstallStatus?(): Promise<PluginInstallStatus>;
+  installWordPlugin?(serverOrigin?: string | null): Promise<PluginActionResult>;
+  uninstallWordPlugin?(): Promise<PluginActionResult>;
+  installLibreOfficePlugin?(): Promise<PluginActionResult>;
+  getGoogleDocsBundle?(): Promise<GoogleDocsBundle>;
+  getWordManifestDownloadUrl?(origin?: string | null): string;
+  getLibreOfficeOxtDownloadUrl?(): string;
 }
 
 /** Detect whether the frontend is executing inside the Tauri v2 desktop shell. */

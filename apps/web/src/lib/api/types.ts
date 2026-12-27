@@ -505,3 +505,31 @@ export interface SmartCollection {
   has_doi?: boolean;
   has_pdf?: boolean;
 }
+
+export interface PluginInstallStatus {
+  os: string;
+  bridge_word_url: string;
+  word_manifest_path: string;
+  word_installed: boolean;
+  word_source_url: string | null;
+  word_auto_sideload_supported: boolean;
+  libreoffice_oxt_path: string;
+  libreoffice_oxt_saved: boolean;
+  libreoffice_unopkg_path: string | null;
+  libreoffice_installed: boolean;
+}
+
+export interface PluginActionResult {
+  ok: boolean;
+  installed: boolean;
+  path: string;
+  source_url: string | null;
+  message: string;
+  next_step: string;
+}
+
+export interface GoogleDocsBundle {
+  appsscript_json: string;
+  code_gs: string;
+  sidebar_html: string;
+}

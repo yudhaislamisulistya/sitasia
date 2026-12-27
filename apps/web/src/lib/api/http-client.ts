@@ -19,6 +19,7 @@ import type {
   CreateApiKeyResponse,
   DuplicateCandidate,
   FormatCitationsResponse,
+  GoogleDocsBundle,
   ImportResult,
   Item,
   ItemDraft,
@@ -716,5 +717,20 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<void>(`/workspaces/${wid}/members/${userId}`, {
       method: 'DELETE'
     });
+  }
+
+  // Office Plugins & Hosted Downloads
+  getGoogleDocsBundle(): Promise<GoogleDocsBundle> {
+    return this.requestJson<GoogleDocsBundle>('/plugins/google-docs');
+  }
+
+  getWordManifestDownloadUrl(origin?: string | null): string {
+    const trimmed = origin?.trim();
+    const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';
+    return `${this.baseUrl}/plugins/word/manifest.xml${qs}`;
+  }
+
+  getLibreOfficeOxtDownloadUrl(): string {
+    return `${this.baseUrl}/plugins/libreoffice/sitasia-writer.oxt`;
   }
 }
