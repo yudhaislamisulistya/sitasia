@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     ArrowLeft,
+    Award,
     BookMarked,
     CircleDot,
     Copy,
@@ -153,6 +154,20 @@
           Unread
         </span>
         <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{unreadCount}</span>
+      </button>
+
+      <button
+        type="button"
+        class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] transition-colors {app.view === 'my-publications'
+          ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => app.setView('my-publications')}
+      >
+        <span class="flex items-center gap-2">
+          <Award class="h-3.5 w-3.5 text-[var(--accent)]" />
+          My Publications
+        </span>
+        <span class="tabular-nums text-[11px] text-[var(--text-muted)]">{app.myPublicationItems.length}</span>
       </button>
 
       <button

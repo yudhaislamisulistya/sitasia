@@ -7,6 +7,8 @@ import type {
   AnnotationType,
   ApiKeyInfo,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -100,6 +102,12 @@ export interface SitasiaApiClient {
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
   lookupByTitle(title: string): Promise<ItemDraft | null>;
   searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse>;
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]>;
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse>;
   fetchCitationGraph(input: {
     doi?: string | null;
     title?: string | null;

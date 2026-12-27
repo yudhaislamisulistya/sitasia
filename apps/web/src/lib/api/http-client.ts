@@ -8,6 +8,8 @@ import type {
   AnnotationType,
   ApiKeyInfo,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -326,6 +328,24 @@ export class HttpApiClient implements SitasiaApiClient {
 
   searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
     return this.requestJson<PaperSearchResponse>('/lookup/search', {
+      method: 'POST',
+      body: JSON.stringify(input)
+    });
+  }
+
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]> {
+    return this.requestJson<AuthorProfileSummary[]>('/lookup/authors/search', {
+      method: 'POST',
+      body: JSON.stringify({ query })
+    });
+  }
+
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse> {
+    return this.requestJson<AuthorWorksResponse>('/lookup/authors/works', {
       method: 'POST',
       body: JSON.stringify(input)
     });

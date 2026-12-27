@@ -6,6 +6,8 @@ import type {
   AnnotationPosition,
   AnnotationType,
   Attachment,
+  AuthorProfileSummary,
+  AuthorWorksResponse,
   AuthResponse,
   AuthTokens,
   CheckRetractionResponse,
@@ -179,6 +181,22 @@ export class TauriApiClient implements SitasiaApiClient {
 
   searchPapers(input: PaperSearchQuery): Promise<PaperSearchResponse> {
     return tauriInvoke<PaperSearchResponse>('search_papers', { query: input });
+  }
+
+  searchAuthorProfiles(query: string): Promise<AuthorProfileSummary[]> {
+    return tauriInvoke<AuthorProfileSummary[]>('search_author_profiles', { query });
+  }
+
+  fetchAuthorWorks(input: {
+    openalex_id?: string | null;
+    orcid?: string | null;
+    sinta_id?: string | null;
+  }): Promise<AuthorWorksResponse> {
+    return tauriInvoke<AuthorWorksResponse>('fetch_author_works', {
+      openalex_id: input.openalex_id || null,
+      orcid: input.orcid || null,
+      sinta_id: input.sinta_id || null
+    });
   }
 
   fetchCitationGraph(input: {

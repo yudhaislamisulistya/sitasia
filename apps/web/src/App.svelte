@@ -9,6 +9,7 @@
   import CommandPalette from '$lib/components/CommandPalette.svelte';
   import ImportExportModal from '$lib/components/ImportExportModal.svelte';
   import Inspector from '$lib/components/Inspector.svelte';
+  import MyPublicationsView from '$lib/components/MyPublicationsView.svelte';
   import NewItemModal from '$lib/components/NewItemModal.svelte';
   import PaperDiscoveryView from '$lib/components/PaperDiscoveryView.svelte';
   import PdfReader from '$lib/components/PdfReader.svelte';
@@ -62,7 +63,11 @@
     <main class="relative flex min-h-0 flex-1 overflow-hidden">
       {#if app.activeTabId === 'library'}
         <Sidebar />
-        <VirtualItemList />
+        {#if app.view === 'my-publications'}
+          <MyPublicationsView />
+        {:else}
+          <VirtualItemList />
+        {/if}
         <Inspector />
       {:else if app.activeTabId === 'discover'}
         <PaperDiscoveryView />

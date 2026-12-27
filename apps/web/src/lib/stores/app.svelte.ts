@@ -3,6 +3,7 @@ import type {
   AiConfig,
   Attachment,
   CitationStyle,
+  ClaimedResearcherProfile,
   Collection,
   DuplicateCandidate,
   Item,
@@ -32,6 +33,7 @@ export type LibraryView =
   | 'all'
   | 'favorites'
   | 'unread'
+  | 'my-publications'
   | 'trash'
   | 'duplicates'
   | 'collection'
@@ -156,6 +158,7 @@ export class SitasiaStore {
   activeTagId = $state<string | null>(null);
   activeSmartId = $state<string | null>(null);
   smartCollections = $state<SmartCollection[]>([]);
+  claimedProfile = $state<ClaimedResearcherProfile | null>(null);
   smartTagItemIds = $state<Record<string, string[]>>({});
   smartCollectionItemIds = $state<Record<string, string[]>>({});
   pdfItemIds = $state<Set<string>>(new Set());
@@ -209,6 +212,9 @@ export class SitasiaStore {
 
   personalWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'personal'));
   groupWorkspaces = $derived(this.workspaces.filter((w) => w.type === 'group'));
+  myPublicationItems = $derived(
+    this.items.filter((i) => i.extra_json?.my_publication === true)
+  );
 
   itemsById = $derived.by(() => {
     const map = new Map<string, Item>();
@@ -249,6 +255,8 @@ export class SitasiaStore {
       list = list.filter((i) => i.is_favorite);
     } else if (this.view === 'unread') {
       list = list.filter((i) => !i.is_read);
+    } else if (this.view === 'my-publications') {
+      list = list.filter((i) => i.extra_json?.my_publication === true);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
     } else if (this.view === 'smart' && this.activeSmartId) {
@@ -629,6 +637,50 @@ export class SitasiaStore {
     this.notify(`Created group "${ws.name}"`, 'success');
   }
 
+  private claimedProfileStorageKey(wid: string): string {
+    return `sitasia.claimedProfile.${wid}`;
+  }
+
+  private loadClaimedProfile(wid: string): void {
+    try {
+      const raw = localStorage.getItem(this.claimedProfileStorageKey(wid));
+      this.claimedProfile = raw ? (JSON.parse(raw) as ClaimedResearcherProfile) : null;
+    } catch {
+      this.claimedProfile = null;
+    }
+  }
+
+  setClaimedProfile(profile: ClaimedResearcherProfile | null): void {
+    this.claimedProfile = profile;
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      if (profile) {
+        localStorage.setItem(this.claimedProfileStorageKey(wid), JSON.stringify(profile));
+      } else {
+        localStorage.removeItem(this.claimedProfileStorageKey(wid));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async toggleMyPublication(itemId: string): Promise<void> {
+    const item = this.itemsById.get(itemId);
+    if (!item) return;
+    const nextFlag = item.extra_json?.my_publication !== true;
+    await this.updateItem(itemId, {
+      extra_json: {
+        ...item.extra_json,
+        my_publication: nextFlag
+      }
+    });
+    this.notify(
+      nextFlag ? 'Marked as My Publication' : 'Removed from My Publications',
+      'success'
+    );
+  }
+
   private smartStorageKey(wid: string): string {
     return `sitasia.smartCollections.${wid}`;
   }
@@ -835,6 +887,7 @@ export class SitasiaStore {
     this.selectedIds = [];
     this.checkedIds = [];
     this.loadSmartCollections(wid);
+    this.loadClaimedProfile(wid);
     await this.refreshWorkspaceData();
   }
 

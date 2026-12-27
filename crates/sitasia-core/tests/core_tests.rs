@@ -1508,3 +1508,55 @@ fn paper_search_parsers_and_dedup_merge() {
     assert!(merged[0].sources.contains(&"semantic_scholar".to_string()));
     assert!(merged[0].oa_pdf_url.is_some());
 }
+
+#[test]
+fn author_profile_openalex_orcid_and_sinta_parsers() {
+    use sitasia_core::lookup::author_profile::{
+        parse_openalex_authors_json, parse_orcid_works_json, parse_sinta_author_html,
+    };
+
+    let oa = r#"{
+        "results": [{
+            "id": "https://openalex.org/A5001234567",
+            "display_name": "Yudha Islami Sulistya",
+            "orcid": "https://orcid.org/0000-0002-1234-5678",
+            "works_count": 24,
+            "cited_by_count": 180,
+            "last_known_institutions": [{"display_name": "Universitas Indonesia"}],
+            "summary_stats": {"h_index": 7, "i10_index": 5}
+        }]
+    }"#;
+    let profiles = parse_openalex_authors_json(oa).expect("parse authors");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].id, "A5001234567");
+    assert_eq!(profiles[0].orcid.as_deref(), Some("0000-0002-1234-5678"));
+    assert_eq!(profiles[0].h_index, Some(7));
+
+    let orcid = r#"{
+        "group": [{
+            "work-summary": [{
+                "put-code": 42,
+                "title": {"title": {"value": "Adaptive Routing for Campus Networks"}},
+                "publication-date": {"year": {"value": "2024"}},
+                "journal-title": {"value": "Jurnal Jaringan"},
+                "external-ids": {"external-id": [{"external-id-type": "doi", "external-id-value": "10.1234/jj.2024.42"}]}
+            }]
+        }]
+    }"#;
+    let works = parse_orcid_works_json(orcid).expect("parse orcid works");
+    assert_eq!(works.len(), 1);
+    assert_eq!(works[0].doi.as_deref(), Some("10.1234/jj.2024.42"));
+    assert_eq!(works[0].year, Some(2024));
+
+    let sinta_html = r#"
+        <h3><a href="#">Yudha Islami Sulistya</a></h3>
+        <div class="meta-profile"><a href="#">Universitas Contoh</a></div>
+        <div class="stat-num">412</div><div class="stat-text">SINTA Score Overall</div>
+        <div class="stat-num">185</div><div class="stat-text">SINTA Score 3Yr</div>
+    "#;
+    let sinta = parse_sinta_author_html(sinta_html, "6123456");
+    assert_eq!(sinta.name.as_deref(), Some("Yudha Islami Sulistya"));
+    assert_eq!(sinta.affiliation.as_deref(), Some("Universitas Contoh"));
+    assert_eq!(sinta.sinta_score_overall.as_deref(), Some("412"));
+    assert_eq!(sinta.sinta_score_3yr.as_deref(), Some("185"));
+}

@@ -96,6 +96,8 @@ pub fn run() {
             commands::lookup_identifier,
             commands::lookup_by_title,
             commands::search_papers,
+            commands::search_author_profiles,
+            commands::fetch_author_works,
             commands::fetch_citation_graph,
             commands::ai_ask_paper,
             commands::ai_summarize_paper,

@@ -578,3 +578,48 @@ export interface PaperSearchResponse {
   warnings: string[];
   cached: boolean;
 }
+
+export interface AuthorProfileSummary {
+  id: string;
+  display_name: string;
+  affiliation?: string | null;
+  orcid?: string | null;
+  sinta_id?: string | null;
+  works_count: number;
+  cited_by_count: number;
+  h_index?: number | null;
+  i10_index?: number | null;
+  source: string;
+  profile_url?: string | null;
+}
+
+export interface SintaProfileSummary {
+  sinta_id: string;
+  name?: string | null;
+  affiliation?: string | null;
+  sinta_score_overall?: string | null;
+  sinta_score_3yr?: string | null;
+  profile_url: string;
+}
+
+export interface AuthorWorksResponse {
+  profile: AuthorProfileSummary;
+  sinta?: SintaProfileSummary | null;
+  works: PaperSearchResult[];
+  warnings: string[];
+}
+
+export interface ClaimedResearcherProfile {
+  openalex_id?: string | null;
+  display_name: string;
+  affiliation?: string | null;
+  orcid?: string | null;
+  sinta_id?: string | null;
+  scholar_url?: string | null;
+  cited_by_count?: number;
+  h_index?: number | null;
+  i10_index?: number | null;
+  sinta_score_overall?: string | null;
+  sinta_score_3yr?: string | null;
+  last_synced_at?: string | null;
+}

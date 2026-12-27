@@ -10,6 +10,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{normalize_doi, ItemDraft};
 
 pub mod arxiv;
+pub mod author_profile;
 pub mod citation_graph;
 pub mod crossref;
 pub mod open_access;
@@ -233,6 +234,24 @@ impl MetadataLookupClient {
         max_per_group: usize,
     ) -> CoreResult<citation_graph::CitationGraph> {
         citation_graph::fetch_citation_graph(&self.http, doi, title, max_per_group).await
+    }
+
+    /// Search researcher profiles via OpenAlex by name or ORCID.
+    pub async fn search_author_profiles(
+        &self,
+        query: &str,
+    ) -> CoreResult<Vec<author_profile::AuthorProfileSummary>> {
+        author_profile::search_authors_openalex(&self.http, query).await
+    }
+
+    /// Fetch works and profile metrics for a claimed OpenAlex, ORCID, and/or SINTA profile.
+    pub async fn fetch_author_works(
+        &self,
+        openalex_id: Option<&str>,
+        orcid: Option<&str>,
+        sinta_id: Option<&str>,
+    ) -> CoreResult<author_profile::AuthorWorksResponse> {
+        author_profile::fetch_claimed_author_works(&self.http, openalex_id, orcid, sinta_id).await
     }
 
     /// Search papers concurrently across OpenAlex, Semantic Scholar, Crossref, and arXiv

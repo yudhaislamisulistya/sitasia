@@ -8,6 +8,7 @@ use sitasia_core::ai::{
     StructuredPaperSummary,
 };
 use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::lookup::author_profile::{AuthorProfileSummary, AuthorWorksResponse};
 use sitasia_core::lookup::citation_graph::CitationGraph;
 use sitasia_core::lookup::paper_search::{PaperSearchQuery, PaperSearchResponse};
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
@@ -241,6 +242,36 @@ pub async fn search_papers(
     state
         .lookup
         .search_papers(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn search_author_profiles(
+    state: State<'_, DesktopState>,
+    query: String,
+) -> Result<Vec<AuthorProfileSummary>, String> {
+    state
+        .lookup
+        .search_author_profiles(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fetch_author_works(
+    state: State<'_, DesktopState>,
+    openalex_id: Option<String>,
+    orcid: Option<String>,
+    sinta_id: Option<String>,
+) -> Result<AuthorWorksResponse, String> {
+    state
+        .lookup
+        .fetch_author_works(
+            openalex_id.as_deref(),
+            orcid.as_deref(),
+            sinta_id.as_deref(),
+        )
         .await
         .map_err(|e| e.to_string())
 }
