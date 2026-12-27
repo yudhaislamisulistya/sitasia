@@ -374,3 +374,145 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+export interface CitationCompletenessField {
+  key: string;
+  label: string;
+  inputId: string;
+  required: boolean;
+  hint: string;
+}
+
+export interface CitationCompletenessReport {
+  score: number;
+  complete: boolean;
+  missingRequired: CitationCompletenessField[];
+  missingRecommended: CitationCompletenessField[];
+}
+
+export interface CitationCompletenessInput {
+  item_type: ItemType;
+  title: string;
+  authors: Author[];
+  year?: number | null;
+  venue?: string | null;
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
+  publisher?: string | null;
+  doi?: string | null;
+  isbn?: string | null;
+  issn?: string | null;
+  arxiv_id?: string | null;
+  url?: string | null;
+  abstract_text?: string | null;
+}
+
+const COMPLETENESS_SPECS: Record<
+  string,
+  { key: keyof CitationCompletenessInput; label: string; inputId: string; required: boolean; hint: string }[]
+> = {
+  'article-journal': [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Full article title' },
+    { key: 'authors', label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'At least one author' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: true, hint: 'Publication year' },
+    { key: 'venue', label: 'Journal', inputId: 'ins-venue', required: true, hint: 'Journal name' },
+    { key: 'volume', label: 'Volume', inputId: 'ins-vol', required: false, hint: 'Volume number' },
+    { key: 'issue', label: 'Issue', inputId: 'ins-iss', required: false, hint: 'Issue / number' },
+    { key: 'pages', label: 'Pages', inputId: 'ins-pages', required: false, hint: 'Page range (e.g. 12-24)' },
+    { key: 'doi', label: 'DOI', inputId: 'ins-doi', required: false, hint: 'Persistent DOI link' }
+  ],
+  'paper-conference': [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Full paper title' },
+    { key: 'authors', label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'At least one author' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: true, hint: 'Conference year' },
+    { key: 'venue', label: 'Conference', inputId: 'ins-venue', required: true, hint: 'Proceedings or conference name' },
+    { key: 'pages', label: 'Pages', inputId: 'ins-pages', required: false, hint: 'Page range' },
+    { key: 'publisher', label: 'Publisher', inputId: 'ins-publisher', required: false, hint: 'e.g. IEEE, ACM, Springer' },
+    { key: 'doi', label: 'DOI', inputId: 'ins-doi', required: false, hint: 'Persistent DOI link' }
+  ],
+  book: [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Book title' },
+    { key: 'authors', label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'Author(s) or editor(s)' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: true, hint: 'Publication year' },
+    { key: 'publisher', label: 'Publisher', inputId: 'ins-publisher', required: true, hint: 'Publishing house' },
+    { key: 'isbn', label: 'ISBN', inputId: 'ins-isbn', required: false, hint: 'ISBN-10 or ISBN-13' }
+  ],
+  chapter: [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Chapter title' },
+    { key: 'authors', label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'Chapter author(s)' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: true, hint: 'Publication year' },
+    { key: 'venue', label: 'Book title', inputId: 'ins-venue', required: true, hint: 'Parent book title' },
+    { key: 'publisher', label: 'Publisher', inputId: 'ins-publisher', required: false, hint: 'Publishing house' },
+    { key: 'pages', label: 'Pages', inputId: 'ins-pages', required: false, hint: 'Chapter page range' },
+    { key: 'isbn', label: 'ISBN', inputId: 'ins-isbn', required: false, hint: 'ISBN of parent book' }
+  ],
+  thesis: [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Thesis title' },
+    { key: 'authors', label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'Student / author name' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: true, hint: 'Graduation year' },
+    { key: 'publisher', label: 'Institution', inputId: 'ins-publisher', required: true, hint: 'University / institution' },
+    { key: 'url', label: 'URL', inputId: 'ins-url', required: false, hint: 'Repository link' }
+  ],
+  webpage: [
+    { key: 'title', label: 'Title', inputId: 'ins-title', required: true, hint: 'Page title' },
+    { key: 'url', label: 'URL', inputId: 'ins-url', required: true, hint: 'Web address' },
+    { key: 'year', label: 'Year', inputId: 'ins-year', required: false, hint: 'Published year' },
+    { key: 'venue', label: 'Website', inputId: 'ins-venue', required: false, hint: 'Site or organization name' }
+  ]
+};
+
+const DEFAULT_COMPLETENESS_SPEC = [
+  { key: 'title' as const, label: 'Title', inputId: 'ins-title', required: true, hint: 'Work title' },
+  { key: 'authors' as const, label: 'Authors', inputId: 'ins-new-author', required: true, hint: 'At least one author' },
+  { key: 'year' as const, label: 'Year', inputId: 'ins-year', required: true, hint: 'Publication year' },
+  { key: 'venue' as const, label: 'Venue', inputId: 'ins-venue', required: false, hint: 'Source or repository' },
+  { key: 'doi' as const, label: 'DOI', inputId: 'ins-doi', required: false, hint: 'Persistent DOI link' },
+  { key: 'url' as const, label: 'URL', inputId: 'ins-url', required: false, hint: 'Direct URL' }
+];
+
+function isFieldFilled(input: CitationCompletenessInput, key: keyof CitationCompletenessInput): boolean {
+  const val = input[key];
+  if (key === 'authors') return Array.isArray(val) && val.length > 0;
+  if (key === 'year') return typeof val === 'number' && Number.isFinite(val) && val > 0;
+  return typeof val === 'string' && val.trim().length > 0;
+}
+
+export function analyzeCitationCompleteness(
+  input: CitationCompletenessInput
+): CitationCompletenessReport {
+  const spec = COMPLETENESS_SPECS[input.item_type] ?? DEFAULT_COMPLETENESS_SPEC;
+  const missingRequired: CitationCompletenessField[] = [];
+  const missingRecommended: CitationCompletenessField[] = [];
+  let filled = 0;
+
+  for (const field of spec) {
+    if (isFieldFilled(input, field.key)) {
+      filled += 1;
+    } else if (field.required) {
+      missingRequired.push({
+        key: field.key,
+        label: field.label,
+        inputId: field.inputId,
+        required: true,
+        hint: field.hint
+      });
+    } else {
+      missingRecommended.push({
+        key: field.key,
+        label: field.label,
+        inputId: field.inputId,
+        required: false,
+        hint: field.hint
+      });
+    }
+  }
+
+  const score = spec.length === 0 ? 100 : Math.round((filled / spec.length) * 100);
+  return {
+    score,
+    complete: missingRequired.length === 0 && missingRecommended.length === 0,
+    missingRequired,
+    missingRecommended
+  };
+}
