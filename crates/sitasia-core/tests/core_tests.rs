@@ -1956,3 +1956,44 @@ fn paper_search_pagination_urls_parsers_and_s2_warning() {
     assert!(warn_with_key.contains("15s"));
     assert!(!warn_with_key.contains("add a Semantic Scholar API key"));
 }
+
+#[test]
+fn bibtex_mendeley_empty_and_missing_keys_import_cleanly() {
+    let raw = r#"
+@article{,
+  title = {First Paper Without Key},
+  author = {Smith, John},
+  journal = {Journal One},
+  year = {2023}
+}
+@inproceedings{  ,
+  title = {Second Paper With Spaced Empty Key},
+  author = {Doe, Jane},
+  booktitle = {Conf Two},
+  year = {2024}
+}
+@article{
+  ,
+  title = {Third Paper With Multiline Empty Key},
+  author = {Smith, John},
+  journal = {Journal Three},
+  year = {2023}
+}
+@misc{
+  title = {Fourth Paper Missing Key And Comma},
+  author = {Tan, Wei},
+  year = {2025}
+}
+"#;
+    let parsed = parse_bibtex(raw).expect("Mendeley empty/missing keys must parse cleanly");
+    assert_eq!(parsed.len(), 4);
+    let keys: std::collections::HashSet<String> = parsed
+        .iter()
+        .map(|d| d.citation_key.clone().expect("generated citation key"))
+        .collect();
+    assert_eq!(keys.len(), 4, "all generated citation keys must be unique");
+    for key in &keys {
+        assert!(!key.is_empty());
+        assert!(!key.starts_with("__sitasia_empty_key_"));
+    }
+}
