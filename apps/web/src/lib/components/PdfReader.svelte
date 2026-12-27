@@ -2,22 +2,37 @@
   import * as pdfjsLib from 'pdfjs-dist';
   import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
   import {
+    BookOpen,
     ChevronLeft,
     ChevronRight,
     Copy,
+    Download,
     FilePlus2,
     Highlighter,
     Loader2,
     MessageSquare,
     MousePointer2,
+    PanelRight,
+    Plus,
+    Save,
+    Send,
+    Settings,
+    Sparkles,
     Square,
     Trash2,
     ZoomIn,
     ZoomOut
   } from 'lucide-svelte';
-  import type { Annotation, AnnotationRect, AnnotationType } from '$lib/api/types';
+  import type {
+    AiAnswer,
+    Annotation,
+    AnnotationRect,
+    AnnotationType,
+    Note
+  } from '$lib/api/types';
   import { app, type PdfTab } from '$lib/stores/app.svelte';
   import { copyToClipboard } from '$lib/utils/format';
+  import { renderMarkdownWithLatex } from '$lib/utils/markdown';
 
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -60,6 +75,57 @@
 
   // Sticky note creation popover state
   let pendingNote = $state<{ x: number; y: number; text: string } | null>(null);
+
+  // Right sidebar tabs: Highlights | Notebook | Ask AI
+  let sidebarOpen = $state(true);
+  let sidebarTab = $state<'highlights' | 'notebook' | 'ai'>('highlights');
+
+  // Notebook state (paper-linked & standalone Markdown/LaTeX notes)
+  let noteScope = $state<'paper' | 'standalone'>('paper');
+  let paperNotes = $state<Note[]>([]);
+  let standaloneNotes = $state<Note[]>([]);
+  let loadingNotes = $state(false);
+  let activeNoteId = $state<string | null>(null);
+  let noteTitle = $state('');
+  let noteContent = $state('');
+  let notePreview = $state(false);
+  let savingNote = $state(false);
+
+  // Ask AI state
+  let aiQuestion = $state('');
+  let aiMessages = $state<{ question: string; response: AiAnswer }[]>([]);
+  let aiAsking = $state(false);
+  let aiSummarizing = $state(false);
+  let aiError = $state('');
+
+  const aiEnabled = $derived.by(() => {
+    const cfg = app.aiConfig;
+    if (!cfg.model?.trim()) return false;
+    if (cfg.provider === 'ollama' || cfg.provider === 'custom') {
+      return Boolean(cfg.base_url?.trim());
+    }
+    return Boolean(cfg.api_key?.trim());
+  });
+
+  const aiIsLocal = $derived(
+    app.aiConfig.provider === 'ollama' ||
+      /127\.0\.0\.1|localhost/i.test(app.aiConfig.base_url ?? '')
+  );
+
+  const visibleNotes = $derived(noteScope === 'paper' ? paperNotes : standaloneNotes);
+  const notePageRefs = $derived.by(() => {
+    const out: number[] = [];
+    const seen = new Set<number>();
+    const matches = noteContent.matchAll(/\[\[\s*Page\s+(\d+)\s*\]\]/gi);
+    for (const m of matches) {
+      const p = Number.parseInt(m[1], 10);
+      if (!Number.isNaN(p) && p >= 1 && !seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    }
+    return out;
+  });
 
   const pageAnnotations = $derived(
     annotations.filter((a) => a.page_number === currentPage)
@@ -126,6 +192,8 @@
     if (!wid) return;
     loadingPdf = true;
     loadError = '';
+    aiMessages = [];
+    aiError = '';
     try {
       const [bytes, anns] = await Promise.all([
         app.api.fetchAttachmentBytes(wid, attachmentId),
@@ -137,10 +205,253 @@
       numPages = doc.numPages;
       currentPage = Math.max(1, Math.min(initPage, doc.numPages));
       annotations = anns;
+      void loadNotebookNotes();
     } catch (err) {
       loadError = err instanceof Error ? err.message : 'Unable to load PDF document';
     } finally {
       loadingPdf = false;
+    }
+  }
+
+  async function loadNotebookNotes() {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    loadingNotes = true;
+    try {
+      const [linked, allNotes] = await Promise.all([
+        app.api.listNotes(wid, tab.itemId),
+        app.api.listNotes(wid)
+      ]);
+      paperNotes = linked;
+      standaloneNotes = allNotes.filter((n) => n.item_id === null);
+      const list = noteScope === 'paper' ? paperNotes : standaloneNotes;
+      if (list.length > 0 && (!activeNoteId || !list.some((n) => n.id === activeNoteId))) {
+        selectNote(list[0]);
+      } else if (list.length === 0) {
+        activeNoteId = null;
+        noteTitle = '';
+        noteContent = '';
+      }
+    } catch {
+      // non-fatal note list error
+    } finally {
+      loadingNotes = false;
+    }
+  }
+
+  function selectNote(note: Note) {
+    activeNoteId = note.id;
+    noteTitle = note.title;
+    noteContent = note.content_md;
+    notePreview = false;
+  }
+
+  function switchNoteScope(next: 'paper' | 'standalone') {
+    noteScope = next;
+    const list = next === 'paper' ? paperNotes : standaloneNotes;
+    if (list.length > 0) {
+      selectNote(list[0]);
+    } else {
+      activeNoteId = null;
+      noteTitle = '';
+      noteContent = '';
+      notePreview = false;
+    }
+  }
+
+  async function handleCreateNotebookNote() {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      const created = await app.api.createNote(wid, {
+        item_id: noteScope === 'paper' ? tab.itemId : null,
+        title:
+          noteScope === 'paper'
+            ? `Notes — ${tab.itemTitle.slice(0, 36)}`
+            : `Standalone Note`,
+        content_md: `[[Page ${currentPage}]]\n\n`
+      });
+      if (noteScope === 'paper') {
+        paperNotes = [created, ...paperNotes];
+        if (app.selectedItemId === tab.itemId) {
+          app.selectedNotes = [created, ...app.selectedNotes];
+        }
+      } else {
+        standaloneNotes = [created, ...standaloneNotes];
+      }
+      app.workspaceNotes = [created, ...app.workspaceNotes];
+      selectNote(created);
+      app.notify('Created new note', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to create note', 'error');
+    }
+  }
+
+  async function handleSaveNotebookNote() {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    savingNote = true;
+    try {
+      if (!activeNoteId) {
+        const created = await app.api.createNote(wid, {
+          item_id: noteScope === 'paper' ? tab.itemId : null,
+          title: noteTitle.trim() || `Notes — ${tab.itemTitle.slice(0, 36)}`,
+          content_md: noteContent
+        });
+        if (noteScope === 'paper') {
+          paperNotes = [created, ...paperNotes];
+          if (app.selectedItemId === tab.itemId) {
+            app.selectedNotes = [created, ...app.selectedNotes];
+          }
+        } else {
+          standaloneNotes = [created, ...standaloneNotes];
+        }
+        app.workspaceNotes = [created, ...app.workspaceNotes];
+        activeNoteId = created.id;
+      } else {
+        const updated = await app.api.updateNote(wid, activeNoteId, {
+          title: noteTitle.trim() || 'Untitled note',
+          content_md: noteContent
+        });
+        if (noteScope === 'paper') {
+          paperNotes = paperNotes.map((n) => (n.id === updated.id ? updated : n));
+          if (app.selectedItemId === tab.itemId) {
+            app.selectedNotes = app.selectedNotes.map((n) => (n.id === updated.id ? updated : n));
+          }
+        } else {
+          standaloneNotes = standaloneNotes.map((n) => (n.id === updated.id ? updated : n));
+        }
+        app.workspaceNotes = app.workspaceNotes.map((n) => (n.id === updated.id ? updated : n));
+      }
+      app.notify('Note saved', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to save note', 'error');
+    } finally {
+      savingNote = false;
+    }
+  }
+
+  async function handleDeleteNotebookNote(id: string) {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      await app.api.deleteNote(wid, id);
+      paperNotes = paperNotes.filter((n) => n.id !== id);
+      standaloneNotes = standaloneNotes.filter((n) => n.id !== id);
+      app.selectedNotes = app.selectedNotes.filter((n) => n.id !== id);
+      app.workspaceNotes = app.workspaceNotes.filter((n) => n.id !== id);
+      const list = noteScope === 'paper' ? paperNotes : standaloneNotes;
+      if (list.length > 0) {
+        selectNote(list[0]);
+      } else {
+        activeNoteId = null;
+        noteTitle = '';
+        noteContent = '';
+      }
+      app.notify('Note deleted', 'info');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to delete note', 'error');
+    }
+  }
+
+  function insertPageLinkIntoNote() {
+    const marker = `[[Page ${currentPage}]] `;
+    noteContent = noteContent ? `${noteContent}${noteContent.endsWith('\n') ? '' : '\n'}${marker}` : marker;
+    notePreview = false;
+  }
+
+  function jumpToPage(page: number) {
+    if (numPages > 0) {
+      currentPage = Math.max(1, Math.min(numPages, page));
+    }
+  }
+
+  async function savePdfToDownloads() {
+    const wid = app.activeWorkspaceId;
+    if (!wid || !app.api.saveAttachmentToDownloads) return;
+    try {
+      const saved = await app.api.saveAttachmentToDownloads(
+        wid,
+        tab.attachment.id,
+        tab.attachment.file_name
+      );
+      app.notify(
+        app.language === 'id'
+          ? `PDF berhasil diunduh ke ${saved}`
+          : `PDF downloaded to ${saved}`,
+        'success'
+      );
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to save PDF', 'error');
+    }
+  }
+
+  async function handleAskAi(presetQuestion?: string) {
+    const wid = app.activeWorkspaceId;
+    const q = (presetQuestion ?? aiQuestion).trim();
+    if (!wid || !q || aiAsking || !aiEnabled) return;
+    if (!aiIsLocal && !app.requireOnline('Ask AI')) return;
+    aiAsking = true;
+    aiError = '';
+    try {
+      const res = await app.api.askPaperAi(wid, tab.itemId, q, app.aiConfig);
+      aiMessages = [...aiMessages, { question: q, response: res }];
+      if (!presetQuestion) aiQuestion = '';
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : 'AI request failed';
+    } finally {
+      aiAsking = false;
+    }
+  }
+
+  async function handleAiStructuredSummary() {
+    const wid = app.activeWorkspaceId;
+    if (!wid || aiSummarizing || !aiEnabled) return;
+    if (!aiIsLocal && !app.requireOnline('AI structured summary')) return;
+    aiSummarizing = true;
+    aiError = '';
+    try {
+      const res = await app.api.summarizePaperAi(wid, tab.itemId, app.aiConfig, true);
+      await loadNotebookNotes();
+      aiMessages = [
+        ...aiMessages,
+        {
+          question: 'Structured Summary (saved to Notebook)',
+          response: {
+            answer: res.markdown,
+            citations: [],
+            model: app.aiConfig.model,
+            provider: app.aiConfig.provider
+          }
+        }
+      ];
+      app.notify('Structured summary saved to Notebook', 'success');
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : 'AI summary failed';
+    } finally {
+      aiSummarizing = false;
+    }
+  }
+
+  async function saveAiAnswerToNotebook(question: string, answer: string) {
+    const wid = app.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      const created = await app.api.createNote(wid, {
+        item_id: tab.itemId,
+        title: `AI Q&A: ${question.slice(0, 38)}`,
+        content_md: `**Question**: ${question}\n\n${answer}`
+      });
+      paperNotes = [created, ...paperNotes];
+      if (app.selectedItemId === tab.itemId) {
+        app.selectedNotes = [created, ...app.selectedNotes];
+      }
+      app.workspaceNotes = [created, ...app.workspaceNotes];
+      noteScope = 'paper';
+      selectNote(created);
+      app.notify('Saved AI answer to Notebook', 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to save AI answer', 'error');
     }
   }
 
@@ -368,6 +679,8 @@
       if (app.selectedItemId === tab.itemId) {
         app.selectedNotes = [created, ...app.selectedNotes];
       }
+      paperNotes = [created, ...paperNotes];
+      app.workspaceNotes = [created, ...app.workspaceNotes];
       app.notify('Saved annotations to item notes', 'success');
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to save note', 'error');
@@ -518,11 +831,33 @@
 
       <button
         type="button"
+        class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        onclick={savePdfToDownloads}
+        title="Save PDF to Downloads folder"
+      >
+        <Download class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Save PDF</span>
+      </button>
+
+      <button
+        type="button"
         class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
         onclick={saveAnnotationsAsNote}
       >
         <FilePlus2 class="h-3.5 w-3.5" />
         <span class="hidden sm:inline">Save to note</span>
+      </button>
+
+      <button
+        type="button"
+        aria-label={sidebarOpen ? 'Hide side panel' : 'Show side panel'}
+        title={sidebarOpen ? 'Hide side panel' : 'Show Highlights, Notebook & Ask AI'}
+        class="rounded-md border p-1.5 transition-colors {sidebarOpen
+          ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)]'
+          : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+        onclick={() => (sidebarOpen = !sidebarOpen)}
+      >
+        <PanelRight class="h-3.5 w-3.5" />
       </button>
     </div>
   </div>
@@ -648,116 +983,451 @@
       {/if}
     </div>
 
-    <!-- Annotations Sidebar -->
-    <aside class="hidden w-[300px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-surface)] md:flex">
-      <div class="border-b border-[var(--border)] p-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xs font-semibold text-[var(--text-primary)]">
-            Annotations ({annotations.length})
-          </h2>
-          {#if colorFilter}
+    <!-- 3-Tab Side Panel: Highlights | Notebook | Ask AI -->
+    {#if sidebarOpen}
+      <aside class="flex w-80 shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-surface)] xl:w-[348px]">
+        <div class="border-b border-[var(--border)] p-2">
+          <div class="grid grid-cols-3 rounded-lg bg-[var(--bg-subtle)] p-0.5 text-[11px] font-medium">
             <button
               type="button"
-              class="text-[11px] text-[var(--accent)] hover:underline"
-              onclick={() => (colorFilter = null)}
+              class="flex items-center justify-center gap-1 rounded-md py-1.5 transition-colors {sidebarTab === 'highlights'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+              onclick={() => (sidebarTab = 'highlights')}
             >
-              All colors
+              <Highlighter class="h-3 w-3" />
+              <span>Marks ({annotations.length})</span>
             </button>
-          {/if}
-        </div>
-        <div class="mt-2 flex items-center gap-1.5">
-          {#each HIGHLIGHT_COLORS as color (color.hex)}
             <button
               type="button"
-              aria-label={`Filter by ${color.label}`}
-              class="h-4 w-4 rounded-full border-2 {colorFilter === color.hex
-                ? 'border-[var(--text-primary)]'
-                : 'border-transparent opacity-80 hover:opacity-100'}"
-              style={`background-color: ${color.hex};`}
-              onclick={() => (colorFilter = colorFilter === color.hex ? null : color.hex)}
-            ></button>
-          {/each}
-        </div>
-      </div>
-
-      <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-        {#if filteredSidebarAnnotations.length === 0}
-          <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
-            Select text with the Highlight tool, drag an Area box, or click with Note to annotate.
-          </p>
-        {:else}
-          {#each filteredSidebarAnnotations as ann (ann.id)}
-            <div
-              class="rounded-lg border p-2.5 text-xs transition-colors {selectedAnnotationId === ann.id
-                ? 'border-[var(--accent)] bg-[var(--bg-selected)]'
-                : 'border-[var(--border)] bg-[var(--bg-canvas)]'}"
+              class="flex items-center justify-center gap-1 rounded-md py-1.5 transition-colors {sidebarTab === 'notebook'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+              onclick={() => {
+                sidebarTab = 'notebook';
+                if (paperNotes.length === 0 && standaloneNotes.length === 0) {
+                  void loadNotebookNotes();
+                }
+              }}
             >
-              <div class="mb-1.5 flex items-center justify-between">
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
-                  onclick={() => {
-                    currentPage = ann.page_number;
-                    selectedAnnotationId = ann.id;
-                  }}
-                >
-                  <span class="h-2.5 w-2.5 rounded-full" style={`background-color: ${ann.color_hex};`}></span>
-                  <span>Page {ann.page_number}</span>
-                  <span class="capitalize text-[var(--text-muted)]">{ann.annotation_type}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Delete annotation"
-                  class="text-[var(--text-muted)] hover:text-[var(--danger)]"
-                  onclick={() => removeAnnotation(ann.id)}
-                >
-                  <Trash2 class="h-3.5 w-3.5" />
-                </button>
-              </div>
+              <BookOpen class="h-3 w-3" />
+              <span>Notebook</span>
+            </button>
+            <button
+              type="button"
+              class="flex items-center justify-center gap-1 rounded-md py-1.5 transition-colors {sidebarTab === 'ai'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
+              onclick={() => (sidebarTab = 'ai')}
+            >
+              <Sparkles class="h-3 w-3 {aiEnabled ? 'text-[var(--accent)]' : ''}" />
+              <span>Ask AI</span>
+            </button>
+          </div>
+        </div>
 
-              {#if ann.selected_text}
-                <blockquote
-                  class="mb-1.5 border-l-2 pl-2 text-[11px] leading-relaxed text-[var(--text-primary)]"
-                  style={`border-color: ${ann.color_hex};`}
-                >
-                  {ann.selected_text}
-                </blockquote>
-              {/if}
-
-              {#if editingCommentId === ann.id}
-                <div class="space-y-1.5">
-                  <label for={`edit-ann-${ann.id}`} class="sr-only">Annotation comment</label>
-                  <textarea
-                    id={`edit-ann-${ann.id}`}
-                    rows="2"
-                    bind:value={editingCommentText}
-                    class="w-full rounded border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 text-xs text-[var(--text-primary)]"
-                  ></textarea>
-                  <div class="flex justify-end gap-1">
-                    <button type="button" class="px-2 py-0.5 text-[11px] text-[var(--text-muted)]" onclick={() => (editingCommentId = null)}>
-                      Cancel
-                    </button>
-                    <button type="button" class="rounded bg-[var(--accent)] px-2 py-0.5 text-[11px] text-white" onclick={() => saveCommentEdit(ann)}>
-                      Save
-                    </button>
-                  </div>
-                </div>
-              {:else}
+        {#if sidebarTab === 'highlights'}
+          <div class="border-b border-[var(--border)] px-3 py-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-medium text-[var(--text-secondary)]">Filter by color</span>
+              {#if colorFilter}
                 <button
                   type="button"
-                  class="w-full text-left text-[11px] {ann.comment ? 'text-[var(--text-secondary)]' : 'italic text-[var(--text-muted)] hover:text-[var(--text-secondary)]'}"
-                  onclick={() => {
-                    editingCommentId = ann.id;
-                    editingCommentText = ann.comment ?? '';
-                  }}
+                  class="text-[11px] text-[var(--accent)] hover:underline"
+                  onclick={() => (colorFilter = null)}
                 >
-                  {ann.comment || 'Add a comment...'}
+                  All colors
                 </button>
               {/if}
             </div>
-          {/each}
+            <div class="mt-1.5 flex items-center gap-1.5">
+              {#each HIGHLIGHT_COLORS as color (color.hex)}
+                <button
+                  type="button"
+                  aria-label={`Filter by ${color.label}`}
+                  class="h-4 w-4 rounded-full border-2 {colorFilter === color.hex
+                    ? 'border-[var(--text-primary)]'
+                    : 'border-transparent opacity-80 hover:opacity-100'}"
+                  style={`background-color: ${color.hex};`}
+                  onclick={() => (colorFilter = colorFilter === color.hex ? null : color.hex)}
+                ></button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            {#if filteredSidebarAnnotations.length === 0}
+              <p class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--text-muted)]">
+                Select text with the Highlight tool, drag an Area box, or click with Note to annotate.
+              </p>
+            {:else}
+              {#each filteredSidebarAnnotations as ann (ann.id)}
+                <div
+                  class="rounded-lg border p-2.5 text-xs transition-colors {selectedAnnotationId === ann.id
+                    ? 'border-[var(--accent)] bg-[var(--bg-selected)]'
+                    : 'border-[var(--border)] bg-[var(--bg-canvas)]'}"
+                >
+                  <div class="mb-1.5 flex items-center justify-between">
+                    <button
+                      type="button"
+                      class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                      onclick={() => {
+                        currentPage = ann.page_number;
+                        selectedAnnotationId = ann.id;
+                      }}
+                    >
+                      <span class="h-2.5 w-2.5 rounded-full" style={`background-color: ${ann.color_hex};`}></span>
+                      <span>Page {ann.page_number}</span>
+                      <span class="capitalize text-[var(--text-muted)]">{ann.annotation_type}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Delete annotation"
+                      class="text-[var(--text-muted)] hover:text-[var(--danger)]"
+                      onclick={() => removeAnnotation(ann.id)}
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {#if ann.selected_text}
+                    <blockquote
+                      class="mb-1.5 border-l-2 pl-2 text-[11px] leading-relaxed text-[var(--text-primary)]"
+                      style={`border-color: ${ann.color_hex};`}
+                    >
+                      {ann.selected_text}
+                    </blockquote>
+                  {/if}
+
+                  {#if editingCommentId === ann.id}
+                    <div class="space-y-1.5">
+                      <label for={`edit-ann-${ann.id}`} class="sr-only">Annotation comment</label>
+                      <textarea
+                        id={`edit-ann-${ann.id}`}
+                        rows="2"
+                        bind:value={editingCommentText}
+                        class="w-full rounded border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 text-xs text-[var(--text-primary)]"
+                      ></textarea>
+                      <div class="flex justify-end gap-1">
+                        <button type="button" class="px-2 py-0.5 text-[11px] text-[var(--text-muted)]" onclick={() => (editingCommentId = null)}>
+                          Cancel
+                        </button>
+                        <button type="button" class="rounded bg-[var(--accent)] px-2 py-0.5 text-[11px] text-white" onclick={() => saveCommentEdit(ann)}>
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  {:else}
+                    <button
+                      type="button"
+                      class="w-full text-left text-[11px] {ann.comment ? 'text-[var(--text-secondary)]' : 'italic text-[var(--text-muted)] hover:text-[var(--text-secondary)]'}"
+                      onclick={() => {
+                        editingCommentId = ann.id;
+                        editingCommentText = ann.comment ?? '';
+                      }}
+                    >
+                      {ann.comment || 'Add a comment...'}
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {:else if sidebarTab === 'notebook'}
+          <div class="flex min-h-0 flex-1 flex-col p-3 text-xs">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <div class="flex rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-0.5 text-[10px] font-medium">
+                <button
+                  type="button"
+                  class="rounded px-2 py-0.5 {noteScope === 'paper'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-secondary)]'}"
+                  onclick={() => switchNoteScope('paper')}
+                >
+                  This Paper ({paperNotes.length})
+                </button>
+                <button
+                  type="button"
+                  class="rounded px-2 py-0.5 {noteScope === 'standalone'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-secondary)]'}"
+                  onclick={() => switchNoteScope('standalone')}
+                >
+                  Standalone ({standaloneNotes.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                onclick={handleCreateNotebookNote}
+              >
+                <Plus class="h-3 w-3" />
+                New
+              </button>
+            </div>
+
+            {#if loadingNotes}
+              <div class="flex items-center justify-center py-6 text-[var(--text-muted)]">
+                <Loader2 class="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+                Loading notes…
+              </div>
+            {:else}
+              {#if visibleNotes.length > 0}
+                <div class="mb-2 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                  {#each visibleNotes as n (n.id)}
+                    <button
+                      type="button"
+                      class="flex max-w-full items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors {activeNoteId === n.id
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                        : 'border-[var(--border)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+                      onclick={() => selectNote(n)}
+                    >
+                      <span class="truncate max-w-[160px]">{n.title}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+
+              <div class="flex min-h-0 flex-1 flex-col gap-2">
+                <div class="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    bind:value={noteTitle}
+                    placeholder={noteScope === 'paper' ? 'Note title for this paper…' : 'Standalone note title…'}
+                    class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  {#if activeNoteId}
+                    <button
+                      type="button"
+                      aria-label="Delete current note"
+                      class="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+                      onclick={() => activeNoteId && handleDeleteNotebookNote(activeNoteId)}
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  {/if}
+                </div>
+
+                <div class="flex items-center justify-between gap-2 text-[10px]">
+                  <div class="flex rounded border border-[var(--border)] bg-[var(--bg-canvas)] p-0.5">
+                    <button
+                      type="button"
+                      class="rounded px-2 py-0.5 {!notePreview ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}"
+                      onclick={() => (notePreview = false)}
+                    >
+                      Write
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded px-2 py-0.5 {notePreview ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}"
+                      onclick={() => (notePreview = true)}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="rounded border border-[var(--border)] px-2 py-0.5 font-mono text-[var(--accent)] hover:bg-[var(--bg-hover)]"
+                    onclick={insertPageLinkIntoNote}
+                    title="Insert a clickable reference to the current PDF page"
+                  >
+                    + [[Page {currentPage}]]
+                  </button>
+                </div>
+
+                {#if notePreview}
+                  <div class="min-h-0 flex-1 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 text-xs leading-relaxed text-[var(--text-primary)] prose-sm">
+                    {#if noteContent.trim()}
+                      {@html renderMarkdownWithLatex(noteContent)}
+                    {:else}
+                      <p class="italic text-[var(--text-muted)]">Nothing to preview yet.</p>
+                    {/if}
+                  </div>
+                  {#if notePageRefs.length > 0}
+                    <div class="flex flex-wrap items-center gap-1 text-[10px]">
+                      <span class="text-[var(--text-muted)]">Jump to:</span>
+                      {#each notePageRefs as p (p)}
+                        <button
+                          type="button"
+                          class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[var(--accent-text)] hover:underline"
+                          onclick={() => jumpToPage(p)}
+                        >
+                          Page {p}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                {:else}
+                  <textarea
+                    bind:value={noteContent}
+                    placeholder="Write Markdown notes or $LaTeX$ equations… Click + [[Page N]] to link pages."
+                    class="min-h-[160px] flex-1 resize-none rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  ></textarea>
+                {/if}
+
+                <button
+                  type="button"
+                  disabled={savingNote}
+                  class="flex items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  onclick={handleSaveNotebookNote}
+                >
+                  {#if savingNote}
+                    <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    Saving…
+                  {:else}
+                    <Save class="h-3.5 w-3.5" />
+                    Save note
+                  {/if}
+                </button>
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <!-- Ask AI Tab -->
+          <div class="flex min-h-0 flex-1 flex-col p-3 text-xs">
+            {#if !aiEnabled}
+              <div class="my-auto space-y-3 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] p-4 text-center">
+                <Sparkles class="mx-auto h-6 w-6 text-[var(--accent)]" />
+                <div class="space-y-1">
+                  <h3 class="font-semibold text-[var(--text-primary)]">AI Assistant is not configured</h3>
+                  <p class="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    Configure a local Ollama model, Gemini, OpenAI-compatible, or custom AI provider in Settings to ask questions about this PDF.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                  onclick={() => app.openSettings('ai')}
+                >
+                  <Settings class="h-3.5 w-3.5" />
+                  Open AI Settings
+                </button>
+              </div>
+            {:else}
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <span class="truncate rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
+                  {app.aiConfig.provider_name || app.aiConfig.provider} · {app.aiConfig.model}
+                </span>
+                <button
+                  type="button"
+                  disabled={aiSummarizing || (!aiIsLocal && !app.isOnline)}
+                  class="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[10px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  onclick={handleAiStructuredSummary}
+                  title="Extract structured summary and save to Notebook"
+                >
+                  {#if aiSummarizing}
+                    <Loader2 class="h-3 w-3 animate-spin" />
+                  {:else}
+                    <Sparkles class="h-3 w-3 text-[var(--accent)]" />
+                  {/if}
+                  Summary
+                </button>
+              </div>
+
+              {#if !aiIsLocal && !app.isOnline}
+                <p class="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                  You are offline. Switch to local Ollama in AI Settings or reconnect to query cloud AI.
+                </p>
+              {/if}
+
+              {#if aiMessages.length === 0}
+                <div class="space-y-1.5 py-2">
+                  <p class="text-[11px] text-[var(--text-muted)]">Quick questions for this paper:</p>
+                  {#each [
+                    'Summarize the main contributions of this paper.',
+                    'What methodology and dataset were used?',
+                    'What are the key limitations and future work?'
+                  ] as prompt (prompt)}
+                    <button
+                      type="button"
+                      disabled={aiAsking || (!aiIsLocal && !app.isOnline)}
+                      class="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-left text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                      onclick={() => handleAskAi(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+
+              <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto py-1">
+                {#each aiMessages as msg, idx (idx)}
+                  <div class="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5">
+                    <p class="font-medium text-[var(--text-primary)]">{msg.question}</p>
+                    <div class="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {@html renderMarkdownWithLatex(msg.response.answer)}
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-1 pt-1">
+                      <div class="flex flex-wrap gap-1">
+                        {#each msg.response.citations as cit, ci (ci)}
+                          {#if cit.page_number}
+                            <button
+                              type="button"
+                              class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)] hover:underline"
+                              onclick={() => jumpToPage(cit.page_number!)}
+                            >
+                              p. {cit.page_number}
+                            </button>
+                          {/if}
+                        {/each}
+                      </div>
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--accent)] hover:underline"
+                        onclick={() => saveAiAnswerToNotebook(msg.question, msg.response.answer)}
+                      >
+                        <BookOpen class="h-3 w-3" />
+                        Save to Notebook
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+
+                {#if aiAsking}
+                  <div class="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2.5 text-[11px] text-[var(--text-muted)]">
+                    <Loader2 class="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                    Thinking from document text…
+                  </div>
+                {/if}
+              </div>
+
+              {#if aiError}
+                <p class="mb-2 rounded border border-red-400/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-700 dark:text-red-300">
+                  {aiError}
+                </p>
+              {/if}
+
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void handleAskAi();
+                }}
+                class="mt-2 flex items-center gap-1.5 border-t border-[var(--border)] pt-2"
+              >
+                <input
+                  type="text"
+                  bind:value={aiQuestion}
+                  placeholder="Ask about this document…"
+                  disabled={aiAsking || (!aiIsLocal && !app.isOnline)}
+                  class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  aria-label="Ask AI"
+                  disabled={aiAsking || !aiQuestion.trim() || (!aiIsLocal && !app.isOnline)}
+                  class="rounded-md bg-[var(--accent)] p-1.5 text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                >
+                  {#if aiAsking}
+                    <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  {:else}
+                    <Send class="h-3.5 w-3.5" />
+                  {/if}
+                </button>
+              </form>
+            {/if}
+          </div>
         {/if}
-      </div>
-    </aside>
+      </aside>
+    {/if}
   </div>
 </div>
