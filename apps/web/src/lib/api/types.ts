@@ -352,6 +352,7 @@ export interface WorkspaceMember {
 export interface DesktopSettingsSnapshot {
   watch_folder: string | null;
   auto_export_bib: string | null;
+  obsidian_vault?: string | null;
   sync_server_url: string | null;
   sync_configured: boolean;
 }

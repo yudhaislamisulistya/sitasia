@@ -396,6 +396,13 @@ export class TauriApiClient implements SitasiaApiClient {
     });
   }
 
+  exportObsidianVault(wid: string, vaultDir: string): Promise<number> {
+    return tauriInvoke<number>('export_obsidian_vault', {
+      workspace_id: wid,
+      vault_dir: vaultDir
+    });
+  }
+
   configureSyncServer(serverUrl: string, token: string): Promise<void> {
     return tauriInvoke<void>('configure_sync_server', { server_url: serverUrl, token });
   }

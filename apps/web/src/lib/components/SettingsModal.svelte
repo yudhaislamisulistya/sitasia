@@ -57,6 +57,7 @@
   // Desktop automation & sync
   let watchFolder = $state('');
   let autoExportBib = $state('');
+  let obsidianVault = $state('');
   let syncServerUrl = $state('');
   let syncToken = $state('');
   let syncConfigured = $state(false);
@@ -90,6 +91,7 @@
         const snap = await app.api.getDesktopSettings(wid);
         watchFolder = snap.watch_folder ?? '';
         autoExportBib = snap.auto_export_bib ?? '';
+        obsidianVault = snap.obsidian_vault ?? '';
         syncServerUrl = snap.sync_server_url ?? '';
         syncConfigured = snap.sync_configured;
         if (app.api.getSyncStatus) {
@@ -191,6 +193,20 @@
       );
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to configure auto-export', 'error');
+    } finally {
+      desktopBusy = false;
+    }
+  }
+
+  async function handleExportObsidianVault() {
+    const wid = app.activeWorkspaceId;
+    if (!wid || !app.api.exportObsidianVault || !obsidianVault.trim()) return;
+    desktopBusy = true;
+    try {
+      const count = await app.api.exportObsidianVault(wid, obsidianVault.trim());
+      app.notify(`Exported ${count} Markdown notes to Obsidian vault`, 'success');
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to export Obsidian vault', 'error');
     } finally {
       desktopBusy = false;
     }
@@ -578,6 +594,30 @@
                     Disable
                   </button>
                 {/if}
+              </div>
+            </div>
+
+            <!-- Obsidian / Logseq Vault Export -->
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4">
+              <h3 class="mb-1 font-semibold text-[var(--text-primary)]">Obsidian / Logseq Vault Export</h3>
+              <p class="mb-2.5 text-[var(--text-muted)]">
+                Exports every paper as a Markdown file (<code>citation_key.md</code>) with YAML frontmatter, PDF highlights, and preserved <code>[[wikilinks]]</code>.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  bind:value={obsidianVault}
+                  placeholder="/Users/you/Obsidian/Literature"
+                  class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={desktopBusy || !obsidianVault.trim()}
+                  class="rounded-md bg-[var(--accent)] px-3 py-1.5 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  onclick={handleExportObsidianVault}
+                >
+                  Export Vault now
+                </button>
               </div>
             </div>
 

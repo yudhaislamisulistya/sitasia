@@ -9,7 +9,7 @@ use sitasia_core::models::{
     format_pdf_filename, Annotation, Attachment, Collection, Item, ItemDraft, Note, Tag, User,
     Workspace, WorkspaceType, DEFAULT_PDF_FILENAME_TEMPLATE,
 };
-use sitasia_core::parsers::ReferenceFormat;
+use sitasia_core::parsers::{render_obsidian_note_markdown, ReferenceFormat};
 use sitasia_sync::{SyncReport, SyncStatus};
 use tauri::State;
 use uuid::Uuid;
@@ -589,6 +589,7 @@ pub async fn search_items(
 pub struct DesktopSettingsSnapshot {
     pub watch_folder: Option<String>,
     pub auto_export_bib: Option<String>,
+    pub obsidian_vault: Option<String>,
     pub sync_server_url: Option<String>,
     pub sync_configured: bool,
 }
@@ -610,6 +611,12 @@ pub async fn get_desktop_settings(
         .await
         .map_err(String::from)?
         .filter(|s| !s.trim().is_empty());
+    let obsidian_vault = state
+        .db
+        .get_setting(&format!("obsidian_vault:{workspace_id}"))
+        .await
+        .map_err(String::from)?
+        .filter(|s| !s.trim().is_empty());
     let sync_server_url = state
         .db
         .get_setting("sync.server_url")
@@ -627,9 +634,82 @@ pub async fn get_desktop_settings(
     Ok(DesktopSettingsSnapshot {
         watch_folder,
         auto_export_bib,
+        obsidian_vault,
         sync_configured: sync_server_url.is_some() && has_token,
         sync_server_url,
     })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_obsidian_vault(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    vault_dir: String,
+) -> Result<usize, String> {
+    let trimmed = vault_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Obsidian vault directory cannot be empty".to_string());
+    }
+    let dir = PathBuf::from(trimmed);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create vault directory '{trimmed}': {e}"))?;
+    state
+        .db
+        .set_setting(&format!("obsidian_vault:{workspace_id}"), trimmed)
+        .await
+        .map_err(String::from)?;
+
+    let items = state
+        .db
+        .list_items(
+            workspace_id,
+            ListItemsParams {
+                is_trashed: Some(false),
+                limit: Some(5000),
+                offset: Some(0),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(String::from)?;
+
+    let mut exported = 0usize;
+    for item in &items {
+        let notes = state
+            .db
+            .list_notes(workspace_id, Some(item.id))
+            .await
+            .unwrap_or_default();
+        let attachments = state
+            .db
+            .list_attachments(workspace_id, item.id)
+            .await
+            .unwrap_or_default();
+        let mut annotations = Vec::new();
+        for att in attachments {
+            if let Ok(mut anns) = state.db.list_annotations(workspace_id, att.id).await {
+                annotations.append(&mut anns);
+            }
+        }
+
+        let md = render_obsidian_note_markdown(item, &notes, &annotations);
+        let safe_stem: String = item
+            .citation_key
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .collect();
+        let stem = if safe_stem.is_empty() {
+            item.id.to_string()
+        } else {
+            safe_stem
+        };
+        let path = dir.join(format!("{stem}.md"));
+        std::fs::write(&path, md)
+            .map_err(|e| format!("Failed writing '{}': {e}", path.display()))?;
+        exported += 1;
+    }
+
+    Ok(exported)
 }
 
 #[tauri::command(rename_all = "snake_case")]

@@ -23,12 +23,13 @@ use sitasia_core::lookup::retraction::{
 use sitasia_core::lookup::{detect_identifier, Identifier};
 use sitasia_core::models::{
     format_pdf_filename, generate_citation_key, generate_citation_key_with_template,
-    normalize_doi, Author, ItemDraft, ItemType, DEFAULT_CITATION_KEY_TEMPLATE,
-    DEFAULT_PDF_FILENAME_TEMPLATE,
+    normalize_doi, Annotation, AnnotationType, Author, ItemDraft, ItemType, Note,
+    DEFAULT_CITATION_KEY_TEMPLATE, DEFAULT_PDF_FILENAME_TEMPLATE,
 };
 use sitasia_core::parsers::bibtex::{export_bibtex, parse_bibtex};
 use sitasia_core::parsers::csl_json::{export_csl_json, parse_csl_json};
 use sitasia_core::parsers::endnote_xml::{export_endnote_xml, parse_endnote_xml};
+use sitasia_core::parsers::obsidian::render_obsidian_note_markdown;
 use sitasia_core::parsers::ris::{export_ris, parse_ris};
 use sitasia_core::parsers::{export_references, parse_references, ReferenceFormat};
 use sitasia_core::pdf::{extract_pdf_bytes, sha256_bytes, sha256_reader};
@@ -1031,4 +1032,66 @@ fn openalex_citation_graph_and_journal_metrics_parser() {
         .edges
         .iter()
         .any(|e| e.source == "W2626778328" && e.target == "W200" && e.kind == "related"));
+}
+
+#[test]
+fn obsidian_markdown_export_frontmatter_and_highlights() {
+    let draft = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        citation_key: Some("vaswani2017attention".to_string()),
+        title: "Attention Is All You Need".to_string(),
+        abstract_text: Some("We propose the Transformer architecture.".to_string()),
+        authors: vec![Author::person("Vaswani", Some("Ashish".to_string()))],
+        year: Some(2017),
+        venue: Some("NeurIPS".to_string()),
+        doi: Some("10.48550/arxiv.1706.03762".to_string()),
+        extra_json: serde_json::json!({
+            "retracted": false,
+            "slr": { "decision": "include", "sinta_quartile": "Q1" }
+        }),
+        ..Default::default()
+    };
+    let wid = Uuid::now_v7();
+    let item = draft.into_item(wid, None);
+    let now = chrono::Utc::now();
+    let note = Note {
+        id: Uuid::now_v7(),
+        workspace_id: wid,
+        item_id: Some(item.id),
+        title: "Key Idea".to_string(),
+        content_md: "Compare with [[devlin2018bert]] for bidirectional encoders.".to_string(),
+        version: 1,
+        revision: None,
+        created_by: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+    let ann = Annotation {
+        id: Uuid::now_v7(),
+        workspace_id: wid,
+        attachment_id: Uuid::now_v7(),
+        annotation_type: AnnotationType::Highlight,
+        page_number: 3,
+        color_hex: "#facc15".to_string(),
+        position_json: serde_json::json!({}),
+        selected_text: Some("Multi-head attention allows the model to attend.".to_string()),
+        comment: Some("Core mechanism".to_string()),
+        created_by: None,
+        version: 1,
+        revision: None,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+    };
+
+    let md = render_obsidian_note_markdown(&item, &[note], &[ann]);
+    assert!(md.starts_with("---\n"));
+    assert!(md.contains("citation_key: \"vaswani2017attention\""));
+    assert!(md.contains("slr_decision: \"include\""));
+    assert!(md.contains("sinta_quartile: \"Q1\""));
+    assert!(md.contains("[[devlin2018bert]]"));
+    assert!(md.contains("### Page 3"));
+    assert!(md.contains("> Multi-head attention allows the model to attend."));
+    assert!(md.contains("- **Note**: Core mechanism"));
 }

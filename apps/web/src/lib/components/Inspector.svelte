@@ -22,11 +22,14 @@
   import type { Author, ItemType } from '$lib/api/types';
   import {
     copyToClipboard,
+    downloadTextFile,
+    formatAuthorsFull,
     formatFileSize,
     generateCitationKeyFromTemplate,
+    getItemSlr,
     ITEM_TYPE_OPTIONS
   } from '$lib/utils/format';
-  import { renderMarkdownWithLatex } from '$lib/utils/markdown';
+  import { extractWikilinks, renderMarkdownWithLatex } from '$lib/utils/markdown';
 
   let tab = $state<'info' | 'notes' | 'pdfs'>('info');
 
@@ -118,7 +121,71 @@
     }
   });
 
-  const notePreviewHtml = $derived(renderMarkdownWithLatex(noteContent));
+  const notePreviewHtml = $derived(
+    renderMarkdownWithLatex(noteContent, {
+      resolveWikilink: (key) => {
+        const lower = key.toLowerCase();
+        const found = app.items.find((i) => i.citation_key.toLowerCase() === lower);
+        return found
+          ? { label: found.citation_key, exists: true }
+          : { label: key, exists: false };
+      }
+    })
+  );
+
+  const outgoingWikilinks = $derived(extractWikilinks(noteContent));
+
+  const backlinks = $derived.by(() => {
+    const current = item;
+    if (!current) return [];
+    const targetKey = current.citation_key.toLowerCase();
+    return app.workspaceNotes
+      .filter((n) => n.item_id !== current.id)
+      .filter((n) => extractWikilinks(n.content_md).some((k) => k.toLowerCase() === targetKey))
+      .map((n) => ({
+        note: n,
+        sourceItem: n.item_id ? app.itemsById.get(n.item_id) ?? null : null
+      }));
+  });
+
+  function handleNotePreviewClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    const btn = target?.closest('[data-wikilink]') as HTMLElement | null;
+    const key = btn?.getAttribute('data-wikilink');
+    if (key) {
+      void app.selectItemByCitationKey(key);
+    }
+  }
+
+  function exportCurrentItemMarkdown() {
+    if (!item) return;
+    const slr = getItemSlr(item);
+    const lines = [
+      '---',
+      `citation_key: "${item.citation_key.replaceAll('"', '\\"')}"`,
+      `title: "${item.title.replaceAll('"', '\\"')}"`,
+      `authors: "${formatAuthorsFull(item.authors).replaceAll('"', '\\"')}"`,
+      ...(item.year ? [`year: ${item.year}`] : []),
+      ...(item.venue ? [`venue: "${item.venue.replaceAll('"', '\\"')}"`] : []),
+      ...(item.doi ? [`doi: "${item.doi}"`] : []),
+      ...(slr.sinta_quartile ? [`sinta_quartile: "${slr.sinta_quartile}"`] : []),
+      `slr_decision: "${slr.decision}"`,
+      '---',
+      '',
+      `# ${item.title}`,
+      '',
+      ...(item.abstract_text ? ['## Abstract', '', item.abstract_text, ''] : []),
+      ...(app.selectedNotes.length > 0
+        ? [
+            '## Notes',
+            '',
+            ...app.selectedNotes.flatMap((n) => [`### ${n.title}`, '', n.content_md, ''])
+          ]
+        : [])
+    ];
+    downloadTextFile(`${item.citation_key || 'reference'}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+    app.notify(`Exported ${item.citation_key}.md`, 'success');
+  }
 
   async function refreshCitationPreview(itemId: string, style: string) {
     citeLoading = true;
@@ -196,6 +263,7 @@
         content_md: ''
       });
       app.selectedNotes = [created, ...app.selectedNotes];
+      app.workspaceNotes = [created, ...app.workspaceNotes];
       activeNoteId = created.id;
       noteTitle = created.title;
       noteContent = created.content_md;
@@ -212,6 +280,7 @@
         content_md: noteContent
       });
       app.selectedNotes = app.selectedNotes.map((n) => (n.id === updated.id ? updated : n));
+      app.workspaceNotes = app.workspaceNotes.map((n) => (n.id === updated.id ? updated : n));
       app.notify('Note saved', 'success');
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to save note', 'error');
@@ -222,6 +291,7 @@
     if (!app.activeWorkspaceId) return;
     await app.api.deleteNote(app.activeWorkspaceId, id);
     app.selectedNotes = app.selectedNotes.filter((n) => n.id !== id);
+    app.workspaceNotes = app.workspaceNotes.filter((n) => n.id !== id);
     app.notify('Note deleted', 'info');
   }
 
@@ -712,15 +782,26 @@
         </form>
       {:else if tab === 'notes'}
         <div class="flex h-full flex-col space-y-3">
-          <div class="flex items-center justify-between">
-            <button
-              type="button"
-              class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
-              onclick={handleCreateNote}
-            >
-              <Plus class="h-3.5 w-3.5" />
-              New note
-            </button>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+                onclick={handleCreateNote}
+              >
+                <Plus class="h-3.5 w-3.5" />
+                New note
+              </button>
+              <button
+                type="button"
+                class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                onclick={exportCurrentItemMarkdown}
+                title="Download Obsidian-compatible Markdown note"
+              >
+                <Download class="h-3 w-3" />
+                Export .md
+              </button>
+            </div>
             {#if activeNoteId}
               <div class="flex rounded-md bg-[var(--bg-subtle)] p-0.5 text-[11px]">
                 {#each ['edit', 'split', 'preview'] as mode (mode)}
@@ -791,11 +872,16 @@
                   ></textarea>
                 {/if}
                 {#if noteView === 'preview' || noteView === 'split'}
-                  <div class="sitasia-prose overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3">
+                  <!-- svelte-ignore a11y_click_events_have_key_events -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="sitasia-prose overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3"
+                    onclick={handleNotePreviewClick}
+                  >
                     {#if notePreviewHtml}
                       {@html notePreviewHtml}
                     {:else}
-                      <p class="text-xs text-[var(--text-muted)]">Preview appears here.</p>
+                      <p class="text-xs text-[var(--text-muted)]">Preview appears here. Use [[citation_key]] to link papers.</p>
                     {/if}
                   </div>
                 {/if}
@@ -809,6 +895,50 @@
                 <Save class="h-3.5 w-3.5" />
                 Save note
               </button>
+
+              {#if outgoingWikilinks.length > 0 || backlinks.length > 0}
+                <div class="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5 text-[11px]">
+                  {#if outgoingWikilinks.length > 0}
+                    <div>
+                      <span class="font-semibold text-[var(--text-secondary)]">Linked papers</span>
+                      <div class="mt-1 flex flex-wrap gap-1">
+                        {#each outgoingWikilinks as key (key)}
+                          <button
+                            type="button"
+                            class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)] hover:underline"
+                            onclick={() => app.selectItemByCitationKey(key)}
+                          >
+                            [[{key}]]
+                          </button>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                  {#if backlinks.length > 0}
+                    <div>
+                      <span class="font-semibold text-[var(--text-secondary)]">Backlinks ({backlinks.length})</span>
+                      <ul class="mt-1 space-y-1">
+                        {#each backlinks as bl (bl.note.id)}
+                          <li>
+                            {#if bl.sourceItem}
+                              <button
+                                type="button"
+                                class="text-left text-[var(--accent)] hover:underline"
+                                onclick={() => app.selectItem(bl.sourceItem!.id, { openDrawer: true })}
+                              >
+                                {bl.sourceItem.title}
+                              </button>
+                              <span class="text-[var(--text-muted)]"> · {bl.note.title}</span>
+                            {:else}
+                              <span class="text-[var(--text-secondary)]">{bl.note.title}</span>
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           {/if}
         </div>

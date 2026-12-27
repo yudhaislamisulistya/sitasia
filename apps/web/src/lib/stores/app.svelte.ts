@@ -95,6 +95,7 @@ export class SitasiaStore {
   selectedIds = $state<string[]>([]);
   selectedAttachments = $state<Attachment[]>([]);
   selectedNotes = $state<Note[]>([]);
+  workspaceNotes = $state<Note[]>([]);
   inspectorLoading = $state(false);
 
   // Navigation, search & sort
@@ -499,6 +500,19 @@ export class SitasiaStore {
     this.citationGraphOpen = true;
   }
 
+  async selectItemByCitationKey(citationKey: string): Promise<boolean> {
+    const target = citationKey.trim().toLowerCase();
+    if (!target) return false;
+    const match = this.items.find((i) => i.citation_key.toLowerCase() === target);
+    if (!match) {
+      this.notify(`No reference found with citation key "${citationKey}"`, 'info');
+      return false;
+    }
+    this.activeTabId = 'library';
+    await this.selectItem(match.id, { openDrawer: true });
+    return true;
+  }
+
   openEditSmartCollection(rule: SmartCollection): void {
     this.editingSmartCollection = rule;
     this.smartCollectionModalOpen = true;
@@ -554,13 +568,14 @@ export class SitasiaStore {
     if (!wid) return;
     this.dataLoading = true;
     try {
-      const [items, trash, collections, tags, styles, duplicates] = await Promise.all([
+      const [items, trash, collections, tags, styles, duplicates, allNotes] = await Promise.all([
         this.api.listItems(wid, { is_trashed: false, limit: 500 }),
         this.api.listItems(wid, { is_trashed: true, limit: 500 }),
         this.api.listCollections(wid),
         this.api.listTags(wid),
         this.api.listStyles(wid).catch(() => this.citationStyles),
-        this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[])
+        this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[]),
+        this.api.listNotes(wid).catch(() => [] as Note[])
       ]);
       this.items = items;
       this.trashItems = trash;
@@ -568,6 +583,7 @@ export class SitasiaStore {
       this.tags = tags;
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
+      this.workspaceNotes = allNotes;
       await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {

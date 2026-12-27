@@ -126,6 +126,7 @@ pub fn run() {
             commands::get_desktop_settings,
             commands::configure_watch_folder,
             commands::configure_auto_export_bib,
+            commands::export_obsidian_vault,
             commands::configure_sync_server,
             commands::trigger_sync_now,
             commands::get_sync_status,

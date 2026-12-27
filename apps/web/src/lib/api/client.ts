@@ -192,6 +192,7 @@ export interface SitasiaApiClient {
   getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
   configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;
   configureAutoExportBib?(wid: string, outputPath: string | null): Promise<number>;
+  exportObsidianVault?(wid: string, vaultDir: string): Promise<number>;
   configureSyncServer?(serverUrl: string, token: string): Promise<void>;
   triggerSyncNow?(wid: string): Promise<SyncReport>;
   getSyncStatus?(wid: string): Promise<SyncStatus>;

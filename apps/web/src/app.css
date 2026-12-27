@@ -149,6 +149,25 @@ body,
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.sitasia-prose .sitasia-wikilink {
+  display: inline;
+  padding: 0.05em 0.35em;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  cursor: pointer;
+  border: none;
+}
+.sitasia-prose .sitasia-wikilink:hover {
+  text-decoration: underline;
+}
+.sitasia-prose .sitasia-wikilink-missing {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+}
 
 /* PDF.js text layer for crisp selection & highlighting */
 .pdf-text-layer {

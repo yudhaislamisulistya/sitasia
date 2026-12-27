@@ -1,6 +1,7 @@
 pub mod bibtex;
 pub mod csl_json;
 pub mod endnote_xml;
+pub mod obsidian;
 pub mod ris;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use crate::models::ItemDraft;
 pub use bibtex::{export_bibtex, parse_bibtex};
 pub use csl_json::{export_csl_json, item_draft_to_csl_json, parse_csl_json};
 pub use endnote_xml::{export_endnote_xml, parse_endnote_xml};
+pub use obsidian::render_obsidian_note_markdown;
 pub use ris::{export_ris, parse_ris};
 
 /// Supported bibliographic import/export formats.
