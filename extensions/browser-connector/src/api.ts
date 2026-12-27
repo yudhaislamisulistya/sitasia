@@ -32,6 +32,7 @@ export async function loadSettings(): Promise<ConnectorSettings> {
     apiKey: (stored.apiKey ?? "").trim(),
     defaultWorkspaceId: (stored.defaultWorkspaceId ?? "").trim(),
     defaultCollectionId: (stored.defaultCollectionId ?? "").trim(),
+    autoFetchOaPdf: stored.autoFetchOaPdf !== false,
   };
 }
 
@@ -46,6 +47,10 @@ export async function saveSettings(
     apiKey: (patch.apiKey ?? current.apiKey).trim(),
     defaultWorkspaceId: (patch.defaultWorkspaceId ?? current.defaultWorkspaceId).trim(),
     defaultCollectionId: (patch.defaultCollectionId ?? current.defaultCollectionId).trim(),
+    autoFetchOaPdf:
+      typeof patch.autoFetchOaPdf === "boolean"
+        ? patch.autoFetchOaPdf
+        : current.autoFetchOaPdf !== false,
   };
   const api = getExtApi();
   await api.storage.local.set({ [SETTINGS_STORAGE_KEY]: next });
@@ -229,6 +234,7 @@ export async function savePaper(
         arxiv_id: paper.arxiv_id,
         url: paper.url,
         abstract_text: paper.abstract_text,
+        auto_fetch_oa_pdf: settings.autoFetchOaPdf !== false,
       };
       const resp = await fetchWithTimeout(`${base}/connector/save`, {
         method: "POST",
@@ -316,12 +322,33 @@ export async function savePaper(
       }
     }
 
+    let oaPdfFetched = false;
+    if (
+      settings.autoFetchOaPdf !== false &&
+      item.id &&
+      Boolean(paper.doi?.trim() || paper.arxiv_id?.trim())
+    ) {
+      try {
+        const oaResp = await fetchWithTimeout(
+          `${base}/workspaces/${encodeURIComponent(targetWid)}/items/${encodeURIComponent(item.id)}/attachments/fetch-oa`,
+          {
+            method: "POST",
+            headers: buildHeaders(settings, false),
+          },
+        );
+        if (oaResp.ok) oaPdfFetched = true;
+      } catch {
+        // Best-effort OA PDF fetch never fails paper saving.
+      }
+    }
+
     return {
       ok: true,
       target: "server",
       itemId: item.id,
       title: item.title ?? cleanTitle,
       deduplicated: false,
+      oaPdfFetched,
     };
   } catch (err) {
     const msg =

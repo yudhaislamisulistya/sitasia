@@ -23,6 +23,10 @@ function mergeSettings(
     apiKey: (override.apiKey ?? base.apiKey).trim(),
     defaultWorkspaceId: (override.defaultWorkspaceId ?? base.defaultWorkspaceId).trim(),
     defaultCollectionId: (override.defaultCollectionId ?? base.defaultCollectionId).trim(),
+    autoFetchOaPdf:
+      typeof override.autoFetchOaPdf === "boolean"
+        ? override.autoFetchOaPdf
+        : base.autoFetchOaPdf !== false,
   };
 }
 

@@ -65,3 +65,33 @@ print(label)
   const out = execFileSync('python3', ['-c', smoke, pyFile], { encoding: 'utf8' });
   assert.equal(out.trim(), 'Vaswani et al. (2017) — Attention Is All You Need');
 });
+
+test('Google Docs Apps Script add-on manifest, Code.gs, and Sidebar.html are valid', () => {
+  const manifestRaw = readFileSync(
+    resolve(root, 'extensions/google-docs-addon/appsscript.json'),
+    'utf8'
+  );
+  const manifest = JSON.parse(manifestRaw);
+  assert.equal(manifest.runtimeVersion, 'V8');
+  assert.ok(Array.isArray(manifest.oauthScopes));
+  assert.ok(
+    manifest.oauthScopes.includes('https://www.googleapis.com/auth/documents.currentonly')
+  );
+  assert.ok(
+    manifest.oauthScopes.includes('https://www.googleapis.com/auth/script.external_request')
+  );
+
+  const codeGs = readFileSync(resolve(root, 'extensions/google-docs-addon/Code.gs'), 'utf8');
+  // Parse syntax via Function constructor (does not execute Apps Script globals)
+  new Function(codeGs);
+  assert.match(codeGs, /function onOpen\(/);
+  assert.match(codeGs, /function insertCitationAtCursor\(/);
+  assert.match(codeGs, /function insertBibliography\(/);
+
+  const sidebar = readFileSync(
+    resolve(root, 'extensions/google-docs-addon/Sidebar.html'),
+    'utf8'
+  );
+  assert.match(sidebar, /Sitasia Cite/);
+  assert.match(sidebar, /google\.script\.run/);
+});

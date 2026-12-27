@@ -7,7 +7,10 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sitasia_core::citation::{CitationFormat, CitationMode};
-use sitasia_core::models::{Author, Item, ItemDraft, ItemType};
+use sitasia_core::lookup::MetadataLookupClient;
+use sitasia_core::models::{
+    format_pdf_filename, Author, Item, ItemDraft, ItemType, DEFAULT_PDF_FILENAME_TEMPLATE,
+};
 use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
@@ -80,6 +83,7 @@ pub struct ConnectorSaveRequest {
     pub arxiv_id: Option<String>,
     pub url: Option<String>,
     pub abstract_text: Option<String>,
+    pub auto_fetch_oa_pdf: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +144,46 @@ async fn connector_save(
 
     if let Some(cid) = req.collection_id {
         let _ = db.add_item_to_collection(wid, cid, item.id).await;
+    }
+
+    if req.auto_fetch_oa_pdf.unwrap_or(false)
+        && (item.doi.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || item
+                .arxiv_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()))
+    {
+        let bg_db = db.clone();
+        let bg_item = item.clone();
+        tokio::spawn(async move {
+            let client = MetadataLookupClient::new();
+            if let Ok(Some(cand)) = client
+                .find_open_access_pdf(bg_item.doi.as_deref(), bg_item.arxiv_id.as_deref())
+                .await
+            {
+                if let Ok(bytes) = client
+                    .download_open_access_pdf(&cand, 50 * 1024 * 1024)
+                    .await
+                {
+                    let name = format_pdf_filename(
+                        DEFAULT_PDF_FILENAME_TEMPLATE,
+                        &bg_item.authors,
+                        bg_item.year,
+                        &bg_item.title,
+                        bg_item.venue.as_deref(),
+                    );
+                    let _ = bg_db
+                        .upload_attachment(
+                            wid,
+                            bg_item.id,
+                            name,
+                            "application/pdf".to_string(),
+                            bytes,
+                        )
+                        .await;
+                }
+            }
+        });
     }
 
     Ok((

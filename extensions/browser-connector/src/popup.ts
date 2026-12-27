@@ -55,6 +55,7 @@ const groupServer = el<HTMLDivElement>("group-server");
 const cfgDesktopUrl = el<HTMLInputElement>("cfg-desktop-url");
 const cfgServerUrl = el<HTMLInputElement>("cfg-server-url");
 const cfgApiKey = el<HTMLInputElement>("cfg-api-key");
+const cfgAutoOa = el<HTMLInputElement>("cfg-auto-oa");
 const btnToggleKey = el<HTMLButtonElement>("btn-toggle-key");
 const settingsBanner = el<HTMLDivElement>("settings-banner");
 const btnSaveSettings = el<HTMLButtonElement>("btn-save-settings");
@@ -122,6 +123,7 @@ function populateSettingsForm(settings: ConnectorSettings): void {
   cfgDesktopUrl.value = settings.desktopUrl;
   cfgServerUrl.value = settings.serverUrl;
   cfgApiKey.value = settings.apiKey;
+  cfgAutoOa.checked = settings.autoFetchOaPdf !== false;
   syncModeVisibility(settings.mode);
 }
 
@@ -426,7 +428,8 @@ saveForm.addEventListener("submit", async (e) => {
       setBanner(saveBanner, "warning", result.error);
     } else {
       const dest = result.target === "desktop" ? "Sitasia Desktop" : "Sitasia Server";
-      setBanner(saveBanner, "success", `Saved to ${dest}.`);
+      const oaNote = result.oaPdfFetched ? " (OA PDF attached)" : "";
+      setBanner(saveBanner, "success", `Saved to ${dest}${oaNote}.`);
     }
   } finally {
     btnSave.disabled = false;
@@ -443,6 +446,7 @@ settingsForm.addEventListener("submit", async (e) => {
     desktopUrl: cfgDesktopUrl.value.trim() || DEFAULT_SETTINGS.desktopUrl,
     serverUrl: cfgServerUrl.value.trim() || DEFAULT_SETTINGS.serverUrl,
     apiKey: cfgApiKey.value.trim(),
+    autoFetchOaPdf: cfgAutoOa.checked,
   };
 
   if (nextSettings.mode === "server" && !nextSettings.apiKey) {

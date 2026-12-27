@@ -84,7 +84,8 @@ var DEFAULT_SETTINGS = {
   serverUrl: "http://localhost:8080",
   apiKey: "",
   defaultWorkspaceId: "",
-  defaultCollectionId: ""
+  defaultCollectionId: "",
+  autoFetchOaPdf: true
 };
 
 // src/api.ts
@@ -106,7 +107,8 @@ async function loadSettings() {
     serverUrl: normalizeBaseUrl(stored.serverUrl ?? "", DEFAULT_SETTINGS.serverUrl),
     apiKey: (stored.apiKey ?? "").trim(),
     defaultWorkspaceId: (stored.defaultWorkspaceId ?? "").trim(),
-    defaultCollectionId: (stored.defaultCollectionId ?? "").trim()
+    defaultCollectionId: (stored.defaultCollectionId ?? "").trim(),
+    autoFetchOaPdf: stored.autoFetchOaPdf !== false
   };
 }
 async function saveSettings(patch) {
@@ -117,7 +119,8 @@ async function saveSettings(patch) {
     serverUrl: normalizeBaseUrl(patch.serverUrl ?? current.serverUrl, DEFAULT_SETTINGS.serverUrl),
     apiKey: (patch.apiKey ?? current.apiKey).trim(),
     defaultWorkspaceId: (patch.defaultWorkspaceId ?? current.defaultWorkspaceId).trim(),
-    defaultCollectionId: (patch.defaultCollectionId ?? current.defaultCollectionId).trim()
+    defaultCollectionId: (patch.defaultCollectionId ?? current.defaultCollectionId).trim(),
+    autoFetchOaPdf: typeof patch.autoFetchOaPdf === "boolean" ? patch.autoFetchOaPdf : current.autoFetchOaPdf !== false
   };
   const api = getExtApi();
   await api.storage.local.set({ [SETTINGS_STORAGE_KEY]: next });
@@ -267,7 +270,8 @@ async function savePaper(settings, paper, workspaceId, collectionId) {
         isbn: paper.isbn,
         arxiv_id: paper.arxiv_id,
         url: paper.url,
-        abstract_text: paper.abstract_text
+        abstract_text: paper.abstract_text,
+        auto_fetch_oa_pdf: settings.autoFetchOaPdf !== false
       };
       const resp2 = await fetchWithTimeout(`${base2}/connector/save`, {
         method: "POST",
@@ -349,12 +353,27 @@ async function savePaper(settings, paper, workspaceId, collectionId) {
         };
       }
     }
+    let oaPdfFetched = false;
+    if (settings.autoFetchOaPdf !== false && item.id && Boolean(paper.doi?.trim() || paper.arxiv_id?.trim())) {
+      try {
+        const oaResp = await fetchWithTimeout(
+          `${base}/workspaces/${encodeURIComponent(targetWid)}/items/${encodeURIComponent(item.id)}/attachments/fetch-oa`,
+          {
+            method: "POST",
+            headers: buildHeaders(settings, false)
+          }
+        );
+        if (oaResp.ok) oaPdfFetched = true;
+      } catch {
+      }
+    }
     return {
       ok: true,
       target: "server",
       itemId: item.id,
       title: item.title ?? cleanTitle,
-      deduplicated: false
+      deduplicated: false,
+      oaPdfFetched
     };
   } catch (err) {
     const msg = err instanceof Error ? err.name === "AbortError" ? "Request timed out." : err.message : "Network error";
@@ -405,7 +424,8 @@ function mergeSettings(base, override) {
     serverUrl: (override.serverUrl ?? base.serverUrl).trim() || base.serverUrl,
     apiKey: (override.apiKey ?? base.apiKey).trim(),
     defaultWorkspaceId: (override.defaultWorkspaceId ?? base.defaultWorkspaceId).trim(),
-    defaultCollectionId: (override.defaultCollectionId ?? base.defaultCollectionId).trim()
+    defaultCollectionId: (override.defaultCollectionId ?? base.defaultCollectionId).trim(),
+    autoFetchOaPdf: typeof override.autoFetchOaPdf === "boolean" ? override.autoFetchOaPdf : base.autoFetchOaPdf !== false
   };
 }
 async function handleRequest(req) {
