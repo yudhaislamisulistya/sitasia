@@ -447,11 +447,15 @@ export interface SlrRecord {
   sinta_quartile?: string;
 }
 
-export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini';
+export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini' | 'custom';
 
 export interface AiConfig {
   provider: AiProvider;
+  provider_name?: string;
   base_url?: string;
+  chat_path?: string;
+  embeddings_path?: string;
+  api_key_header?: string;
   model: string;
   api_key?: string;
   embedding_model?: string;

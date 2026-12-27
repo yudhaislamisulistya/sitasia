@@ -401,7 +401,11 @@ export class SitasiaStore {
   setAiConfig(next: AiConfig): void {
     this.aiConfig = {
       provider: next.provider,
+      provider_name: next.provider_name?.trim() || undefined,
       base_url: next.base_url?.trim() || undefined,
+      chat_path: next.chat_path?.trim() || undefined,
+      embeddings_path: next.embeddings_path?.trim() || undefined,
+      api_key_header: next.api_key_header?.trim() || undefined,
       model: next.model.trim() || 'llama3.2',
       api_key: next.api_key?.trim() || '',
       embedding_model: next.embedding_model?.trim() || undefined
@@ -493,7 +497,11 @@ export class SitasiaStore {
         if (parsed.provider && parsed.model) {
           this.aiConfig = {
             provider: parsed.provider,
+            provider_name: parsed.provider_name,
             base_url: parsed.base_url,
+            chat_path: parsed.chat_path,
+            embeddings_path: parsed.embeddings_path,
+            api_key_header: parsed.api_key_header,
             model: parsed.model,
             api_key: parsed.api_key ?? '',
             embedding_model: parsed.embedding_model

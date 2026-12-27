@@ -67,10 +67,53 @@
 
   // AI Research Assistant local preferences
   let aiProvider = $state<AiProvider>('ollama');
+  let aiProviderName = $state('');
   let aiBaseUrl = $state('http://127.0.0.1:11434');
+  let aiChatPath = $state('');
+  let aiEmbeddingsPath = $state('');
+  let aiApiKeyHeader = $state('');
   let aiModel = $state('llama3.2');
   let aiEmbeddingModel = $state('nomic-embed-text');
   let aiApiKey = $state('');
+
+  const CUSTOM_AI_PRESETS = [
+    {
+      label: 'OpenRouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4o-mini',
+      embed: 'openai/text-embedding-3-small',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'DeepSeek',
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      embed: '',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'Groq',
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'llama-3.3-70b-versatile',
+      embed: '',
+      chatPath: '',
+      embedPath: ''
+    },
+    {
+      label: 'LM Studio',
+      name: 'LM Studio',
+      baseUrl: 'http://127.0.0.1:1234',
+      model: 'local-model',
+      embed: 'text-embedding-nomic-embed-text-v1.5',
+      chatPath: '',
+      embedPath: ''
+    }
+  ];
 
   // Custom CSL upload
   let cslName = $state('');
@@ -105,13 +148,19 @@
     if (app.settingsOpen) {
       activeTab = app.settingsTab;
       aiProvider = app.aiConfig.provider;
+      aiProviderName = app.aiConfig.provider_name ?? '';
       aiBaseUrl =
         app.aiConfig.base_url ??
         (app.aiConfig.provider === 'ollama'
           ? 'http://127.0.0.1:11434'
           : app.aiConfig.provider === 'gemini'
             ? 'https://generativelanguage.googleapis.com'
-            : 'https://api.openai.com');
+            : app.aiConfig.provider === 'custom'
+              ? ''
+              : 'https://api.openai.com');
+      aiChatPath = app.aiConfig.chat_path ?? '';
+      aiEmbeddingsPath = app.aiConfig.embeddings_path ?? '';
+      aiApiKeyHeader = app.aiConfig.api_key_header ?? '';
       aiModel = app.aiConfig.model;
       aiEmbeddingModel =
         app.aiConfig.embedding_model ??
@@ -129,7 +178,11 @@
     event.preventDefault();
     app.setAiConfig({
       provider: aiProvider,
+      provider_name: aiProvider === 'custom' ? aiProviderName.trim() || undefined : undefined,
       base_url: aiBaseUrl.trim() || undefined,
+      chat_path: aiProvider === 'custom' ? aiChatPath.trim() || undefined : undefined,
+      embeddings_path: aiProvider === 'custom' ? aiEmbeddingsPath.trim() || undefined : undefined,
+      api_key_header: aiProvider === 'custom' ? aiApiKeyHeader.trim() || undefined : undefined,
       model: aiModel.trim() || 'llama3.2',
       api_key: aiApiKey.trim() || undefined,
       embedding_model: aiEmbeddingModel.trim() || undefined
@@ -743,7 +796,8 @@
                   options={[
                     { value: 'ollama', label: 'Ollama (Local Offline)' },
                     { value: 'openai_compatible', label: 'OpenAI-Compatible (OpenAI / LM Studio / vLLM)' },
-                    { value: 'gemini', label: 'Google Gemini (BYOK)' }
+                    { value: 'gemini', label: 'Google Gemini (BYOK)' },
+                    { value: 'custom', label: 'Custom Provider (OpenRouter / DeepSeek / Groq / Self-Hosted)' }
                   ]}
                   searchPlaceholder="Search provider…"
                   onchange={(v) => {
@@ -756,7 +810,7 @@
                       aiBaseUrl = 'https://generativelanguage.googleapis.com';
                       aiModel = 'gemini-2.0-flash';
                       aiEmbeddingModel = 'text-embedding-004';
-                    } else {
+                    } else if (aiProvider === 'openai_compatible') {
                       aiBaseUrl = 'https://api.openai.com';
                       aiModel = 'gpt-4o-mini';
                       aiEmbeddingModel = 'text-embedding-3-small';
@@ -764,6 +818,73 @@
                   }}
                 />
               </div>
+
+              {#if aiProvider === 'custom'}
+                <div class="space-y-3 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-3">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[10.5px] font-medium text-[var(--text-muted)]">Presets:</span>
+                    {#each CUSTOM_AI_PRESETS as preset (preset.label)}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          aiProviderName = preset.name;
+                          aiBaseUrl = preset.baseUrl;
+                          aiModel = preset.model;
+                          aiEmbeddingModel = preset.embed;
+                          aiChatPath = preset.chatPath;
+                          aiEmbeddingsPath = preset.embedPath;
+                        }}
+                        class="rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                      >
+                        {preset.label}
+                      </button>
+                    {/each}
+                  </div>
+
+                  <div class="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label for="ai-provider-name" class="mb-1 block font-medium text-[var(--text-secondary)]">Provider name</label>
+                      <input
+                        id="ai-provider-name"
+                        type="text"
+                        bind:value={aiProviderName}
+                        placeholder="e.g. OpenRouter, DeepSeek, Kampus AI"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-auth-header" class="mb-1 block font-medium text-[var(--text-secondary)]">Auth header (optional)</label>
+                      <input
+                        id="ai-auth-header"
+                        type="text"
+                        bind:value={aiApiKeyHeader}
+                        placeholder="Default: Authorization: Bearer"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-chat-path" class="mb-1 block font-medium text-[var(--text-secondary)]">Chat path (optional)</label>
+                      <input
+                        id="ai-chat-path"
+                        type="text"
+                        bind:value={aiChatPath}
+                        placeholder="/v1/chat/completions"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label for="ai-embed-path" class="mb-1 block font-medium text-[var(--text-secondary)]">Embeddings path (optional)</label>
+                      <input
+                        id="ai-embed-path"
+                        type="text"
+                        bind:value={aiEmbeddingsPath}
+                        placeholder="/v1/embeddings"
+                        class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              {/if}
 
               <div class="grid gap-3 sm:grid-cols-2">
                 <div>

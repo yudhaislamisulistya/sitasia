@@ -1354,3 +1354,30 @@ fn crossref_title_search_similarity_guard() {
         .expect("parse non-match");
     assert!(rejected.is_none());
 }
+
+#[test]
+fn ai_custom_provider_validation_and_paths() {
+    use sitasia_core::ai::{resolve_custom_endpoint, validate_ai_endpoint_url, AiProvider};
+
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "https://openrouter.ai/api").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://127.0.0.1:1234").is_ok());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://remote.example.com").is_err());
+    assert!(validate_ai_endpoint_url(AiProvider::Custom, "http://169.254.169.254/latest").is_err());
+
+    assert_eq!(
+        resolve_custom_endpoint("https://api.deepseek.com", None, "chat/completions"),
+        "https://api.deepseek.com/v1/chat/completions"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://openrouter.ai/api/v1", None, "chat/completions"),
+        "https://openrouter.ai/api/v1/chat/completions"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://my-gateway.example", Some("/custom/chat"), "chat/completions"),
+        "https://my-gateway.example/custom/chat"
+    );
+    assert_eq!(
+        resolve_custom_endpoint("https://my-gateway.example/v1/chat/completions", None, "chat/completions"),
+        "https://my-gateway.example/v1/chat/completions"
+    );
+}
