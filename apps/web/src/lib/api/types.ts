@@ -440,6 +440,21 @@ export interface AiConfig {
   base_url?: string;
   model: string;
   api_key?: string;
+  embedding_model?: string;
+}
+
+export interface SemanticSearchHit {
+  item_id: string;
+  score: number;
+  mode: string;
+  snippet?: string;
+}
+
+export interface SemanticSearchResponse {
+  query: string;
+  mode: string;
+  hits: SemanticSearchHit[];
+  warning?: string;
 }
 
 export interface ContextChunk {

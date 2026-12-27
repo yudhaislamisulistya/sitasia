@@ -4,8 +4,9 @@ use axum::{Json, Router};
 use chrono::Utc;
 use serde::Deserialize;
 use sitasia_core::ai::{
-    ask_paper_question, chunk_pdf_pages, extract_structured_summary, AiAnswer, AiConfig,
-    ContextChunk, StructuredPaperSummary,
+    ask_paper_question, chunk_pdf_pages, extract_structured_summary, hybrid_semantic_search,
+    AiAnswer, AiConfig, ContextChunk, SemanticCandidate, SemanticSearchResponse,
+    StructuredPaperSummary,
 };
 use sitasia_core::models::{Note, WorkspaceRole};
 use uuid::Uuid;
@@ -181,11 +182,90 @@ async fn ai_summarize_paper(
     Ok(Json(summary))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AiSemanticSearchRequest {
+    pub query: String,
+    pub config: Option<AiConfig>,
+    pub limit: Option<usize>,
+}
+
+async fn ai_semantic_search(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(wid): Path<Uuid>,
+    Json(req): Json<AiSemanticSearchRequest>,
+) -> ApiResult<Json<SemanticSearchResponse>> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Viewer).await?;
+    let limit = req.limit.unwrap_or(25).clamp(1, 100);
+
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
+        r#"
+        SELECT i.id,
+               i.title,
+               i.abstract_text,
+               (
+                   SELECT string_agg(part, E'\n')
+                   FROM (
+                       SELECT left(n.content_md, 400) AS part
+                       FROM notes n
+                       WHERE n.item_id = i.id AND n.workspace_id = $1 AND n.deleted_at IS NULL
+                       UNION ALL
+                       SELECT left(a.extracted_text, 600) AS part
+                       FROM attachments a
+                       WHERE a.item_id = i.id AND a.workspace_id = $1 AND a.deleted_at IS NULL AND a.extracted_text IS NOT NULL
+                   ) sub
+               ) AS extra_text
+        FROM items i
+        WHERE i.workspace_id = $1 AND i.deleted_at IS NULL AND i.is_trashed = FALSE
+        ORDER BY i.updated_at DESC
+        LIMIT 300
+        "#,
+    )
+    .bind(wid)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let candidates: Vec<SemanticCandidate> = rows
+        .into_iter()
+        .map(|(item_id, title, abs, extra)| {
+            let mut text = String::new();
+            if let Some(a) = abs.as_deref().filter(|s| !s.trim().is_empty()) {
+                text.push_str(a.trim());
+            }
+            if let Some(e) = extra.as_deref().filter(|s| !s.trim().is_empty()) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(e.trim());
+            }
+            SemanticCandidate {
+                item_id,
+                title,
+                text,
+            }
+        })
+        .collect();
+
+    let res = hybrid_semantic_search(
+        &state.http_client,
+        req.config.as_ref(),
+        &req.query,
+        &candidates,
+        limit,
+    )
+    .await;
+    Ok(Json(res))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/workspaces/{wid}/items/{id}/ai/ask", post(ai_ask_paper))
         .route(
             "/workspaces/{wid}/items/{id}/ai/summarize",
             post(ai_summarize_paper),
+        )
+        .route(
+            "/workspaces/{wid}/ai/semantic-search",
+            post(ai_semantic_search),
         )
 }

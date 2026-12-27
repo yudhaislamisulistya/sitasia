@@ -27,6 +27,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
   StructuredPaperSummary,
   SyncReport,
   SyncStatus,
@@ -203,6 +204,12 @@ export interface SitasiaApiClient {
     config: AiConfig,
     saveAsNote?: boolean
   ): Promise<StructuredPaperSummary>;
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit?: number
+  ): Promise<SemanticSearchResponse>;
 
   // Server API Keys & Members
   listApiKeys?(): Promise<ApiKeyInfo[]>;

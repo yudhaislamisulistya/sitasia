@@ -3,8 +3,9 @@ use std::io::Cursor;
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream, StringFormat};
 use sitasia_core::ai::{
-    build_grounded_prompt, chunk_pdf_pages, parse_structured_summary_text, rank_relevant_chunks,
-    validate_ai_endpoint_url, AiProvider,
+    build_grounded_prompt, chunk_pdf_pages, cosine_similarity, parse_structured_summary_text,
+    rank_relevant_chunks, rank_semantic_candidates_bm25, rank_semantic_candidates_with_embeddings,
+    validate_ai_endpoint_url, AiProvider, SemanticCandidate,
 };
 use sitasia_core::citation::{
     format_citations, list_builtin_styles, CitationFormat, StyleSource,
@@ -1147,4 +1148,36 @@ fn ai_chunking_bm25_retrieval_and_grounded_prompt() {
     assert_eq!(parsed_text.problem, "Slow RNN training");
     assert_eq!(parsed_text.dataset, "WMT-14");
     assert_eq!(parsed_text.limitations, "Memory usage");
+}
+
+#[test]
+fn semantic_cosine_and_hybrid_ranking() {
+    assert!((cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6);
+    assert!(cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]).abs() < 1e-6);
+    assert_eq!(cosine_similarity(&[1.0], &[1.0, 2.0]), 0.0);
+    assert_eq!(cosine_similarity(&[], &[]), 0.0);
+
+    let c1 = SemanticCandidate {
+        item_id: Uuid::now_v7(),
+        title: "Deep Attention Mechanisms".to_string(),
+        text: "Neural sequence modeling without recurrence.".to_string(),
+    };
+    let c2 = SemanticCandidate {
+        item_id: Uuid::now_v7(),
+        title: "Database Indexing Overview".to_string(),
+        text: "B-trees and inverted search indexes on disk.".to_string(),
+    };
+
+    // Conceptual query with zero exact keyword match still ranks c1 first via cosine vector.
+    let pairs = vec![(c1.clone(), vec![0.99, 0.01]), (c2.clone(), vec![0.05, 0.95])];
+    let hybrid = rank_semantic_candidates_with_embeddings("transformer concept", &[1.0, 0.0], &pairs, 2);
+    assert_eq!(hybrid.len(), 2);
+    assert_eq!(hybrid[0].item_id, c1.item_id);
+    assert_eq!(hybrid[0].mode, "hybrid");
+    assert!(hybrid[0].score > hybrid[1].score);
+
+    let fallback = rank_semantic_candidates_bm25("inverted search", &[c1, c2.clone()], 2);
+    assert_eq!(fallback.len(), 1);
+    assert_eq!(fallback[0].item_id, c2.item_id);
+    assert_eq!(fallback[0].mode, "bm25_fallback");
 }

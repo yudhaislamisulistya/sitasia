@@ -203,6 +203,18 @@
       <div class="flex shrink-0 items-center gap-1 text-xs">
         <button
           type="button"
+          onclick={() => app.toggleSemanticSearch()}
+          title="Toggle Hybrid Semantic Vector Search (Ollama/BYOK embeddings with BM25 fallback)"
+          class="flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors {app.semanticSearchEnabled
+            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+            : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        >
+          <Sparkles class="h-3 w-3" />
+          <span class="hidden sm:inline">{app.semanticSearching ? 'Ranking…' : 'Semantic'}</span>
+        </button>
+
+        <button
+          type="button"
           class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           onclick={() => toggleSort(app.sortBy === 'year' ? 'updated' : app.sortBy === 'updated' ? 'title' : 'year')}
           aria-label="Cycle sort field"

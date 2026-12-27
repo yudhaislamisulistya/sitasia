@@ -62,7 +62,8 @@ const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'ollama',
   base_url: 'http://127.0.0.1:11434',
   model: 'llama3.2',
-  api_key: ''
+  api_key: '',
+  embedding_model: 'nomic-embed-text'
 };
 
 export class SitasiaStore {
@@ -117,6 +118,8 @@ export class SitasiaStore {
   smartTagItemIds = $state<Record<string, string[]>>({});
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
+  semanticSearchEnabled = $state(false);
+  semanticSearching = $state(false);
   searchHitIds = $state<Set<string> | null>(null);
   searchSourcesById = $state<Record<string, string[]>>({});
   sortBy = $state<SortField>('updated');
@@ -299,13 +302,27 @@ export class SitasiaStore {
       provider: next.provider,
       base_url: next.base_url?.trim() || undefined,
       model: next.model.trim() || 'llama3.2',
-      api_key: next.api_key?.trim() || ''
+      api_key: next.api_key?.trim() || '',
+      embedding_model: next.embedding_model?.trim() || undefined
     };
     try {
       localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(this.aiConfig));
     } catch {
       // ignore
     }
+  }
+
+  toggleSemanticSearch(): void {
+    this.semanticSearchEnabled = !this.semanticSearchEnabled;
+    if (this.searchQuery.trim()) {
+      this.setSearchQuery(this.searchQuery);
+    }
+    this.notify(
+      this.semanticSearchEnabled
+        ? 'Hybrid Semantic Search enabled (with BM25 fallback)'
+        : 'Switched to instant keyword search (FTS5 / GIN)',
+      'info'
+    );
   }
 
   async triggerSync(): Promise<void> {
@@ -353,7 +370,8 @@ export class SitasiaStore {
             provider: parsed.provider,
             base_url: parsed.base_url,
             model: parsed.model,
-            api_key: parsed.api_key ?? ''
+            api_key: parsed.api_key ?? '',
+            embedding_model: parsed.embedding_model
           };
         }
       }
@@ -674,24 +692,42 @@ export class SitasiaStore {
       const wid = this.activeWorkspaceId;
       if (!wid) return;
       try {
-        const res = await this.api.search(wid, {
-          q: trimmed,
-          collection_id: this.activeCollectionId ?? undefined,
-          tag_id: this.activeTagId ?? undefined,
-          limit: 200
-        });
-        const hitIds = new Set<string>();
-        const sources: Record<string, string[]> = {};
-        for (const hit of res.hits) {
-          hitIds.add(hit.item.id);
-          sources[hit.item.id] = hit.matched_sources;
+        if (this.semanticSearchEnabled) {
+          this.semanticSearching = true;
+          const res = await this.api.semanticSearch(wid, trimmed, this.aiConfig, 40);
+          const hitIds = new Set<string>();
+          const sources: Record<string, string[]> = {};
+          for (const hit of res.hits) {
+            hitIds.add(hit.item_id);
+            sources[hit.item_id] = [`${hit.mode === 'hybrid' ? 'semantic' : 'bm25'} ${Math.round(hit.score * 100)}%`];
+          }
+          this.searchHitIds = hitIds;
+          this.searchSourcesById = sources;
+          if (res.warning) {
+            this.notify(res.warning, 'info');
+          }
+        } else {
+          const res = await this.api.search(wid, {
+            q: trimmed,
+            collection_id: this.activeCollectionId ?? undefined,
+            tag_id: this.activeTagId ?? undefined,
+            limit: 200
+          });
+          const hitIds = new Set<string>();
+          const sources: Record<string, string[]> = {};
+          for (const hit of res.hits) {
+            hitIds.add(hit.item.id);
+            sources[hit.item.id] = hit.matched_sources;
+          }
+          this.searchHitIds = hitIds;
+          this.searchSourcesById = sources;
         }
-        this.searchHitIds = hitIds;
-        this.searchSourcesById = sources;
       } catch (err) {
         this.notify(err instanceof Error ? err.message : 'Search failed', 'error');
+      } finally {
+        this.semanticSearching = false;
       }
-    }, 180);
+    }, this.semanticSearchEnabled ? 350 : 180);
   }
 
   async selectItem(itemId: string | null, opts: { multi?: boolean; openDrawer?: boolean } = {}): Promise<void> {

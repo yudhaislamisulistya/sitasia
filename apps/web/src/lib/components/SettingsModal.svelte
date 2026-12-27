@@ -53,6 +53,7 @@
   let aiProvider = $state<AiProvider>('ollama');
   let aiBaseUrl = $state('http://127.0.0.1:11434');
   let aiModel = $state('llama3.2');
+  let aiEmbeddingModel = $state('nomic-embed-text');
   let aiApiKey = $state('');
 
   // Custom CSL upload
@@ -94,6 +95,13 @@
             ? 'https://generativelanguage.googleapis.com'
             : 'https://api.openai.com');
       aiModel = app.aiConfig.model;
+      aiEmbeddingModel =
+        app.aiConfig.embedding_model ??
+        (app.aiConfig.provider === 'ollama'
+          ? 'nomic-embed-text'
+          : app.aiConfig.provider === 'gemini'
+            ? 'text-embedding-004'
+            : 'text-embedding-3-small');
       aiApiKey = app.aiConfig.api_key ?? '';
       void loadTabData();
     }
@@ -105,7 +113,8 @@
       provider: aiProvider,
       base_url: aiBaseUrl.trim() || undefined,
       model: aiModel.trim() || 'llama3.2',
-      api_key: aiApiKey.trim() || undefined
+      api_key: aiApiKey.trim() || undefined,
+      embedding_model: aiEmbeddingModel.trim() || undefined
     });
     app.notify('AI assistant settings saved locally', 'success');
   }
@@ -583,12 +592,15 @@
                     if (aiProvider === 'ollama') {
                       aiBaseUrl = 'http://127.0.0.1:11434';
                       aiModel = 'llama3.2';
+                      aiEmbeddingModel = 'nomic-embed-text';
                     } else if (aiProvider === 'gemini') {
                       aiBaseUrl = 'https://generativelanguage.googleapis.com';
                       aiModel = 'gemini-2.0-flash';
+                      aiEmbeddingModel = 'text-embedding-004';
                     } else {
                       aiBaseUrl = 'https://api.openai.com';
                       aiModel = 'gpt-4o-mini';
+                      aiEmbeddingModel = 'text-embedding-3-small';
                     }
                   }}
                   class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
@@ -622,6 +634,17 @@
                     class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label for="ai-embed-model" class="mb-1 block font-medium text-[var(--text-secondary)]">Embedding model (for Semantic Vector Search)</label>
+                <input
+                  id="ai-embed-model"
+                  type="text"
+                  bind:value={aiEmbeddingModel}
+                  placeholder="nomic-embed-text"
+                  class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
               </div>
 
               {#if aiProvider !== 'ollama'}

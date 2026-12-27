@@ -27,6 +27,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
   StructuredPaperSummary,
   Tag,
   UpdateItemInput,
@@ -660,6 +661,21 @@ export class HttpApiClient implements SitasiaApiClient {
       {
         method: 'POST',
         body: JSON.stringify({ config, save_as_note: saveAsNote })
+      }
+    );
+  }
+
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit = 40
+  ): Promise<SemanticSearchResponse> {
+    return this.requestJson<SemanticSearchResponse>(
+      `/workspaces/${wid}/ai/semantic-search`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ query, config, limit })
       }
     );
   }

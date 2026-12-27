@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::json;
 use sitasia_core::ai::{
-    ask_paper_question, chunk_pdf_pages, extract_structured_summary, AiAnswer, AiConfig,
-    ContextChunk, StructuredPaperSummary,
+    ask_paper_question, chunk_pdf_pages, extract_structured_summary, hybrid_semantic_search,
+    AiAnswer, AiConfig, ContextChunk, SemanticCandidate, SemanticSearchResponse,
+    StructuredPaperSummary,
 };
 use sitasia_core::dedup::DuplicateCandidate;
 use sitasia_core::lookup::citation_graph::CitationGraph;
@@ -1039,4 +1040,67 @@ pub async fn ai_summarize_paper(
     }
 
     Ok(summary)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn ai_semantic_search(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    query: String,
+    config: Option<AiConfig>,
+    limit: Option<usize>,
+) -> Result<SemanticSearchResponse, String> {
+    let items = state
+        .db
+        .list_items(
+            workspace_id,
+            ListItemsParams {
+                is_trashed: Some(false),
+                limit: Some(300),
+                offset: Some(0),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(String::from)?;
+
+    let mut candidates = Vec::with_capacity(items.len());
+    for item in items {
+        let mut text = item.abstract_text.clone().unwrap_or_default();
+        if let Ok(notes) = state.db.list_notes(workspace_id, Some(item.id)).await {
+            for note in notes.into_iter().take(2) {
+                if !note.content_md.trim().is_empty() {
+                    text.push('\n');
+                    text.extend(note.content_md.chars().take(400));
+                }
+            }
+        }
+        if let Ok(atts) = state.db.list_attachments(workspace_id, item.id).await {
+            for att in atts.into_iter().take(1) {
+                if let Some(ext) = att.extracted_text.as_deref() {
+                    text.push('\n');
+                    text.extend(ext.chars().take(600));
+                }
+            }
+        }
+        candidates.push(SemanticCandidate {
+            item_id: item.id,
+            title: item.title,
+            text,
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .build()
+        .unwrap_or_default();
+
+    Ok(hybrid_semantic_search(
+        &client,
+        config.as_ref(),
+        &query,
+        &candidates,
+        limit.unwrap_or(25).clamp(1, 100),
+    )
+    .await)
 }

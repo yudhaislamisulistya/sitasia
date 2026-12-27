@@ -25,6 +25,7 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SemanticSearchResponse,
   StructuredPaperSummary,
   SyncReport,
   SyncStatus,
@@ -405,6 +406,20 @@ export class TauriApiClient implements SitasiaApiClient {
       item_id: itemId,
       config,
       save_as_note: saveAsNote
+    });
+  }
+
+  semanticSearch(
+    wid: string,
+    query: string,
+    config?: AiConfig,
+    limit = 40
+  ): Promise<SemanticSearchResponse> {
+    return tauriInvoke<SemanticSearchResponse>('ai_semantic_search', {
+      workspace_id: wid,
+      query,
+      config: config ?? null,
+      limit
     });
   }
 
