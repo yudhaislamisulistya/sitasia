@@ -1,4 +1,14 @@
-import type { Author, Collection, DuplicateReason, Item, ItemType, SlrDecision, SlrRecord } from '../api/types';
+import type {
+  Author,
+  Collection,
+  DuplicateReason,
+  Item,
+  ItemType,
+  SlrDecision,
+  SlrProtocol,
+  SlrRecord,
+  SlrStage
+} from '../api/types';
 
 export function formatAuthorsShort(authors: Author[]): string {
   if (!authors || authors.length === 0) return 'Unknown author';
@@ -257,7 +267,7 @@ export function formatPdfFilenameFromTemplate(
 export function getItemSlr(item: Item): SlrRecord {
   const raw = item.extra_json?.slr;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { decision: 'unscreened' };
+    return { decision: 'unscreened', stage: 'title_abstract', qa_scores: {}, custom_fields: {} };
   }
   const obj = raw as Record<string, unknown>;
   const dec = obj.decision;
@@ -265,16 +275,53 @@ export function getItemSlr(item: Item): SlrRecord {
     dec === 'include' || dec === 'exclude' || dec === 'maybe' || dec === 'unscreened'
       ? dec
       : 'unscreened';
+  const rawStage = obj.stage;
+  const stage: SlrStage =
+    rawStage === 'title_abstract' || rawStage === 'full_text' || rawStage === 'completed'
+      ? rawStage
+      : 'title_abstract';
+
+  const qa_scores: Record<string, 0 | 0.5 | 1> = {};
+  if (obj.qa_scores && typeof obj.qa_scores === 'object' && !Array.isArray(obj.qa_scores)) {
+    for (const [k, v] of Object.entries(obj.qa_scores as Record<string, unknown>)) {
+      if (v === 0 || v === 0.5 || v === 1) qa_scores[k] = v;
+    }
+  }
+
+  const custom_fields: Record<string, string> = {};
+  if (obj.custom_fields && typeof obj.custom_fields === 'object' && !Array.isArray(obj.custom_fields)) {
+    for (const [k, v] of Object.entries(obj.custom_fields as Record<string, unknown>)) {
+      if (typeof v === 'string') custom_fields[k] = v;
+    }
+  }
+
   return {
     decision,
+    stage,
     exclusion_reason: typeof obj.exclusion_reason === 'string' ? obj.exclusion_reason : '',
     method: typeof obj.method === 'string' ? obj.method : '',
     dataset: typeof obj.dataset === 'string' ? obj.dataset : '',
     metric: typeof obj.metric === 'string' ? obj.metric : '',
     findings: typeof obj.findings === 'string' ? obj.findings : '',
     gap: typeof obj.gap === 'string' ? obj.gap : '',
-    sinta_quartile: typeof obj.sinta_quartile === 'string' ? obj.sinta_quartile : ''
+    sinta_quartile: typeof obj.sinta_quartile === 'string' ? obj.sinta_quartile : '',
+    qa_scores,
+    custom_fields
   };
+}
+
+export function computeSlrQaScore(
+  slr: SlrRecord,
+  qaCriteria: { id: string; label: string }[]
+): { score: number; max: number; percent: number } {
+  const max = qaCriteria.length;
+  if (max === 0) return { score: 0, max: 0, percent: 0 };
+  let score = 0;
+  for (const crit of qaCriteria) {
+    const val = slr.qa_scores?.[crit.id];
+    if (val === 0.5 || val === 1) score += val;
+  }
+  return { score, max, percent: Math.round((score / max) * 100) };
 }
 
 function escapeCsvCell(value: unknown): string {
@@ -285,7 +332,9 @@ function escapeCsvCell(value: unknown): string {
   return str;
 }
 
-export function exportSlrMatrixCsv(items: Item[]): string {
+export function exportSlrMatrixCsv(items: Item[], protocol?: SlrProtocol): string {
+  const customCols = protocol?.custom_columns ?? [];
+  const qaCriteria = protocol?.qa_criteria ?? [];
   const header = [
     'Citation Key',
     'Title',
@@ -293,17 +342,21 @@ export function exportSlrMatrixCsv(items: Item[]): string {
     'Year',
     'Venue',
     'DOI',
+    'Stage',
     'Tier/SINTA',
     'Decision',
+    'QA Score',
     'Exclusion Reason',
     'Method',
     'Dataset',
     'Metric',
     'Findings',
-    'Gap'
+    'Gap',
+    ...customCols.map((c) => c.label)
   ];
   const rows = items.map((item) => {
     const slr = getItemSlr(item);
+    const qa = computeSlrQaScore(slr, qaCriteria);
     return [
       item.citation_key,
       item.title,
@@ -311,14 +364,17 @@ export function exportSlrMatrixCsv(items: Item[]): string {
       item.year ?? '',
       item.venue ?? '',
       item.doi ?? '',
+      slr.stage ?? 'title_abstract',
       slr.sinta_quartile ?? '',
       slr.decision,
+      qaCriteria.length > 0 ? `${qa.score}/${qa.max} (${qa.percent}%)` : '',
       slr.exclusion_reason ?? '',
       slr.method ?? '',
       slr.dataset ?? '',
       slr.metric ?? '',
       slr.findings ?? '',
-      slr.gap ?? ''
+      slr.gap ?? '',
+      ...customCols.map((c) => slr.custom_fields?.[c.id] ?? '')
     ]
       .map(escapeCsvCell)
       .join(',');
@@ -330,7 +386,9 @@ function escapeMdCell(value: unknown): string {
   return String(value ?? '').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ').trim();
 }
 
-export function exportSlrMatrixMarkdown(items: Item[]): string {
+export function exportSlrMatrixMarkdown(items: Item[], protocol?: SlrProtocol): string {
+  const customCols = protocol?.custom_columns ?? [];
+  const qaCriteria = protocol?.qa_criteria ?? [];
   const counts = { total: items.length, screened: 0, include: 0, maybe: 0, exclude: 0 };
   for (const item of items) {
     const d = getItemSlr(item).decision;
@@ -340,27 +398,99 @@ export function exportSlrMatrixMarkdown(items: Item[]): string {
     else if (d === 'exclude') counts.exclude += 1;
   }
 
+  const headCols = ['Paper', 'Year', 'Stage', 'Tier', 'Decision', 'QA', 'Method', 'Dataset', 'Metric', 'Gap', ...customCols.map((c) => escapeMdCell(c.label))];
+  const sepCols = headCols.map((_, idx) => (idx === 1 || idx === 3 || idx === 4 || idx === 5 ? ':---:' : ':---'));
+
   const lines = [
-    '# Systematic Literature Review (SLR) Matrix',
+    `# ${protocol?.title?.trim() || 'Systematic Literature Review (SLR) Matrix'}`,
     '',
     `- **Identified**: ${counts.total}`,
     `- **Screened**: ${counts.screened}`,
     `- **Included**: ${counts.include}`,
     `- **Maybe / Eligibility**: ${counts.maybe}`,
     `- **Excluded**: ${counts.exclude}`,
+    ...(protocol?.research_questions?.length
+      ? ['', '## Research Questions', ...protocol.research_questions.map((rq, i) => `- **RQ${i + 1}**: ${rq}`)]
+      : []),
     '',
-    '| Paper | Year | Tier | Decision | Method | Dataset | Metric | Gap |',
-    '| :--- | :---: | :---: | :---: | :--- | :--- | :--- | :--- |'
+    `| ${headCols.join(' | ')} |`,
+    `| ${sepCols.join(' | ')} |`
   ];
 
   for (const item of items) {
     const slr = getItemSlr(item);
-    lines.push(
-      `| ${escapeMdCell(item.title)} (${escapeMdCell(item.citation_key)}) | ${item.year ?? 'n.d.'} | ${escapeMdCell(slr.sinta_quartile || '—')} | ${slr.decision} | ${escapeMdCell(slr.method || '—')} | ${escapeMdCell(slr.dataset || '—')} | ${escapeMdCell(slr.metric || '—')} | ${escapeMdCell(slr.gap || '—')} |`
-    );
+    const qa = computeSlrQaScore(slr, qaCriteria);
+    const rowCols = [
+      `${escapeMdCell(item.title)} (${escapeMdCell(item.citation_key)})`,
+      item.year ?? 'n.d.',
+      slr.stage ?? 'title_abstract',
+      escapeMdCell(slr.sinta_quartile || '—'),
+      slr.decision,
+      qaCriteria.length > 0 ? `${qa.percent}%` : '—',
+      escapeMdCell(slr.method || '—'),
+      escapeMdCell(slr.dataset || '—'),
+      escapeMdCell(slr.metric || '—'),
+      escapeMdCell(slr.gap || '—'),
+      ...customCols.map((c) => escapeMdCell(slr.custom_fields?.[c.id] || '—'))
+    ];
+    lines.push(`| ${rowCols.join(' | ')} |`);
   }
 
   return lines.join('\n') + '\n';
+}
+
+function escapeLatex(raw: unknown): string {
+  return String(raw ?? '')
+    .replaceAll('\\', '\\textbackslash{}')
+    .replaceAll('&', '\\&')
+    .replaceAll('%', '\\%')
+    .replaceAll('$', '\\$')
+    .replaceAll('#', '\\#')
+    .replaceAll('_', '\\_')
+    .replaceAll('{', '\\{')
+    .replaceAll('}', '\\}')
+    .replaceAll('~', '\\textasciitilde{}')
+    .replaceAll('^', '\\textasciicircum{}')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+}
+
+export function exportSlrMatrixLatex(items: Item[], protocol?: SlrProtocol): string {
+  const customCols = protocol?.custom_columns ?? [];
+  const qaCriteria = protocol?.qa_criteria ?? [];
+  const headers = ['Study', 'Year', 'Tier', 'QA', 'Method', 'Dataset', 'Metric', 'Gap', ...customCols.map((c) => c.label)];
+  const colSpec = `l c c c ${'p{2.2cm} '.repeat(4 + customCols.length).trim()}`;
+  const lines = [
+    '% Requires: \\usepackage{booktabs}',
+    '\\begin{table*}[htbp]',
+    '\\centering',
+    `\\caption{${escapeLatex(protocol?.title || 'Systematic Literature Review Matrix')}}`,
+    `\\begin{tabular}{${colSpec}}`,
+    '\\toprule',
+    `${headers.map(escapeLatex).join(' & ')} \\\\`,
+    '\\midrule'
+  ];
+
+  for (const item of items) {
+    const slr = getItemSlr(item);
+    const qa = computeSlrQaScore(slr, qaCriteria);
+    const studyLabel = `${formatAuthorsShort(item.authors)} \\cite{${item.citation_key}}`;
+    const cells = [
+      studyLabel,
+      escapeLatex(item.year ?? 'n.d.'),
+      escapeLatex(slr.sinta_quartile || '—'),
+      qaCriteria.length > 0 ? `${qa.percent}\\%` : '—',
+      escapeLatex(slr.method || '—'),
+      escapeLatex(slr.dataset || '—'),
+      escapeLatex(slr.metric || '—'),
+      escapeLatex(slr.gap || '—'),
+      ...customCols.map((c) => escapeLatex(slr.custom_fields?.[c.id] || '—'))
+    ];
+    lines.push(`${cells.join(' & ')} \\\\`);
+  }
+
+  lines.push('\\bottomrule', '\\end{tabular}', '\\end{table*}', '');
+  return lines.join('\n');
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {

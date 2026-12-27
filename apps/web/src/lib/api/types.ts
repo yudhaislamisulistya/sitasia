@@ -435,9 +435,11 @@ export interface CitationGraph {
 }
 
 export type SlrDecision = 'unscreened' | 'include' | 'exclude' | 'maybe';
+export type SlrStage = 'title_abstract' | 'full_text' | 'completed';
 
 export interface SlrRecord {
   decision: SlrDecision;
+  stage?: SlrStage;
   exclusion_reason?: string;
   method?: string;
   dataset?: string;
@@ -445,6 +447,22 @@ export interface SlrRecord {
   findings?: string;
   gap?: string;
   sinta_quartile?: string;
+  qa_scores?: Record<string, 0 | 0.5 | 1>;
+  custom_fields?: Record<string, string>;
+}
+
+export interface SlrNamedItem {
+  id: string;
+  label: string;
+}
+
+export interface SlrProtocol {
+  title: string;
+  research_questions: string[];
+  inclusion_criteria: string[];
+  exclusion_criteria: string[];
+  qa_criteria: SlrNamedItem[];
+  custom_columns: SlrNamedItem[];
 }
 
 export type AiProvider = 'ollama' | 'openai_compatible' | 'gemini' | 'custom';
