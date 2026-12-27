@@ -604,7 +604,13 @@ export class SitasiaStore {
   }
 
   async checkForUpdates(silent = false): Promise<UpdateInfo | null> {
-    if (!this.isTauri || !this.api.checkForUpdates || this.checkingUpdates) return null;
+    if (!this.api.checkForUpdates || this.checkingUpdates) return null;
+    if (!this.isOnline) {
+      if (!silent) {
+        this.notify('You are offline — update check requires an active internet connection', 'info');
+      }
+      return null;
+    }
     this.checkingUpdates = true;
     try {
       const info = await this.api.checkForUpdates();
@@ -709,6 +715,7 @@ export class SitasiaStore {
     try {
       this.user = await this.api.me();
       await this.loadWorkspaces();
+      void this.checkForUpdates(true);
     } catch {
       this.api.logout();
       this.user = null;

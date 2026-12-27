@@ -295,12 +295,12 @@
       {/if}
     </button>
 
-    {#if app.isTauri && app.availableUpdate?.update_available}
+    {#if app.availableUpdate?.update_available}
       <button
         type="button"
         class="hidden items-center gap-1 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] hover:bg-[var(--accent)]/15 sm:flex"
-        onclick={() => (app.settingsOpen = true)}
-        title="A new Sitasia Desktop release is available"
+        onclick={() => app.openSettings('general')}
+        title="A new Sitasia release is available"
       >
         Update v{app.availableUpdate.latest_version}
       </button>
@@ -367,6 +367,18 @@
           >
             <Info class="h-3.5 w-3.5 text-[var(--accent)]" />
             {app.t('nav.about')}
+          </button>
+          <button
+            type="button"
+            disabled={app.checkingUpdates}
+            class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            onclick={() => {
+              helpMenuOpen = false;
+              void app.checkForUpdates(false);
+            }}
+          >
+            <RefreshCw class="h-3.5 w-3.5 text-[var(--text-secondary)] {app.checkingUpdates ? 'animate-spin' : ''}" />
+            {app.checkingUpdates ? app.t('settings.checkingUpdates') : app.t('nav.checkUpdates')}
           </button>
           <button
             type="button"
