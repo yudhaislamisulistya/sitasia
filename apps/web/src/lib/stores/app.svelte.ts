@@ -216,6 +216,18 @@ export class SitasiaStore {
     this.items.filter((i) => i.extra_json?.my_publication === true)
   );
 
+  smartCollectionCounts = $derived.by(() => {
+    const counts: Record<string, number> = {};
+    for (const sc of this.smartCollections) {
+      let n = 0;
+      for (const item of this.items) {
+        if (this.matchesSmartCollection(item, sc)) n += 1;
+      }
+      counts[sc.id] = n;
+    }
+    return counts;
+  });
+
   itemsById = $derived.by(() => {
     const map = new Map<string, Item>();
     for (const item of this.items) map.set(item.id, item);

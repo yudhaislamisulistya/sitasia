@@ -1,6 +1,10 @@
 <script lang="ts">
   import {
     BarChart3,
+    Check,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     ClipboardList,
     Download,
     FileCode,
@@ -45,6 +49,28 @@
     { value: 'completed', label: 'Completed' }
   ];
 
+  const DECISION_OPTIONS: { value: SlrDecision; label: string }[] = [
+    { value: 'unscreened', label: 'Unscreened' },
+    { value: 'include', label: 'Include' },
+    { value: 'maybe', label: 'Maybe' },
+    { value: 'exclude', label: 'Exclude' }
+  ];
+
+  const PAGE_SIZE_OPTIONS = [
+    { value: '40', label: '40 / page' },
+    { value: '80', label: '80 / page' },
+    { value: '150', label: '150 / page' },
+    { value: '0', label: 'Show all' }
+  ];
+
+  function stageLabel(stage?: SlrStage): string {
+    return STAGE_OPTIONS.find((o) => o.value === (stage ?? 'title_abstract'))?.label ?? 'Title / Abstract';
+  }
+
+  function decisionLabel(decision: SlrDecision): string {
+    return DECISION_OPTIONS.find((o) => o.value === decision)?.label ?? decision;
+  }
+
   function defaultProtocol(): SlrProtocol {
     return {
       title: 'Systematic Literature Review Matrix',
@@ -73,6 +99,23 @@
   let savingId = $state<string | null>(null);
   let aiExtractingId = $state<string | null>(null);
   let prismaSvgEl = $state<SVGSVGElement | null>(null);
+
+  // Pagination & single shared searchable cell picker
+  let pageSize = $state<number>(40);
+  let currentPage = $state<number>(1);
+
+  interface CellPickerState {
+    itemId: string;
+    field: 'stage' | 'decision' | 'tier' | 'exclusion';
+    currentValue: string;
+    options: { value: string; label: string }[];
+    title: string;
+    style: string;
+  }
+
+  let activeCellPicker = $state<CellPickerState | null>(null);
+  let cellPickerQuery = $state('');
+  let cellPickerSearchEl = $state<HTMLInputElement | null>(null);
 
   // Protocol builder inputs
   let newRq = $state('');
@@ -153,6 +196,9 @@
   });
 
   const analytics = $derived.by(() => {
+    if (!showAnalytics) {
+      return { yearBars: [] as [number, number][], maxYear: 1, tierBars: [] as [string, number][], maxTier: 1 };
+    }
     const years = new Map<number, number>();
     const tiers = new Map<string, number>();
     for (const item of app.items) {
@@ -173,11 +219,14 @@
   const rows = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return app.items
-      .map((item) => ({
-        item,
-        slr: getItemSlr(item),
-        qa: computeSlrQaScore(getItemSlr(item), protocol.qa_criteria)
-      }))
+      .map((item) => {
+        const slr = getItemSlr(item);
+        return {
+          item,
+          slr,
+          qa: computeSlrQaScore(slr, protocol.qa_criteria)
+        };
+      })
       .filter(({ item, slr }) => {
         if (decisionFilter !== 'all' && slr.decision !== decisionFilter) return false;
         if (stageFilter !== 'all' && (slr.stage ?? 'title_abstract') !== stageFilter) return false;
@@ -186,6 +235,114 @@
         const hay = `${item.title} ${formatAuthorsShort(item.authors)} ${item.venue ?? ''} ${slr.method ?? ''} ${slr.dataset ?? ''} ${slr.metric ?? ''} ${slr.gap ?? ''} ${slr.exclusion_reason ?? ''} ${slr.sinta_quartile ?? ''} ${customVals}`.toLowerCase();
         return hay.includes(q);
       });
+  });
+
+  const totalPages = $derived(pageSize === 0 ? 1 : Math.max(1, Math.ceil(rows.length / pageSize)));
+  const visibleRows = $derived(
+    pageSize === 0 ? rows : rows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  );
+  const pageStart = $derived(rows.length === 0 ? 0 : pageSize === 0 ? 1 : (currentPage - 1) * pageSize + 1);
+  const pageEnd = $derived(pageSize === 0 ? rows.length : Math.min(rows.length, currentPage * pageSize));
+
+  $effect(() => {
+    void decisionFilter;
+    void stageFilter;
+    void query;
+    void pageSize;
+    currentPage = 1;
+  });
+
+  $effect(() => {
+    if (currentPage > totalPages) {
+      currentPage = totalPages;
+    }
+  });
+
+  const filteredCellPickerOptions = $derived.by(() => {
+    if (!activeCellPicker) return [];
+    const q = cellPickerQuery.trim().toLowerCase();
+    if (!q) return activeCellPicker.options;
+    return activeCellPicker.options.filter(
+      (opt) => opt.label.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q)
+    );
+  });
+
+  function openCellPicker(
+    event: MouseEvent,
+    itemId: string,
+    field: CellPickerState['field'],
+    currentValue: string,
+    title: string,
+    options: { value: string; label: string }[]
+  ) {
+    const trigger = event.currentTarget as HTMLElement | null;
+    if (!trigger || typeof window === 'undefined') return;
+    const rect = trigger.getBoundingClientRect();
+    const minWidth = Math.max(rect.width, 190);
+    const maxMenuHeight = 264;
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const available = Math.max(120, Math.min(maxMenuHeight, openUpward ? spaceAbove : spaceBelow));
+    let left = rect.left;
+    if (left + minWidth > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - minWidth - 8);
+    }
+    const style = openUpward
+      ? `left:${Math.round(left)}px;bottom:${Math.round(window.innerHeight - rect.top + 4)}px;width:${Math.round(minWidth)}px;max-height:${Math.round(available)}px;`
+      : `left:${Math.round(left)}px;top:${Math.round(rect.bottom + 4)}px;width:${Math.round(minWidth)}px;max-height:${Math.round(available)}px;`;
+
+    cellPickerQuery = '';
+    activeCellPicker = { itemId, field, currentValue, options, title, style };
+    queueMicrotask(() => {
+      cellPickerSearchEl?.focus();
+    });
+  }
+
+  function closeCellPicker() {
+    activeCellPicker = null;
+    cellPickerQuery = '';
+  }
+
+  function selectCellPickerOption(val: string) {
+    const picker = activeCellPicker;
+    closeCellPicker();
+    if (!picker) return;
+    const item = app.itemsById.get(picker.itemId);
+    if (!item) return;
+    if (picker.field === 'stage') {
+      void patchSlr(item, { stage: val as SlrStage });
+    } else if (picker.field === 'decision') {
+      void patchSlr(item, { decision: val as SlrDecision });
+    } else if (picker.field === 'tier') {
+      void patchSlr(item, { sinta_quartile: val });
+    } else if (picker.field === 'exclusion' && val) {
+      void patchSlr(item, { exclusion_reason: val });
+    }
+  }
+
+  $effect(() => {
+    if (!activeCellPicker || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeCellPicker();
+      }
+    };
+    const onResize = () => closeCellPicker();
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-slr-cell-picker]')) return;
+      closeCellPicker();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
   });
 
   const selectedSet = $derived(new Set(selectedIds));
@@ -814,7 +971,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-[var(--border)] bg-[var(--bg-surface)]">
-          {#each rows as row (row.item.id)}
+          {#each visibleRows as row (row.item.id)}
             <tr class="align-top transition-colors hover:bg-[var(--bg-hover)]/45 {savingId === row.item.id ? 'opacity-75' : ''}">
               <td class="px-2 py-2.5 text-center">
                 <input
@@ -849,44 +1006,63 @@
               </td>
 
               <td class="px-2 py-2">
-                <SearchableSelect
-                  ariaLabel={`Stage for ${row.item.title}`}
-                  size="sm"
-                  value={row.slr.stage ?? 'title_abstract'}
-                  options={STAGE_OPTIONS}
-                  searchPlaceholder="Stage…"
-                  onchange={(v) => patchSlr(row.item, { stage: v as SlrStage })}
-                />
+                <button
+                  type="button"
+                  aria-label={`Stage for ${row.item.title}`}
+                  onclick={(e) =>
+                    openCellPicker(
+                      e,
+                      row.item.id,
+                      'stage',
+                      row.slr.stage ?? 'title_abstract',
+                      'Select stage',
+                      STAGE_OPTIONS
+                    )}
+                  class="box-border inline-flex h-[30px] w-full items-center justify-between gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-left text-[11px] text-[var(--text-primary)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <span class="truncate">{stageLabel(row.slr.stage)}</span>
+                  <ChevronDown class="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
               </td>
 
               <td class="px-2 py-2">
-                <SearchableSelect
-                  ariaLabel={`SLR decision for ${row.item.title}`}
-                  size="sm"
-                  value={row.slr.decision}
-                  options={[
-                    { value: 'unscreened', label: 'Unscreened' },
-                    { value: 'include', label: 'Include' },
-                    { value: 'maybe', label: 'Maybe' },
-                    { value: 'exclude', label: 'Exclude' }
-                  ]}
-                  searchPlaceholder="Decision…"
-                  onchange={(v) => patchSlr(row.item, { decision: v as SlrDecision })}
-                />
+                <button
+                  type="button"
+                  aria-label={`SLR decision for ${row.item.title}`}
+                  onclick={(e) =>
+                    openCellPicker(
+                      e,
+                      row.item.id,
+                      'decision',
+                      row.slr.decision,
+                      'Select decision',
+                      DECISION_OPTIONS
+                    )}
+                  class="box-border inline-flex h-[30px] w-full items-center justify-between gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-left text-[11px] text-[var(--text-primary)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <span class="truncate">{decisionLabel(row.slr.decision)}</span>
+                  <ChevronDown class="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
               </td>
 
               <td class="px-2 py-2">
-                <SearchableSelect
-                  ariaLabel={`Tier for ${row.item.title}`}
-                  size="sm"
-                  value={row.slr.sinta_quartile ?? ''}
-                  options={TIER_OPTIONS.map((opt) => ({
-                    value: opt,
-                    label: opt || '—'
-                  }))}
-                  searchPlaceholder="Tier…"
-                  onchange={(v) => patchSlr(row.item, { sinta_quartile: v })}
-                />
+                <button
+                  type="button"
+                  aria-label={`Tier for ${row.item.title}`}
+                  onclick={(e) =>
+                    openCellPicker(
+                      e,
+                      row.item.id,
+                      'tier',
+                      row.slr.sinta_quartile ?? '',
+                      'Select tier / SINTA',
+                      TIER_OPTIONS.map((opt) => ({ value: opt, label: opt || '—' }))
+                    )}
+                  class="box-border inline-flex h-[30px] w-full items-center justify-between gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-left text-[11px] text-[var(--text-primary)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <span class="truncate">{row.slr.sinta_quartile || '—'}</span>
+                  <ChevronDown class="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                </button>
               </td>
 
               <td class="px-2 py-2 text-center">
@@ -958,22 +1134,36 @@
 
               <td class="px-2 py-2 space-y-1">
                 {#if protocol.exclusion_criteria.length > 0}
-                  <SearchableSelect
-                    ariaLabel={`Preset exclusion reason for ${row.item.title}`}
-                    size="sm"
-                    value={protocol.exclusion_criteria.includes(row.slr.exclusion_reason ?? '')
-                      ? row.slr.exclusion_reason ?? ''
-                      : ''}
-                    placeholder={row.slr.decision === 'exclude' ? 'Pick reason…' : '—'}
-                    options={[
-                      { value: '', label: 'Custom / None' },
-                      ...protocol.exclusion_criteria.map((ec) => ({ value: ec, label: ec }))
-                    ]}
-                    searchPlaceholder="Reason…"
-                    onchange={(v) => {
-                      if (v) void patchSlr(row.item, { exclusion_reason: v });
-                    }}
-                  />
+                  <button
+                    type="button"
+                    aria-label={`Preset exclusion reason for ${row.item.title}`}
+                    onclick={(e) =>
+                      openCellPicker(
+                        e,
+                        row.item.id,
+                        'exclusion',
+                        protocol.exclusion_criteria.includes(row.slr.exclusion_reason ?? '')
+                          ? (row.slr.exclusion_reason ?? '')
+                          : '',
+                        'Pick exclusion reason',
+                        [
+                          { value: '', label: 'Custom / None' },
+                          ...protocol.exclusion_criteria.map((ec) => ({ value: ec, label: ec }))
+                        ]
+                      )}
+                    class="box-border inline-flex h-[30px] w-full items-center justify-between gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-left text-[11px] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none {protocol.exclusion_criteria.includes(row.slr.exclusion_reason ?? '')
+                      ? 'text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'}"
+                  >
+                    <span class="truncate">
+                      {protocol.exclusion_criteria.includes(row.slr.exclusion_reason ?? '')
+                        ? row.slr.exclusion_reason
+                        : row.slr.decision === 'exclude'
+                          ? 'Pick reason…'
+                          : '—'}
+                    </span>
+                    <ChevronDown class="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                  </button>
                 {/if}
                 <input
                   type="text"
@@ -1071,4 +1261,100 @@
       </table>
     {/if}
   </div>
+
+  {#if rows.length > 0}
+    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2 text-[11px] text-[var(--text-secondary)]">
+      <div class="tabular-nums">
+        Showing <strong class="text-[var(--text-primary)]">{pageStart}–{pageEnd}</strong> of <strong class="text-[var(--text-primary)]">{rows.length}</strong> rows
+      </div>
+      <div class="flex items-center gap-2">
+        <SearchableSelect
+          ariaLabel="Rows per page"
+          size="sm"
+          value={String(pageSize)}
+          options={PAGE_SIZE_OPTIONS}
+          searchPlaceholder="Size…"
+          class="w-[106px]"
+          onchange={(v) => {
+            pageSize = Number(v);
+            currentPage = 1;
+          }}
+        />
+        <button
+          type="button"
+          disabled={currentPage <= 1}
+          onclick={() => (currentPage = Math.max(1, currentPage - 1))}
+          class="inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+        >
+          <ChevronLeft class="h-3.5 w-3.5" />
+          Prev
+        </button>
+        <span class="min-w-[64px] text-center tabular-nums">
+          Page {currentPage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={currentPage >= totalPages}
+          onclick={() => (currentPage = Math.min(totalPages, currentPage + 1))}
+          class="inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+        >
+          Next
+          <ChevronRight class="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeCellPicker}
+    <button
+      type="button"
+      aria-label="Close cell picker"
+      tabindex="-1"
+      class="fixed inset-0 z-[65] cursor-default bg-transparent"
+      onclick={closeCellPicker}
+    ></button>
+    <div
+      data-slr-cell-picker
+      style={activeCellPicker.style}
+      role="dialog"
+      aria-label={activeCellPicker.title}
+      class="fixed z-[70] flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] shadow-xl"
+    >
+      <div class="relative shrink-0 border-b border-[var(--border)] p-1.5">
+        <Search class="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
+        <input
+          bind:this={cellPickerSearchEl}
+          type="search"
+          bind:value={cellPickerQuery}
+          placeholder="Search…"
+          autocomplete="off"
+          class="box-border h-[28px] w-full rounded border border-[var(--border)] bg-[var(--bg-canvas)] pl-6 pr-2 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+        />
+      </div>
+      <div role="listbox" class="min-h-0 flex-1 overflow-y-auto p-1">
+        {#if filteredCellPickerOptions.length === 0}
+          <div class="px-2 py-3 text-center text-[11px] text-[var(--text-muted)]">
+            No matching options
+          </div>
+        {:else}
+          {#each filteredCellPickerOptions as opt, idx (opt.value || `empty-${idx}`)}
+            <button
+              type="button"
+              role="option"
+              aria-selected={opt.value === activeCellPicker.currentValue}
+              onclick={() => selectCellPickerOption(opt.value)}
+              class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)] {opt.value === activeCellPicker.currentValue
+                ? 'font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-primary)]'}"
+            >
+              <span class="truncate">{opt.label}</span>
+              {#if opt.value === activeCellPicker.currentValue}
+                <Check class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              {/if}
+            </button>
+          {/each}
+        {/if}
+      </div>
+    </div>
+  {/if}
 </section>

@@ -146,8 +146,9 @@
     }
   });
 
-  const notePreviewHtml = $derived(
-    renderMarkdownWithLatex(noteContent, {
+  const notePreviewHtml = $derived.by(() => {
+    if (tab !== 'notes') return '';
+    return renderMarkdownWithLatex(noteContent, {
       resolveWikilink: (key) => {
         const lower = key.toLowerCase();
         const found = app.items.find((i) => i.citation_key.toLowerCase() === lower);
@@ -155,14 +156,14 @@
           ? { label: found.citation_key, exists: true }
           : { label: key, exists: false };
       }
-    })
-  );
+    });
+  });
 
-  const outgoingWikilinks = $derived(extractWikilinks(noteContent));
+  const outgoingWikilinks = $derived(tab === 'notes' ? extractWikilinks(noteContent) : []);
 
   const backlinks = $derived.by(() => {
     const current = item;
-    if (!current) return [];
+    if (tab !== 'notes' || !current) return [];
     const targetKey = current.citation_key.toLowerCase();
     return app.workspaceNotes
       .filter((n) => n.item_id !== current.id)

@@ -239,7 +239,7 @@
               </button>
               <div class="flex shrink-0 items-center gap-0.5">
                 <span class="tabular-nums text-[11px] text-[var(--text-muted)] group-hover:hidden">
-                  {app.countSmartCollection(sc)}
+                  {app.smartCollectionCounts[sc.id] ?? 0}
                 </span>
                 <button
                   type="button"
