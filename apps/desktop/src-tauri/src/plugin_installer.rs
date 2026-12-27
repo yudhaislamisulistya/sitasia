@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 use sitasia_core::plugins::{
-    build_libreoffice_oxt_bytes, render_word_manifest_xml, sanitize_plugin_origin,
-    DEFAULT_DESKTOP_BRIDGE_ORIGIN,
+    build_libreoffice_oxt_bytes, normalize_office_version, render_word_manifest_xml,
+    sanitize_plugin_origin, DEFAULT_DESKTOP_BRIDGE_ORIGIN,
 };
 use uuid::Uuid;
 
@@ -163,6 +163,72 @@ fn extract_manifest_source_url(manifest_xml: &str) -> Option<String> {
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&apos;", "'"),
+    )
+}
+
+fn extract_manifest_version(manifest_xml: &str) -> Option<String> {
+    let start_tag = "<Version>";
+    let end_tag = "</Version>";
+    let start = manifest_xml.find(start_tag)? + start_tag.len();
+    let rest = &manifest_xml[start..];
+    let end = rest.find(end_tag)?;
+    let v = rest[..end].trim();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v.to_string())
+    }
+}
+
+fn extract_manifest_origin(manifest_xml: &str) -> Option<String> {
+    let source = extract_manifest_source_url(manifest_xml)?;
+    let origin = source
+        .split("/word-addin/index.html")
+        .next()
+        .unwrap_or(&source)
+        .trim_end_matches('/');
+    sanitize_plugin_origin(origin).ok()
+}
+
+/// Upgrade an already-installed Word Add-in manifest when `<Version>` lags behind
+/// `target_version` or `<IconUrl>` is missing, while preserving the configured origin.
+pub fn auto_refresh_installed_word_manifest_with(
+    os: &str,
+    home_dir: Option<&Path>,
+    app_data_dir: &Path,
+    target_version: &str,
+) -> Result<bool, String> {
+    let target_path = resolve_word_manifest_path(os, home_dir, app_data_dir);
+    if !target_path.is_file() {
+        return Ok(false);
+    }
+    let existing_xml = std::fs::read_to_string(&target_path)
+        .map_err(|e| format!("Failed reading Word manifest {}: {e}", target_path.display()))?;
+    let expected_version = normalize_office_version(target_version);
+    let current_version = extract_manifest_version(&existing_xml);
+    let has_icon = existing_xml.contains("<IconUrl ");
+
+    if current_version.as_deref() == Some(expected_version.as_str()) && has_icon {
+        return Ok(false);
+    }
+
+    let origin = extract_manifest_origin(&existing_xml)
+        .unwrap_or_else(|| DEFAULT_DESKTOP_BRIDGE_ORIGIN.to_string());
+    let source_url = format!("{origin}/word-addin/index.html");
+    let refreshed_xml = render_word_manifest_xml(&source_url, target_version);
+    write_file_atomic(&target_path, refreshed_xml.as_bytes())?;
+    Ok(true)
+}
+
+/// Check and auto-refresh an installed Word manifest against the current Desktop version.
+pub fn auto_refresh_installed_word_manifest(app_data_dir: &Path) -> Result<bool, String> {
+    let os = std::env::consts::OS;
+    let home = current_home_dir();
+    auto_refresh_installed_word_manifest_with(
+        os,
+        home.as_deref(),
+        app_data_dir,
+        env!("CARGO_PKG_VERSION"),
     )
 }
 

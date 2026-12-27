@@ -701,6 +701,38 @@ async function loadCollectionsForWorkspace(wid) {
   }
 }
 
+const RELOADED_VERSION_SESSION_KEY = 'sitasia.word.reloadedFor';
+
+function normalizeCleanVersion(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[vV]/, '')
+    .replace(/[^A-Za-z0-9._-]/g, '');
+}
+
+function checkTaskpaneVersionFreshness(remoteVersion) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+  const meta = document.querySelector('meta[name="sitasia-version"]');
+  const loaded = normalizeCleanVersion(meta ? meta.getAttribute('content') : '');
+  const remote = normalizeCleanVersion(remoteVersion);
+  if (!loaded || !remote || loaded === remote) return false;
+  try {
+    if (window.sessionStorage && window.sessionStorage.getItem(RELOADED_VERSION_SESSION_KEY) === remote) {
+      return false;
+    }
+    if (window.sessionStorage) {
+      window.sessionStorage.setItem(RELOADED_VERSION_SESSION_KEY, remote);
+    }
+  } catch {
+    // proceed without sessionStorage guard only if unavailable? Skip reload to prevent loops.
+    return false;
+  }
+  const url = new URL(window.location.href);
+  url.searchParams.set('v', remote);
+  window.location.replace(url.toString());
+  return true;
+}
+
 async function connectAndLoadStyles() {
   setFeedback('');
   els.workspaceSpinner.classList.remove('hidden');
@@ -708,6 +740,9 @@ async function connectAndLoadStyles() {
     setStatus('Connecting to Server…', 'checking');
     try {
       const health = await apiFetch(activeBaseUrl(), '/api/v1/health');
+      if (health && health.version && checkTaskpaneVersionFreshness(health.version)) {
+        return;
+      }
       if (!state.apiKey.trim()) {
         setStatus('API key required', 'offline');
         els.settingsPanel.classList.remove('hidden');
@@ -754,6 +789,9 @@ async function connectAndLoadStyles() {
   setStatus('Connecting to Desktop…', 'checking');
   try {
     const ping = await activeFetch('/ping');
+    if (ping && ping.version && checkTaskpaneVersionFreshness(ping.version)) {
+      return;
+    }
     setStatus(`Desktop (v${ping.version || 'local'})`, 'online');
     const workspaces = await activeFetch('/workspaces').catch(() => []);
     state.workspaces = Array.isArray(workspaces) ? workspaces : [];

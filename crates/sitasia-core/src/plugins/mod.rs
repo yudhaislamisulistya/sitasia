@@ -88,7 +88,7 @@ fn xml_escape(input: &str) -> String {
     out
 }
 
-fn normalize_office_version(version: &str) -> String {
+pub fn normalize_office_version(version: &str) -> String {
     let clean = version.trim().trim_start_matches('v');
     let mut parts: Vec<String> = clean
         .split('.')
@@ -106,6 +106,26 @@ fn normalize_office_version(version: &str) -> String {
         parts.push("0".to_string());
     }
     parts.join(".")
+}
+
+/// Render the Word Add-in taskpane HTML with a version meta tag and cache-busting asset URLs.
+pub fn render_word_addin_html(version: &str) -> String {
+    let safe_version: String = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let v = if safe_version.is_empty() {
+        "0.0.0"
+    } else {
+        safe_version.as_str()
+    };
+    let meta_tag = format!(r#"    <meta name="sitasia-version" content="{v}" />"#);
+    let with_meta = WORD_ADDIN_HTML.replace("</head>", &format!("{meta_tag}\n  </head>"));
+    with_meta
+        .replace(r#"href="./taskpane.css""#, &format!(r#"href="./taskpane.css?v={v}""#))
+        .replace(r#"src="./taskpane.js""#, &format!(r#"src="./taskpane.js?v={v}""#))
 }
 
 /// Render a Microsoft Word TaskPaneApp `manifest.xml` pointing to `source_location_url`.

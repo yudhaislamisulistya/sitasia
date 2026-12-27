@@ -39,6 +39,16 @@ pub fn run() {
                 .map_err(|e| format!("Failed to initialize SQLite database: {e}"))?;
             let state = DesktopState::new(db.clone());
 
+            // Auto-refresh an already-installed Word Add-in manifest when Desktop updates
+            match crate::plugin_installer::auto_refresh_installed_word_manifest(&data_dir) {
+                Ok(true) => tracing::info!(
+                    "Auto-refreshed installed Word Add-in manifest to v{}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                Ok(false) => {}
+                Err(err) => tracing::warn!("Could not auto-refresh Word Add-in manifest: {err}"),
+            }
+
             // Start Local Bridge on 127.0.0.1:23119 for Browser Connector & Word/LibreOffice
             let bridge_db = db.clone();
             tauri::async_runtime::spawn(async move {

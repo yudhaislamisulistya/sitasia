@@ -14,9 +14,9 @@ use sitasia_core::models::{
 };
 use sitasia_core::plugins::{
     build_libreoffice_oxt_bytes, google_docs_bundle, render_word_manifest_xml,
-    sanitize_plugin_origin, GoogleDocsBundle, DEFAULT_DESKTOP_BRIDGE_ORIGIN, WORD_ADDIN_CSS,
-    WORD_ADDIN_HTML, WORD_ADDIN_ICON_128, WORD_ADDIN_ICON_32, WORD_ADDIN_ICON_64, WORD_ADDIN_JS,
-    WORD_ADDIN_LOGO_SVG,
+    render_word_addin_html, sanitize_plugin_origin, GoogleDocsBundle,
+    DEFAULT_DESKTOP_BRIDGE_ORIGIN, WORD_ADDIN_CSS, WORD_ADDIN_ICON_128, WORD_ADDIN_ICON_32,
+    WORD_ADDIN_ICON_64, WORD_ADDIN_JS, WORD_ADDIN_LOGO_SVG,
 };
 use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -325,7 +325,27 @@ fn static_plugin_asset(content_type: &'static str, body: &'static str) -> Respon
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+            ),
+            (header::PRAGMA, HeaderValue::from_static("no-cache")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn static_plugin_asset_owned(content_type: &'static str, body: String) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+            ),
+            (header::PRAGMA, HeaderValue::from_static("no-cache")),
         ],
         body,
     )
@@ -337,7 +357,10 @@ async fn word_addin_redirect() -> Redirect {
 }
 
 async fn word_addin_html() -> Response {
-    static_plugin_asset("text/html; charset=utf-8", WORD_ADDIN_HTML)
+    static_plugin_asset_owned(
+        "text/html; charset=utf-8",
+        render_word_addin_html(env!("CARGO_PKG_VERSION")),
+    )
 }
 
 async fn word_addin_css() -> Response {

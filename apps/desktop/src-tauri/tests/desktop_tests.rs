@@ -452,8 +452,18 @@ async fn bridge_hosts_word_addin_and_plugin_downloads() {
         .await
         .unwrap();
     assert_eq!(html_resp.status(), StatusCode::OK);
+    let cache_ctrl = html_resp
+        .headers()
+        .get(axum::http::header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(cache_ctrl.contains("no-store"));
     let html = to_bytes(html_resp.into_body(), 1024 * 1024).await.unwrap();
-    assert!(String::from_utf8_lossy(&html).contains("Sitasia Cite"));
+    let html_str = String::from_utf8_lossy(&html);
+    assert!(html_str.contains("Sitasia Cite"));
+    assert!(html_str.contains("sitasia-version"));
+    assert!(html_str.contains("./taskpane.js?v="));
+    assert!(html_str.contains("./taskpane.css?v="));
 
     let manifest_resp = router
         .clone()
@@ -553,4 +563,55 @@ fn plugin_installer_word_and_oxt_files() {
     assert!(lo_res.ok && !lo_res.installed);
     let oxt_bytes = std::fs::read(&lo_res.path).expect("read saved oxt");
     assert!(oxt_bytes.starts_with(b"PK\x03\x04"));
+}
+
+#[test]
+fn auto_refresh_word_manifest_upgrades_version_and_preserves_origin() {
+    use sitasia_desktop_lib::plugin_installer::{
+        auto_refresh_installed_word_manifest_with, install_word_plugin_with,
+        resolve_word_manifest_path,
+    };
+
+    let home = tempfile::tempdir().expect("home tempdir");
+    let data = tempfile::tempdir().expect("data tempdir");
+
+    // Not installed -> returns Ok(false).
+    assert!(!auto_refresh_installed_word_manifest_with("macos", Some(home.path()), data.path(), "0.4.0").unwrap());
+
+    // Install with custom HTTPS origin and simulate an older manifest version.
+    install_word_plugin_with(
+        "macos",
+        Some(home.path()),
+        data.path(),
+        Some("https://sitasia.campus.edu"),
+    )
+    .unwrap();
+    let path = resolve_word_manifest_path("macos", Some(home.path()), data.path());
+    let old_xml = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace(&format!("<Version>{}.0</Version>", env!("CARGO_PKG_VERSION")), "<Version>0.1.0.0</Version>");
+    std::fs::write(&path, old_xml).unwrap();
+
+    // Auto-refresh upgrades version to 0.4.0.0 and preserves custom origin.
+    let refreshed = auto_refresh_installed_word_manifest_with(
+        "macos",
+        Some(home.path()),
+        data.path(),
+        "0.4.0",
+    )
+    .unwrap();
+    assert!(refreshed);
+    let updated = std::fs::read_to_string(&path).unwrap();
+    assert!(updated.contains("<Version>0.4.0.0</Version>"));
+    assert!(updated.contains("https://sitasia.campus.edu/word-addin/index.html"));
+    assert!(updated.contains("<IconUrl "));
+
+    // Calling again at same version is a no-op.
+    assert!(!auto_refresh_installed_word_manifest_with(
+        "macos",
+        Some(home.path()),
+        data.path(),
+        "0.4.0",
+    )
+    .unwrap());
 }
