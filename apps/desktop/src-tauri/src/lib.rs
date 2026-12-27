@@ -120,6 +120,7 @@ pub fn run() {
             commands::upload_custom_csl_style,
             commands::format_citations,
             commands::search_items,
+            commands::get_desktop_settings,
             commands::configure_watch_folder,
             commands::configure_auto_export_bib,
             commands::configure_sync_server,

@@ -7,6 +7,7 @@ import type {
   Item,
   ItemDraft,
   Note,
+  SyncStatus,
   Tag,
   UpdateItemInput,
   User,
@@ -103,8 +104,13 @@ export class SitasiaStore {
   newItemOpen = $state(false);
   importExportOpen = $state(false);
   citationModalOpen = $state(false);
+  settingsOpen = $state(false);
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
+
+  // Desktop Sync state
+  syncStatus = $state<SyncStatus | null>(null);
+  syncing = $state(false);
 
   // Toasts
   toasts = $state<ToastMessage[]>([]);
@@ -222,6 +228,30 @@ export class SitasiaStore {
       localStorage.setItem(STYLE_STORAGE_KEY, styleId);
     } catch {
       // ignore
+    }
+  }
+
+  async triggerSync(): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
+    this.syncing = true;
+    try {
+      const report = await this.api.triggerSyncNow(wid);
+      if (this.api.getSyncStatus) {
+        this.syncStatus = await this.api.getSyncStatus(wid);
+      }
+      await this.refreshWorkspaceData();
+      this.notify(
+        `Synced (↓${report.pulled} ↑${report.pushed}${report.conflicts_resolved ? ` · ${report.conflicts_resolved} merged` : ''})`,
+        'success'
+      );
+    } catch (err) {
+      if (this.api.getSyncStatus) {
+        this.syncStatus = await this.api.getSyncStatus(wid).catch(() => this.syncStatus);
+      }
+      this.notify(err instanceof Error ? err.message : 'Sync failed', 'error');
+    } finally {
+      this.syncing = false;
     }
   }
 

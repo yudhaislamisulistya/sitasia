@@ -7,6 +7,8 @@
     Menu,
     Moon,
     Plus,
+    RefreshCw,
+    Settings,
     Sun,
     X
   } from 'lucide-svelte';
@@ -196,6 +198,29 @@
       {:else}
         <Moon class="h-4 w-4" />
       {/if}
+    </button>
+
+    {#if app.isTauri}
+      <button
+        type="button"
+        aria-label="Sync with server"
+        title="Sync with self-hosted server"
+        disabled={app.syncing}
+        class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+        onclick={() => app.triggerSync()}
+      >
+        <RefreshCw class="h-4 w-4 {app.syncing ? 'animate-spin' : ''}" />
+      </button>
+    {/if}
+
+    <button
+      type="button"
+      aria-label="Open settings"
+      title="Settings"
+      class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      onclick={() => (app.settingsOpen = true)}
+    >
+      <Settings class="h-4 w-4" />
     </button>
 
     {#if app.user && !app.isTauri}

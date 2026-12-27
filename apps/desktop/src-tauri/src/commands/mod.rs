@@ -581,6 +581,53 @@ pub async fn search_items(
 
 // ---- Desktop automation & sync commands ----
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DesktopSettingsSnapshot {
+    pub watch_folder: Option<String>,
+    pub auto_export_bib: Option<String>,
+    pub sync_server_url: Option<String>,
+    pub sync_configured: bool,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_desktop_settings(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<DesktopSettingsSnapshot, String> {
+    let watch_folder = state
+        .db
+        .get_setting(&format!("watch_folder:{workspace_id}"))
+        .await
+        .map_err(String::from)?
+        .filter(|s| !s.trim().is_empty());
+    let auto_export_bib = state
+        .db
+        .get_setting(&format!("auto_export_bib:{workspace_id}"))
+        .await
+        .map_err(String::from)?
+        .filter(|s| !s.trim().is_empty());
+    let sync_server_url = state
+        .db
+        .get_setting("sync.server_url")
+        .await
+        .map_err(String::from)?
+        .filter(|s| !s.trim().is_empty());
+    let has_token = state
+        .db
+        .get_setting("sync.token")
+        .await
+        .map_err(String::from)?
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    Ok(DesktopSettingsSnapshot {
+        watch_folder,
+        auto_export_bib,
+        sync_configured: sync_server_url.is_some() && has_token,
+        sync_server_url,
+    })
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn configure_watch_folder(
     state: State<'_, DesktopState>,

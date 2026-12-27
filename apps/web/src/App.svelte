@@ -9,6 +9,7 @@
   import Inspector from '$lib/components/Inspector.svelte';
   import NewItemModal from '$lib/components/NewItemModal.svelte';
   import PdfReader from '$lib/components/PdfReader.svelte';
+  import SettingsModal from '$lib/components/SettingsModal.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import ToastHost from '$lib/components/ToastHost.svelte';
   import TopBar from '$lib/components/TopBar.svelte';
@@ -69,6 +70,7 @@
   <NewItemModal />
   <ImportExportModal />
   <CitationModal />
+  <SettingsModal />
 {/if}
 
 <ToastHost />

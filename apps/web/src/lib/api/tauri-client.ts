@@ -10,6 +10,7 @@ import type {
   CitationMode,
   CitationStyle,
   Collection,
+  DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -20,6 +21,8 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SyncReport,
+  SyncStatus,
   Tag,
   UpdateItemInput,
   UploadAttachmentResponse,
@@ -344,5 +347,36 @@ export class TauriApiClient implements SitasiaApiClient {
 
   search(wid: string, params: SearchParams): Promise<SearchResponse> {
     return tauriInvoke<SearchResponse>('search_items', { workspace_id: wid, params });
+  }
+
+  // Desktop Automation & Sync
+  getDesktopSettings(wid: string): Promise<DesktopSettingsSnapshot> {
+    return tauriInvoke<DesktopSettingsSnapshot>('get_desktop_settings', { workspace_id: wid });
+  }
+
+  configureWatchFolder(wid: string, folderPath: string | null): Promise<void> {
+    return tauriInvoke<void>('configure_watch_folder', {
+      workspace_id: wid,
+      folder_path: folderPath
+    });
+  }
+
+  configureAutoExportBib(wid: string, outputPath: string | null): Promise<number> {
+    return tauriInvoke<number>('configure_auto_export_bib', {
+      workspace_id: wid,
+      output_path: outputPath
+    });
+  }
+
+  configureSyncServer(serverUrl: string, token: string): Promise<void> {
+    return tauriInvoke<void>('configure_sync_server', { server_url: serverUrl, token });
+  }
+
+  triggerSyncNow(wid: string): Promise<SyncReport> {
+    return tauriInvoke<SyncReport>('trigger_sync_now', { workspace_id: wid });
+  }
+
+  getSyncStatus(wid: string): Promise<SyncStatus> {
+    return tauriInvoke<SyncStatus>('get_sync_status', { workspace_id: wid });
   }
 }

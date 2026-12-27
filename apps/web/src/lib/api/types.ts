@@ -308,3 +308,50 @@ export interface SearchParams {
   limit?: number;
   offset?: number;
 }
+
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  key_prefix: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface CreateApiKeyResponse {
+  api_key: string;
+  key: ApiKeyInfo;
+}
+
+export interface WorkspaceMember {
+  workspace_id: string;
+  user_id: string;
+  email: string;
+  username: string;
+  display_name: string;
+  role: WorkspaceRole;
+  joined_at: string;
+}
+
+export interface DesktopSettingsSnapshot {
+  watch_folder: string | null;
+  auto_export_bib: string | null;
+  sync_server_url: string | null;
+  sync_configured: boolean;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  server_url: string | null;
+  last_revision: number;
+  pending_outbox: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface SyncReport {
+  pulled: number;
+  pushed: number;
+  conflicts_resolved: number;
+  latest_revision: number;
+}

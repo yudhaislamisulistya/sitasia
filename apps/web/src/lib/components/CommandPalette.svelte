@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, FileText, Moon, Plus, Quote, Search, Sparkles, Sun, Upload } from 'lucide-svelte';
+  import { Copy, FileText, Moon, Plus, Quote, Search, Settings, Sparkles, Sun, Upload } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
   import { formatAuthorsShort } from '$lib/utils/format';
 
@@ -60,6 +60,12 @@
       label: 'Inspect duplicate references',
       kind: 'action',
       run: () => app.setView('duplicates')
+    },
+    {
+      id: 'settings',
+      label: 'Open settings (Sync, Watch Folder, API Keys, Members)',
+      kind: 'action',
+      run: () => (app.settingsOpen = true)
     },
     {
       id: 'toggle-theme',
@@ -171,6 +177,8 @@
                   <Quote class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'copy-citation'}
                   <Copy class="h-3.5 w-3.5 shrink-0" />
+                {:else if entry.id === 'settings'}
+                  <Settings class="h-3.5 w-3.5 shrink-0" />
                 {:else if entry.id === 'toggle-theme'}
                   {#if app.theme === 'dark'}
                     <Sun class="h-3.5 w-3.5 shrink-0" />

@@ -2,6 +2,7 @@ import type {
   Annotation,
   AnnotationPosition,
   AnnotationType,
+  ApiKeyInfo,
   Attachment,
   AuthResponse,
   AuthTokens,
@@ -9,6 +10,8 @@ import type {
   CitationMode,
   CitationStyle,
   Collection,
+  CreateApiKeyResponse,
+  DesktopSettingsSnapshot,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -19,11 +22,15 @@ import type {
   ReferenceFormat,
   SearchParams,
   SearchResponse,
+  SyncReport,
+  SyncStatus,
   Tag,
   UpdateItemInput,
   UploadAttachmentResponse,
   User,
   Workspace,
+  WorkspaceMember,
+  WorkspaceRole,
   WorkspaceType
 } from './types';
 import { HttpApiClient } from './http-client';
@@ -163,6 +170,22 @@ export interface SitasiaApiClient {
 
   // Search
   search(wid: string, params: SearchParams): Promise<SearchResponse>;
+
+  // Server API Keys & Members
+  listApiKeys?(): Promise<ApiKeyInfo[]>;
+  createApiKey?(name: string, expiresInDays?: number): Promise<CreateApiKeyResponse>;
+  deleteApiKey?(id: string): Promise<void>;
+  listWorkspaceMembers?(wid: string): Promise<WorkspaceMember[]>;
+  addWorkspaceMember?(wid: string, email: string, role: WorkspaceRole): Promise<WorkspaceMember>;
+  removeWorkspaceMember?(wid: string, userId: string): Promise<void>;
+
+  // Desktop Automation & Sync
+  getDesktopSettings?(wid: string): Promise<DesktopSettingsSnapshot>;
+  configureWatchFolder?(wid: string, folderPath: string | null): Promise<void>;
+  configureAutoExportBib?(wid: string, outputPath: string | null): Promise<number>;
+  configureSyncServer?(serverUrl: string, token: string): Promise<void>;
+  triggerSyncNow?(wid: string): Promise<SyncReport>;
+  getSyncStatus?(wid: string): Promise<SyncStatus>;
 }
 
 /** Detect whether the frontend is executing inside the Tauri v2 desktop shell. */

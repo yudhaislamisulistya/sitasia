@@ -3,6 +3,7 @@ import type {
   Annotation,
   AnnotationPosition,
   AnnotationType,
+  ApiKeyInfo,
   Attachment,
   AuthResponse,
   AuthTokens,
@@ -10,6 +11,7 @@ import type {
   CitationMode,
   CitationStyle,
   Collection,
+  CreateApiKeyResponse,
   DuplicateCandidate,
   FormatCitationsResponse,
   ImportResult,
@@ -25,6 +27,8 @@ import type {
   UploadAttachmentResponse,
   User,
   Workspace,
+  WorkspaceMember,
+  WorkspaceRole,
   WorkspaceType
 } from './types';
 
@@ -521,5 +525,42 @@ export class HttpApiClient implements SitasiaApiClient {
       offset: params.offset ?? 0
     });
     return this.requestJson<SearchResponse>(`/workspaces/${wid}/search${q}`);
+  }
+
+  // Server API Keys
+  listApiKeys(): Promise<ApiKeyInfo[]> {
+    return this.requestJson<ApiKeyInfo[]>('/auth/api-keys');
+  }
+
+  createApiKey(name: string, expiresInDays?: number): Promise<CreateApiKeyResponse> {
+    return this.requestJson<CreateApiKeyResponse>('/auth/api-keys', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        expires_in_days: expiresInDays && expiresInDays > 0 ? expiresInDays : null
+      })
+    });
+  }
+
+  deleteApiKey(id: string): Promise<void> {
+    return this.requestJson<void>(`/auth/api-keys/${id}`, { method: 'DELETE' });
+  }
+
+  // Workspace Members
+  listWorkspaceMembers(wid: string): Promise<WorkspaceMember[]> {
+    return this.requestJson<WorkspaceMember[]>(`/workspaces/${wid}/members`);
+  }
+
+  addWorkspaceMember(wid: string, email: string, role: WorkspaceRole): Promise<WorkspaceMember> {
+    return this.requestJson<WorkspaceMember>(`/workspaces/${wid}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role })
+    });
+  }
+
+  removeWorkspaceMember(wid: string, userId: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}/members/${userId}`, {
+      method: 'DELETE'
+    });
   }
 }
