@@ -117,6 +117,8 @@ export class SitasiaStore {
 
   // Theme & preferences
   theme = $state<ThemeMode>('light');
+  isOnline = $state<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  private connectivityBound = false;
   defaultCitationStyle = $state<string>('apa');
   citationKeyTemplate = $state<string>(DEFAULT_CITATION_KEY_TEMPLATE);
   pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
@@ -469,9 +471,16 @@ export class SitasiaStore {
     );
   }
 
+  requireOnline(featureLabel: string): boolean {
+    if (this.isOnline) return true;
+    this.notify(`You are offline — ${featureLabel} requires an active internet connection`, 'info');
+    return false;
+  }
+
   async triggerSync(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
+    if (!this.requireOnline('server sync')) return;
     this.syncing = true;
     try {
       const report = await this.api.triggerSyncNow(wid);
@@ -520,6 +529,16 @@ export class SitasiaStore {
   async init(): Promise<void> {
     if (typeof document !== 'undefined') {
       this.theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    }
+    if (typeof window !== 'undefined' && !this.connectivityBound) {
+      this.connectivityBound = true;
+      this.isOnline = navigator.onLine;
+      window.addEventListener('online', () => {
+        this.isOnline = true;
+      });
+      window.addEventListener('offline', () => {
+        this.isOnline = false;
+      });
     }
     try {
       const savedStyle = localStorage.getItem(STYLE_STORAGE_KEY);
@@ -1246,33 +1265,36 @@ export class SitasiaStore {
           let enriched: ItemDraft | null = null;
           let sourceLabel = '';
 
-          if (res.detected_doi) {
-            try {
-              enriched = await this.api.lookupIdentifier(res.detected_doi);
-              sourceLabel = `DOI ${res.detected_doi}`;
-            } catch {
-              enriched = null;
+          if (this.isOnline) {
+            if (res.detected_doi) {
+              try {
+                enriched = await this.api.lookupIdentifier(res.detected_doi);
+                sourceLabel = `DOI ${res.detected_doi}`;
+              } catch {
+                enriched = null;
+              }
             }
-          }
-          if (!enriched && res.detected_arxiv_id) {
-            try {
-              enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
-              sourceLabel = `arXiv:${res.detected_arxiv_id}`;
-            } catch {
-              enriched = null;
+            if (!enriched && res.detected_arxiv_id) {
+              try {
+                enriched = await this.api.lookupIdentifier(`arxiv:${res.detected_arxiv_id}`);
+                sourceLabel = `arXiv:${res.detected_arxiv_id}`;
+              } catch {
+                enriched = null;
+              }
             }
-          }
-          const titleCandidate = res.title_hint?.trim() || cleanTitle;
-          if (!enriched && titleCandidate.length >= 6) {
-            try {
-              enriched = await this.api.lookupByTitle(titleCandidate);
-              if (enriched) sourceLabel = 'Crossref title match';
-            } catch {
-              enriched = null;
+            const titleCandidate = res.title_hint?.trim() || cleanTitle;
+            if (!enriched && titleCandidate.length >= 6) {
+              try {
+                enriched = await this.api.lookupByTitle(titleCandidate);
+                if (enriched) sourceLabel = 'Crossref title match';
+              } catch {
+                enriched = null;
+              }
             }
           }
 
           if (enriched) {
+            const titleCandidate = res.title_hint?.trim() || cleanTitle;
             const updated = await this.api.updateItem(wid, itemId, {
               item_type: enriched.item_type,
               title: enriched.title || titleCandidate,

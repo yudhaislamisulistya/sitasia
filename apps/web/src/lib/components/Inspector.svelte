@@ -379,6 +379,7 @@
 
   async function handleCheckPublisherMetadata() {
     if (!item || checkingPublisherMeta) return;
+    if (!app.requireOnline('publisher metadata lookup')) return;
     checkingPublisherMeta = true;
     try {
       let draft: ItemDraft | null = null;
@@ -498,6 +499,7 @@
 
   async function handleFetchOaPdf() {
     if (!item || !app.activeWorkspaceId || fetchingOa) return;
+    if (!app.requireOnline('Open Access PDF download')) return;
     fetchingOa = true;
     try {
       const res = await app.api.fetchOpenAccessPdf(app.activeWorkspaceId, item.id);
@@ -523,6 +525,7 @@
 
   async function handleCheckRetraction() {
     if (!item || !app.activeWorkspaceId || !item.doi || checkingRetraction) return;
+    if (!app.requireOnline('retraction check')) return;
     checkingRetraction = true;
     try {
       const res = await app.api.checkItemRetraction(app.activeWorkspaceId, item.id);
@@ -744,9 +747,13 @@
 
         <button
           type="button"
-          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
-          onclick={() => app.openCitationGraph()}
-          title="Explore OpenAlex citation graph & journal metrics"
+          disabled={!app.isOnline}
+          class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] disabled:opacity-50"
+          onclick={() => {
+            if (!app.requireOnline('citation graph')) return;
+            app.openCitationGraph();
+          }}
+          title={app.isOnline ? 'Explore OpenAlex citation graph & journal metrics' : 'Offline — citation graph requires internet'}
         >
           <Network class="h-3 w-3" />
           Graph
@@ -755,7 +762,7 @@
         {#if item.doi}
           <button
             type="button"
-            disabled={checkingRetraction}
+            disabled={checkingRetraction || !app.isOnline}
             class="flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
             onclick={handleCheckRetraction}
             title="Check Crossref and OpenAlex for retraction notices"
@@ -905,7 +912,8 @@
                 {/if}
                 <button
                   type="button"
-                  disabled={checkingPublisherMeta}
+                  disabled={checkingPublisherMeta || !app.isOnline}
+                  title={app.isOnline ? 'Check Crossref publisher metadata' : 'Offline — publisher lookup unavailable'}
                   onclick={handleCheckPublisherMetadata}
                   class="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[10.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
                 >
@@ -1360,10 +1368,10 @@
                 {#if item.doi || item.arxiv_id}
                   <button
                     type="button"
-                    disabled={fetchingOa}
+                    disabled={fetchingOa || !app.isOnline}
                     class="flex items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)]/15 disabled:opacity-60"
                     onclick={handleFetchOaPdf}
-                    title="Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall"
+                    title={app.isOnline ? 'Find and download a legal Open Access PDF via arXiv, OpenAlex, or Unpaywall' : 'Offline — OA PDF download unavailable'}
                   >
                     {#if fetchingOa}
                       <Loader2 class="h-3 w-3 animate-spin" />

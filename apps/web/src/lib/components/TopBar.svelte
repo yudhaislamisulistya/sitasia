@@ -16,6 +16,8 @@
     Settings,
     Sun,
     Table2,
+    Wifi,
+    WifiOff,
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
@@ -261,6 +263,25 @@
       <kbd class="ml-1 rounded bg-[var(--bg-subtle)] px-1 font-mono text-[10px]">⌘K</kbd>
     </button>
 
+    <span
+      role="status"
+      aria-live="polite"
+      title={app.isOnline
+        ? 'Online — Crossref, OpenAlex, OA PDF, updates, and sync are available'
+        : 'Offline — local library, search, and PDF reading remain available; online API lookups are paused'}
+      class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold transition-colors {app.isOnline
+        ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+        : 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'}"
+    >
+      {#if app.isOnline}
+        <Wifi class="h-3 w-3 shrink-0" />
+        <span class="hidden sm:inline">Online</span>
+      {:else}
+        <WifiOff class="h-3 w-3 shrink-0" />
+        <span class="hidden sm:inline">Offline</span>
+      {/if}
+    </span>
+
     <button
       type="button"
       aria-label={app.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -289,8 +310,8 @@
       <button
         type="button"
         aria-label="Sync with server"
-        title="Sync with self-hosted server"
-        disabled={app.syncing}
+        title={app.isOnline ? 'Sync with self-hosted server' : 'Offline — sync paused'}
+        disabled={app.syncing || !app.isOnline}
         class="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
         onclick={() => app.triggerSync()}
       >

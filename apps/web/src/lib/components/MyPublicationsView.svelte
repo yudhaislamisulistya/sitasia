@@ -80,6 +80,7 @@
   async function handleSearchAuthors(event: SubmitEvent) {
     event.preventDefault();
     if (!authorQuery.trim()) return;
+    if (!app.requireOnline('author profile search')) return;
     searchingProfiles = true;
     try {
       profileCandidates = await app.api.searchAuthorProfiles(authorQuery.trim());
@@ -131,6 +132,7 @@
   }
 
   async function handleSyncWorks() {
+    if (!app.requireOnline('author profile sync')) return;
     const profile = app.claimedProfile;
     const hasAny =
       Boolean(profile?.openalex_id) || Boolean(orcidInput.trim()) || Boolean(sintaIdInput.trim());
@@ -296,7 +298,8 @@
       {#if app.claimedProfile}
         <button
           type="button"
-          disabled={syncingWorks}
+          disabled={syncingWorks || !app.isOnline}
+          title={app.isOnline ? 'Sync remote publications' : 'Offline — remote sync unavailable'}
           onclick={() => void handleSyncWorks()}
           class="box-border inline-flex h-[30px] items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-55"
         >
@@ -344,7 +347,8 @@
         />
         <button
           type="submit"
-          disabled={searchingProfiles || !authorQuery.trim()}
+          disabled={searchingProfiles || !authorQuery.trim() || !app.isOnline}
+          title={app.isOnline ? 'Search OpenAlex author profiles' : 'Offline — author search unavailable'}
           class="box-border inline-flex h-[34px] items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-55"
         >
           {#if searchingProfiles}
@@ -355,6 +359,12 @@
           Find Profile
         </button>
       </form>
+
+      {#if !app.isOnline}
+        <p role="status" class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+          Offline mode — OpenAlex and SINTA profile lookups are paused. You can still import a local Google Scholar .bib file.
+        </p>
+      {/if}
 
       {#if profileCandidates.length > 0}
         <div class="divide-y divide-[var(--border)] rounded-md border border-[var(--border)] bg-[var(--bg-surface)]">
