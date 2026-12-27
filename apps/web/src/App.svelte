@@ -11,6 +11,7 @@
   import PdfReader from '$lib/components/PdfReader.svelte';
   import SettingsModal from '$lib/components/SettingsModal.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
+  import SmartCollectionModal from '$lib/components/SmartCollectionModal.svelte';
   import ToastHost from '$lib/components/ToastHost.svelte';
   import TopBar from '$lib/components/TopBar.svelte';
   import VirtualItemList from '$lib/components/VirtualItemList.svelte';
@@ -71,6 +72,7 @@
   <ImportExportModal />
   <CitationModal />
   <SettingsModal />
+  <SmartCollectionModal />
 {/if}
 
 <ToastHost />

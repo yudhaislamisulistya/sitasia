@@ -52,6 +52,8 @@
         return app.collections.find((c) => c.id === app.activeCollectionId)?.name ?? 'Collection';
       case 'tag':
         return app.tags.find((t) => t.id === app.activeTagId)?.name ?? 'Tag';
+      case 'smart':
+        return app.smartCollections.find((s) => s.id === app.activeSmartId)?.name ?? 'Smart Collection';
       default:
         return 'All papers';
     }

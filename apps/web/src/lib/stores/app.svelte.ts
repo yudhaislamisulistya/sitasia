@@ -7,6 +7,7 @@ import type {
   Item,
   ItemDraft,
   Note,
+  SmartCollection,
   SyncStatus,
   Tag,
   UpdateItemInput,
@@ -22,7 +23,8 @@ export type LibraryView =
   | 'trash'
   | 'duplicates'
   | 'collection'
-  | 'tag';
+  | 'tag'
+  | 'smart';
 
 export type SortField = 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
@@ -87,6 +89,9 @@ export class SitasiaStore {
   view = $state<LibraryView>('all');
   activeCollectionId = $state<string | null>(null);
   activeTagId = $state<string | null>(null);
+  activeSmartId = $state<string | null>(null);
+  smartCollections = $state<SmartCollection[]>([]);
+  smartTagItemIds = $state<Record<string, string[]>>({});
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
   searchHitIds = $state<Set<string> | null>(null);
@@ -105,6 +110,8 @@ export class SitasiaStore {
   importExportOpen = $state(false);
   citationModalOpen = $state(false);
   settingsOpen = $state(false);
+  smartCollectionModalOpen = $state(false);
+  editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
 
@@ -146,6 +153,11 @@ export class SitasiaStore {
       list = list.filter((i) => !i.is_read);
     } else if ((this.view === 'collection' || this.view === 'tag') && this.scopedItemIds) {
       list = list.filter((i) => this.scopedItemIds!.has(i.id));
+    } else if (this.view === 'smart' && this.activeSmartId) {
+      const rule = this.smartCollections.find((s) => s.id === this.activeSmartId);
+      if (rule) {
+        list = list.filter((i) => this.matchesSmartCollection(i, rule));
+      }
     }
 
     if (this.searchQuery.trim() && this.searchHitIds !== null && this.view !== 'trash') {
@@ -356,11 +368,122 @@ export class SitasiaStore {
     this.notify(`Created workspace "${ws.name}"`, 'success');
   }
 
+  private smartStorageKey(wid: string): string {
+    return `sitasia.smartCollections.${wid}`;
+  }
+
+  private loadSmartCollections(wid: string): void {
+    try {
+      const raw = localStorage.getItem(this.smartStorageKey(wid));
+      this.smartCollections = raw ? (JSON.parse(raw) as SmartCollection[]) : [];
+    } catch {
+      this.smartCollections = [];
+    }
+    void this.refreshSmartTagCaches(wid);
+  }
+
+  private persistSmartCollections(): void {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    try {
+      localStorage.setItem(this.smartStorageKey(wid), JSON.stringify(this.smartCollections));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private async refreshSmartTagCaches(wid: string): Promise<void> {
+    const tagIds = Array.from(
+      new Set(
+        this.smartCollections
+          .map((s) => s.tag_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    if (tagIds.length === 0) {
+      this.smartTagItemIds = {};
+      return;
+    }
+    const entries = await Promise.all(
+      tagIds.map(async (tid) => {
+        try {
+          const rows = await this.api.listItems(wid, { tag_id: tid, is_trashed: false, limit: 500 });
+          return [tid, rows.map((r) => r.id)] as const;
+        } catch {
+          return [tid, [] as string[]] as const;
+        }
+      })
+    );
+    this.smartTagItemIds = Object.fromEntries(entries);
+  }
+
+  matchesSmartCollection(item: Item, rule: Omit<SmartCollection, 'id'>): boolean {
+    if (rule.item_type && item.item_type !== rule.item_type) return false;
+    if (rule.year_from != null && (item.year == null || item.year < rule.year_from)) return false;
+    if (rule.year_to != null && (item.year == null || item.year > rule.year_to)) return false;
+    if (rule.is_favorite && !item.is_favorite) return false;
+    if (rule.unread_only && item.is_read) return false;
+    if (rule.has_doi && !item.doi?.trim()) return false;
+    if (rule.tag_id) {
+      const taggedIds = this.smartTagItemIds[rule.tag_id];
+      if (!taggedIds || !taggedIds.includes(item.id)) return false;
+    }
+    const q = rule.query?.trim().toLowerCase();
+    if (q) {
+      const hay = `${item.title} ${formatAuthorsShort(item.authors)} ${item.venue ?? ''} ${item.doi ?? ''} ${item.citation_key}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  countSmartCollection(rule: Omit<SmartCollection, 'id'>): number {
+    return this.items.filter((i) => this.matchesSmartCollection(i, rule)).length;
+  }
+
+  openCreateSmartCollection(): void {
+    this.editingSmartCollection = null;
+    this.smartCollectionModalOpen = true;
+  }
+
+  openEditSmartCollection(rule: SmartCollection): void {
+    this.editingSmartCollection = rule;
+    this.smartCollectionModalOpen = true;
+  }
+
+  async saveSmartCollection(input: Omit<SmartCollection, 'id'>, existingId?: string): Promise<void> {
+    if (existingId) {
+      this.smartCollections = this.smartCollections.map((sc) =>
+        sc.id === existingId ? { ...input, id: existingId } : sc
+      );
+    } else {
+      const id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `smart-${Date.now()}`;
+      this.smartCollections = [...this.smartCollections, { ...input, id }];
+    }
+    this.persistSmartCollections();
+    if (this.activeWorkspaceId) {
+      await this.refreshSmartTagCaches(this.activeWorkspaceId);
+    }
+    this.notify(existingId ? 'Smart collection updated' : 'Smart collection created', 'success');
+  }
+
+  deleteSmartCollection(id: string): void {
+    this.smartCollections = this.smartCollections.filter((sc) => sc.id !== id);
+    this.persistSmartCollections();
+    if (this.view === 'smart' && this.activeSmartId === id) {
+      void this.setView('all');
+    }
+    this.notify('Smart collection deleted', 'info');
+  }
+
   async selectWorkspace(wid: string): Promise<void> {
     this.activeWorkspaceId = wid;
     this.view = 'all';
     this.activeCollectionId = null;
     this.activeTagId = null;
+    this.activeSmartId = null;
     this.scopedItemIds = null;
     this.searchQuery = '';
     this.searchHitIds = null;
@@ -368,6 +491,7 @@ export class SitasiaStore {
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.loadSmartCollections(wid);
     await this.refreshWorkspaceData();
   }
 
@@ -390,6 +514,7 @@ export class SitasiaStore {
       this.tags = tags;
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
+      await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {
         this.selectedItemId = null;
@@ -411,6 +536,7 @@ export class SitasiaStore {
     this.mobileSidebarOpen = false;
     this.activeCollectionId = view === 'collection' ? (id ?? null) : null;
     this.activeTagId = view === 'tag' ? (id ?? null) : null;
+    this.activeSmartId = view === 'smart' ? (id ?? null) : null;
     this.scopedItemIds = null;
 
     const wid = this.activeWorkspaceId;
@@ -422,6 +548,8 @@ export class SitasiaStore {
     } else if (view === 'tag' && id) {
       const scoped = await this.api.listItems(wid, { tag_id: id, is_trashed: false, limit: 500 });
       this.scopedItemIds = new Set(scoped.map((i) => i.id));
+    } else if (view === 'smart' && id) {
+      await this.refreshSmartTagCaches(wid);
     } else if (view === 'duplicates') {
       this.duplicateCandidates = await this.api.findDuplicates(wid);
     }
