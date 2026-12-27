@@ -5,6 +5,7 @@
     ExternalLink,
     FileText,
     Plus,
+    RefreshCw,
     RotateCcw,
     Save,
     Star,
@@ -14,7 +15,12 @@
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
   import type { Author, ItemType } from '$lib/api/types';
-  import { copyToClipboard, formatFileSize, ITEM_TYPE_OPTIONS } from '$lib/utils/format';
+  import {
+    copyToClipboard,
+    formatFileSize,
+    generateCitationKeyFromTemplate,
+    ITEM_TYPE_OPTIONS
+  } from '$lib/utils/format';
   import { renderMarkdownWithLatex } from '$lib/utils/markdown';
 
   let tab = $state<'info' | 'notes' | 'pdfs'>('info');
@@ -480,7 +486,26 @@
             </div>
             <div>
               <label for="ins-key" class="mb-1 block font-medium text-[var(--text-secondary)]">Citation key</label>
-              <input id="ins-key" type="text" bind:value={formKey} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+              <div class="flex gap-1">
+                <input id="ins-key" type="text" bind:value={formKey} class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                <button
+                  type="button"
+                  title="Regenerate citation key from template"
+                  aria-label="Regenerate citation key from template"
+                  class="flex shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+                  onclick={() => {
+                    const parsedYear = formYear.trim() ? Number(formYear) : null;
+                    formKey = generateCitationKeyFromTemplate(app.citationKeyTemplate, {
+                      authors: formAuthors,
+                      year: Number.isFinite(parsedYear) ? parsedYear : null,
+                      title: formTitle,
+                      venue: formVenue || null
+                    });
+                  }}
+                >
+                  <RefreshCw class="h-3 w-3" />
+                </button>
+              </div>
             </div>
           </div>
 

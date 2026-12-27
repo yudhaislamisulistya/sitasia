@@ -14,7 +14,13 @@ import type {
   User,
   Workspace
 } from '$lib/api/types';
-import { copyToClipboard, formatAuthorsShort } from '$lib/utils/format';
+import {
+  copyToClipboard,
+  DEFAULT_CITATION_KEY_TEMPLATE,
+  DEFAULT_PDF_FILENAME_TEMPLATE,
+  formatAuthorsShort,
+  formatPdfFilenameFromTemplate
+} from '$lib/utils/format';
 
 export type LibraryView =
   | 'all'
@@ -46,6 +52,9 @@ export interface ToastMessage {
 
 const THEME_STORAGE_KEY = 'sitasia.theme';
 const STYLE_STORAGE_KEY = 'sitasia.citationStyle';
+const CITE_KEY_TPL_STORAGE_KEY = 'sitasia.citationKeyTemplate';
+const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
+const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
 
 export class SitasiaStore {
   readonly api: SitasiaApiClient = createApiClient();
@@ -60,6 +69,9 @@ export class SitasiaStore {
   // Theme & preferences
   theme = $state<ThemeMode>('light');
   defaultCitationStyle = $state<string>('apa');
+  citationKeyTemplate = $state<string>(DEFAULT_CITATION_KEY_TEMPLATE);
+  pdfFilenameTemplate = $state<string>(DEFAULT_PDF_FILENAME_TEMPLATE);
+  autoRenamePdf = $state<boolean>(false);
 
   // Workspace entities
   workspaces = $state<Workspace[]>([]);
@@ -243,6 +255,33 @@ export class SitasiaStore {
     }
   }
 
+  setCitationKeyTemplate(template: string): void {
+    this.citationKeyTemplate = template.trim() || DEFAULT_CITATION_KEY_TEMPLATE;
+    try {
+      localStorage.setItem(CITE_KEY_TPL_STORAGE_KEY, this.citationKeyTemplate);
+    } catch {
+      // ignore
+    }
+  }
+
+  setPdfFilenameTemplate(template: string): void {
+    this.pdfFilenameTemplate = template.trim() || DEFAULT_PDF_FILENAME_TEMPLATE;
+    try {
+      localStorage.setItem(PDF_NAME_TPL_STORAGE_KEY, this.pdfFilenameTemplate);
+    } catch {
+      // ignore
+    }
+  }
+
+  setAutoRenamePdf(enabled: boolean): void {
+    this.autoRenamePdf = enabled;
+    try {
+      localStorage.setItem(AUTO_RENAME_PDF_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }
+
   async triggerSync(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid || !this.isTauri || !this.api.triggerSyncNow || this.syncing) return;
@@ -274,6 +313,12 @@ export class SitasiaStore {
     try {
       const savedStyle = localStorage.getItem(STYLE_STORAGE_KEY);
       if (savedStyle) this.defaultCitationStyle = savedStyle;
+      const savedKeyTpl = localStorage.getItem(CITE_KEY_TPL_STORAGE_KEY);
+      if (savedKeyTpl) this.citationKeyTemplate = savedKeyTpl;
+      const savedPdfTpl = localStorage.getItem(PDF_NAME_TPL_STORAGE_KEY);
+      if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
+      const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
+      if (savedAutoRename === '1') this.autoRenamePdf = true;
     } catch {
       // ignore
     }
@@ -709,7 +754,22 @@ export class SitasiaStore {
           }
         }
 
-        const res = await this.api.uploadAttachment(wid, itemId, file);
+        const targetItem = targetItemId ? this.itemsById.get(targetItemId) : undefined;
+        const uploadFile =
+          this.autoRenamePdf && targetItem
+            ? new File(
+                [file],
+                formatPdfFilenameFromTemplate(this.pdfFilenameTemplate, {
+                  authors: targetItem.authors,
+                  year: targetItem.year,
+                  title: targetItem.title,
+                  venue: targetItem.venue
+                }),
+                { type: file.type || 'application/pdf' }
+              )
+            : file;
+
+        const res = await this.api.uploadAttachment(wid, itemId, uploadFile);
         if (res.detected_doi && !targetItemId) {
           try {
             const enriched = await this.api.lookupIdentifier(res.detected_doi);

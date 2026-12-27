@@ -19,7 +19,30 @@
     WorkspaceRole
   } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
-  import { copyToClipboard } from '$lib/utils/format';
+  import {
+    CITATION_KEY_PRESETS,
+    copyToClipboard,
+    formatPdfFilenameFromTemplate,
+    generateCitationKeyFromTemplate,
+    PDF_FILENAME_PRESETS
+  } from '$lib/utils/format';
+
+  const SAMPLE_PAPER = {
+    authors: [
+      { family: 'Vaswani', given: 'Ashish' },
+      { family: 'Shazeer', given: 'Noam' }
+    ],
+    year: 2017,
+    title: 'Attention Is All You Need',
+    venue: 'NeurIPS'
+  };
+
+  const citationKeyPreview = $derived(
+    generateCitationKeyFromTemplate(app.citationKeyTemplate, SAMPLE_PAPER)
+  );
+  const pdfFilenamePreview = $derived(
+    formatPdfFilenameFromTemplate(app.pdfFilenameTemplate, SAMPLE_PAPER)
+  );
 
   type SettingsTab = 'general' | 'desktop' | 'api-keys' | 'members';
 
@@ -359,6 +382,88 @@
                     <option value={style.id}>{style.name}{style.custom ? ' (custom)' : ''}</option>
                   {/each}
                 </select>
+              </div>
+            </div>
+
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-4 space-y-3">
+              <div>
+                <h3 class="font-semibold text-[var(--text-primary)]">Citation Key &amp; PDF Naming</h3>
+                <p class="mt-0.5 text-[var(--text-muted)]">
+                  Customize Better BibTeX-style citation keys and automatic PDF filenames using tokens.
+                </p>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="cfg-key-preset" class="block font-medium text-[var(--text-secondary)]">
+                  Citation key template
+                </label>
+                <div class="grid gap-2 sm:grid-cols-2">
+                  <select
+                    id="cfg-key-preset"
+                    value={CITATION_KEY_PRESETS.some((p) => p.template === app.citationKeyTemplate) ? app.citationKeyTemplate : ''}
+                    onchange={(e) => {
+                      const v = (e.currentTarget as HTMLSelectElement).value;
+                      if (v) app.setCitationKeyTemplate(v);
+                    }}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    <option value="">Custom template</option>
+                    {#each CITATION_KEY_PRESETS as preset (preset.template)}
+                      <option value={preset.template}>{preset.label}</option>
+                    {/each}
+                  </select>
+                  <input
+                    id="cfg-key-tpl"
+                    type="text"
+                    aria-label="Custom citation key template"
+                    value={app.citationKeyTemplate}
+                    oninput={(e) => app.setCitationKeyTemplate((e.currentTarget as HTMLInputElement).value)}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <p class="text-[11px] text-[var(--text-muted)]">
+                  Tokens: <code>[auth]</code>, <code>[auth:lower]</code>, <code>[auth:upper]</code>, <code>[auth2]</code>, <code>[year]</code>, <code>[shorttitle]</code>, <code>[venue]</code>
+                  · Preview: <code class="font-semibold text-[var(--accent)]">{citationKeyPreview}</code>
+                </p>
+              </div>
+
+              <div class="space-y-1.5 border-t border-[var(--border)] pt-3">
+                <label class="flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={app.autoRenamePdf}
+                    onchange={(e) => app.setAutoRenamePdf((e.currentTarget as HTMLInputElement).checked)}
+                    class="h-3.5 w-3.5 accent-[var(--accent)]"
+                  />
+                  Auto-rename attached PDFs on upload
+                </label>
+                <div class="grid gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label="PDF filename preset"
+                    value={PDF_FILENAME_PRESETS.some((p) => p.template === app.pdfFilenameTemplate) ? app.pdfFilenameTemplate : ''}
+                    onchange={(e) => {
+                      const v = (e.currentTarget as HTMLSelectElement).value;
+                      if (v) app.setPdfFilenameTemplate(v);
+                    }}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    <option value="">Custom template</option>
+                    {#each PDF_FILENAME_PRESETS as preset (preset.template)}
+                      <option value={preset.template}>{preset.label}</option>
+                    {/each}
+                  </select>
+                  <input
+                    type="text"
+                    aria-label="Custom PDF filename template"
+                    value={app.pdfFilenameTemplate}
+                    oninput={(e) => app.setPdfFilenameTemplate((e.currentTarget as HTMLInputElement).value)}
+                    class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <p class="text-[11px] text-[var(--text-muted)]">
+                  Tokens: <code>{'{year}'}</code>, <code>{'{author}'}</code>, <code>{'{shorttitle}'}</code>, <code>{'{title}'}</code>, <code>{'{venue}'}</code>
+                  · Preview: <code class="font-semibold text-[var(--accent)]">{pdfFilenamePreview}</code>
+                </p>
               </div>
             </div>
 

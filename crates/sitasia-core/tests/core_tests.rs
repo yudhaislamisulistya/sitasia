@@ -12,7 +12,9 @@ use sitasia_core::lookup::openlibrary::parse_openlibrary_json;
 use sitasia_core::lookup::pubmed::parse_pubmed_json;
 use sitasia_core::lookup::{detect_identifier, Identifier};
 use sitasia_core::models::{
-    generate_citation_key, normalize_doi, Author, ItemDraft, ItemType,
+    format_pdf_filename, generate_citation_key, generate_citation_key_with_template,
+    normalize_doi, Author, ItemDraft, ItemType, DEFAULT_CITATION_KEY_TEMPLATE,
+    DEFAULT_PDF_FILENAME_TEMPLATE,
 };
 use sitasia_core::parsers::bibtex::{export_bibtex, parse_bibtex};
 use sitasia_core::parsers::csl_json::{export_csl_json, parse_csl_json};
@@ -756,4 +758,81 @@ fn endnote_xml_parse_export_roundtrip() {
     // Direct helper export sanity
     let direct = export_endnote_xml(&reparsed);
     assert!(direct.starts_with("<?xml version=\"1.0\""));
+}
+
+#[test]
+fn custom_citation_key_and_pdf_filename_templates() {
+    let authors = vec![
+        Author::person("Vaswani", Some("Ashish".to_string())),
+        Author::person("Shazeer", Some("Noam".to_string())),
+    ];
+    let title = "Attention Is All You Need";
+    let venue = Some("NeurIPS 2017");
+
+    assert_eq!(
+        generate_citation_key_with_template(
+            DEFAULT_CITATION_KEY_TEMPLATE,
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        generate_citation_key(&authors, Some(2017), title)
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            "[auth]_[year]_[shorttitle:cap]",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "Vaswani_2017_Attention"
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            "[auth:upper]-[year]-[venue]",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "VASWANI-2017-neurips"
+    );
+    assert_eq!(
+        generate_citation_key_with_template("[auth2][year]", &authors, Some(2017), title, venue),
+        "VaswaniShazeer2017"
+    );
+    assert_eq!(
+        generate_citation_key_with_template(
+            DEFAULT_CITATION_KEY_TEMPLATE,
+            &[],
+            None,
+            "On the of a",
+            None
+        ),
+        "anonnduntitled"
+    );
+
+    assert_eq!(
+        format_pdf_filename(
+            DEFAULT_PDF_FILENAME_TEMPLATE,
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "2017_Vaswani_Attention.pdf"
+    );
+    // Strip path traversal and prevent duplicate .pdf.pdf extension
+    assert_eq!(
+        format_pdf_filename(
+            "../{year}/{author}:{shorttitle}.pdf",
+            &authors,
+            Some(2017),
+            title,
+            venue
+        ),
+        "2017_Vaswani_Attention.pdf"
+    );
 }

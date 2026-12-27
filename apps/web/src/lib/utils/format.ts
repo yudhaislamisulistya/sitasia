@@ -113,6 +113,136 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+export const DEFAULT_CITATION_KEY_TEMPLATE = '[auth:lower][year][shorttitle]';
+export const DEFAULT_PDF_FILENAME_TEMPLATE = '{year}_{author}_{shorttitle}';
+
+export const CITATION_KEY_PRESETS: { label: string; template: string }[] = [
+  { label: 'Compact (vaswani2017attention)', template: '[auth:lower][year][shorttitle]' },
+  { label: 'Readable (Vaswani_2017_Attention)', template: '[auth]_[year]_[shorttitle:cap]' },
+  { label: 'Upper + Venue (VASWANI-2017-neurips)', template: '[auth:upper]-[year]-[venue]' },
+  { label: 'Two Authors (VaswaniShazeer2017attention)', template: '[auth2][year][shorttitle]' }
+];
+
+export const PDF_FILENAME_PRESETS: { label: string; template: string }[] = [
+  { label: 'Year_Author_ShortTitle.pdf', template: '{year}_{author}_{shorttitle}' },
+  { label: 'Author_Year_Title.pdf', template: '{author}_{year}_{title}' },
+  { label: 'Year_Author_Venue_ShortTitle.pdf', template: '{year}_{author}_{venue}_{shorttitle}' }
+];
+
+const KEY_STOP_WORDS = new Set([
+  'a', 'an', 'the', 'on', 'of', 'in', 'to', 'for', 'and', 'or', 'with', 'by', 'from', 'at',
+  'as', 'is', 'are', 'towards', 'toward', 'via', 'into', 'using'
+]);
+
+function asciiSlug(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ß/g, 'ss')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toLowerCase();
+}
+
+function capitalizeFirst(raw: string): string {
+  return raw ? raw[0].toUpperCase() + raw.slice(1) : '';
+}
+
+function authorSurname(author?: Author): string {
+  if (!author) return '';
+  return author.family || author.literal || author.given || '';
+}
+
+function titleContentWords(title: string): string[] {
+  return title
+    .split(/[^a-zA-Z0-9\u00C0-\u024F]+/)
+    .map(asciiSlug)
+    .filter((w) => w.length > 0 && !KEY_STOP_WORDS.has(w));
+}
+
+function venueFirstWord(venue?: string | null): string {
+  if (!venue) return '';
+  return (
+    venue
+      .split(/[^a-zA-Z0-9\u00C0-\u024F]+/)
+      .map(asciiSlug)
+      .find((w) => w.length > 0 && !KEY_STOP_WORDS.has(w)) ?? ''
+  );
+}
+
+export function generateCitationKeyFromTemplate(
+  template: string,
+  input: { authors: Author[]; year?: number | null; title: string; venue?: string | null }
+): string {
+  const tpl = template.trim() || DEFAULT_CITATION_KEY_TEMPLATE;
+  const authLower = asciiSlug(authorSurname(input.authors[0])) || 'anon';
+  const authCap = capitalizeFirst(authLower);
+  const authUpper = authLower.toUpperCase();
+  const auth2 =
+    input.authors
+      .slice(0, 2)
+      .map((a) => capitalizeFirst(asciiSlug(authorSurname(a))))
+      .filter(Boolean)
+      .join('') || 'Anon';
+  const yearPart = input.year ? String(Math.abs(Math.trunc(input.year))) : 'nd';
+  const words = titleContentWords(input.title);
+  const shortLower = words[0] ?? 'untitled';
+  const shortCap = capitalizeFirst(shortLower);
+  const titleMulti = words.length > 0 ? words.slice(0, 3).join('') : 'untitled';
+  const venuePart = venueFirstWord(input.venue);
+
+  const replaced = tpl
+    .replaceAll('[auth:lower]', authLower)
+    .replaceAll('[auth:upper]', authUpper)
+    .replaceAll('[auth2]', auth2)
+    .replaceAll('[auth]', authCap)
+    .replaceAll('[year]', yearPart)
+    .replaceAll('[shorttitle:cap]', shortCap)
+    .replaceAll('[shorttitle]', shortLower)
+    .replaceAll('[title]', titleMulti)
+    .replaceAll('[venue]', venuePart);
+
+  const sanitized = replaced.replace(/[^a-zA-Z0-9_:-]/g, '').replace(/^[_:-]+|[_:-]+$/g, '');
+  return sanitized || `${authLower}${yearPart}${shortLower}`;
+}
+
+export function formatPdfFilenameFromTemplate(
+  template: string,
+  input: { authors: Author[]; year?: number | null; title: string; venue?: string | null }
+): string {
+  const tpl = template.trim() || DEFAULT_PDF_FILENAME_TEMPLATE;
+  const authLower = asciiSlug(authorSurname(input.authors[0])) || 'anon';
+  const authCap = capitalizeFirst(authLower);
+  const yearPart = input.year ? String(Math.abs(Math.trunc(input.year))) : 'nd';
+  const words = titleContentWords(input.title);
+  const shortCap = capitalizeFirst(words[0] ?? 'untitled');
+  const titleWords =
+    words.length > 0 ? words.slice(0, 4).map(capitalizeFirst).join('_') : 'Untitled';
+  const venuePart = capitalizeFirst(venueFirstWord(input.venue));
+
+  const replaced = tpl
+    .replaceAll('{year}', yearPart)
+    .replaceAll('{author}', authCap)
+    .replaceAll('{shorttitle}', shortCap)
+    .replaceAll('{title}', titleWords)
+    .replaceAll('{venue}', venuePart)
+    .replaceAll('[auth:lower]', authLower)
+    .replaceAll('[auth]', authCap)
+    .replaceAll('[year]', yearPart)
+    .replaceAll('[shorttitle]', shortCap)
+    .trim()
+    .replace(/\.pdf$/i, '')
+    .replace(/\.\./g, '_');
+
+  const cleaned = replaced
+    .replace(/[\s_/\\:*?"<>|.]+/g, '_')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .replace(/^[_.-]+|[_.-]+$/g, '')
+    .slice(0, 110)
+    .replace(/[_.-]+$/g, '');
+
+  return `${cleaned || 'reference'}.pdf`;
+}
+
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
