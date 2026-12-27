@@ -17,7 +17,8 @@ import type {
   UpdateInfo,
   UpdateItemInput,
   User,
-  Workspace
+  Workspace,
+  WorkspaceType
 } from '$lib/api/types';
 import {
   copyToClipboard,
