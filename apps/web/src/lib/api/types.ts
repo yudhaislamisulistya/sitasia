@@ -264,6 +264,15 @@ export interface Annotation {
   deleted_at: string | null;
 }
 
+export interface AnnotationStreamEvent {
+  workspace_id: string;
+  attachment_id: string;
+  event_type: 'created' | 'updated' | 'deleted';
+  annotation?: Annotation;
+  deleted_id?: string;
+  actor_id: string;
+}
+
 export interface Note {
   id: string;
   workspace_id: string;

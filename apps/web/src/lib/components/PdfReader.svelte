@@ -43,6 +43,7 @@
   let colorFilter = $state<string | null>(null);
 
   let annotations = $state<Annotation[]>([]);
+  let liveConnected = $state(false);
   let selectedAnnotationId = $state<string | null>(null);
   let editingCommentId = $state<string | null>(null);
   let editingCommentText = $state('');
@@ -76,6 +77,39 @@
     const attId = tab.attachment.id;
     const initPage = tab.initialPage ?? 1;
     void loadDocumentAndAnnotations(attId, initPage);
+  });
+
+  $effect(() => {
+    const wid = app.activeWorkspaceId;
+    const attId = tab.attachment.id;
+    if (!wid || !app.api.subscribeAnnotations) {
+      liveConnected = false;
+      return;
+    }
+    const unsub = app.api.subscribeAnnotations(
+      wid,
+      attId,
+      (ev) => {
+        if (ev.event_type === 'created' && ev.annotation) {
+          const incoming = ev.annotation;
+          if (!annotations.some((a) => a.id === incoming.id)) {
+            annotations = [...annotations, incoming];
+          }
+        } else if (ev.event_type === 'updated' && ev.annotation) {
+          const incoming = ev.annotation;
+          annotations = annotations.map((a) => (a.id === incoming.id ? incoming : a));
+        } else if (ev.event_type === 'deleted' && ev.deleted_id) {
+          annotations = annotations.filter((a) => a.id !== ev.deleted_id);
+        }
+      },
+      (connected) => {
+        liveConnected = connected;
+      }
+    );
+    return () => {
+      unsub();
+      liveConnected = false;
+    };
   });
 
   $effect(() => {
@@ -462,6 +496,16 @@
       </div>
 
       <div class="mx-0.5 hidden h-4 w-px bg-[var(--border)] sm:block"></div>
+
+      {#if liveConnected}
+        <span
+          class="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+          title="Real-time annotation collaboration active"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+          Live
+        </span>
+      {/if}
 
       <button
         type="button"

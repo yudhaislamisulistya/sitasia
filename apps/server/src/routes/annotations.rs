@@ -1,18 +1,26 @@
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use futures_core::Stream;
 use serde::Deserialize;
 use serde_json::Value;
 use sitasia_core::models::{Annotation, AnnotationType, WorkspaceRole};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::{require_workspace_role, AuthUser};
 use crate::routes::sync::append_sync_log;
-use crate::state::AppState;
+use crate::state::{AnnotationEvent, AppState};
 
 fn parse_annotation_type(raw: &str) -> AnnotationType {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -200,6 +208,14 @@ async fn create_annotation(
     ann.revision = Some(rev);
 
     tx.commit().await?;
+    let _ = state.annotation_tx.send(AnnotationEvent {
+        workspace_id: wid,
+        attachment_id: aid,
+        event_type: "created".to_string(),
+        annotation: Some(ann.clone()),
+        deleted_id: None,
+        actor_id: auth.id,
+    });
     Ok((StatusCode::CREATED, Json(ann)))
 }
 
@@ -280,6 +296,14 @@ async fn update_annotation(
     ann.revision = Some(rev);
 
     tx.commit().await?;
+    let _ = state.annotation_tx.send(AnnotationEvent {
+        workspace_id: wid,
+        attachment_id: ann.attachment_id,
+        event_type: "updated".to_string(),
+        annotation: Some(ann.clone()),
+        deleted_id: None,
+        actor_id: auth.id,
+    });
     Ok(Json(ann))
 }
 
@@ -292,12 +316,12 @@ async fn delete_annotation(
 
     let now = Utc::now();
     let mut tx = state.pool.begin().await?;
-    let version = sqlx::query_scalar::<_, i32>(
+    let (attachment_id, version): (Uuid, i32) = sqlx::query_as(
         r#"
         UPDATE annotations
         SET deleted_at = $1, updated_at = $1, version = version + 1
         WHERE id = $2 AND workspace_id = $3 AND deleted_at IS NULL
-        RETURNING version
+        RETURNING attachment_id, version
         "#,
     )
     .bind(now)
@@ -323,6 +347,14 @@ async fn delete_annotation(
         .await?;
 
     tx.commit().await?;
+    let _ = state.annotation_tx.send(AnnotationEvent {
+        workspace_id: wid,
+        attachment_id,
+        event_type: "deleted".to_string(),
+        annotation: None,
+        deleted_id: Some(id),
+        actor_id: auth.id,
+    });
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -383,11 +415,56 @@ async fn export_annotations_markdown(
     Ok((StatusCode::OK, headers, md))
 }
 
+struct MpscEventStream(mpsc::Receiver<Result<Event, Infallible>>);
+
+impl Stream for MpscEventStream {
+    type Item = Result<Event, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+async fn stream_annotations(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((wid, aid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<impl IntoResponse> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Viewer).await?;
+
+    let mut rx = state.annotation_tx.subscribe();
+    let (tx, mpsc_rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    if ev.workspace_id == wid && ev.attachment_id == aid {
+                        if let Ok(data) = serde_json::to_string(&ev) {
+                            let event = Event::default().event("annotation").data(data);
+                            if tx.send(Ok(event)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+
+    Ok(Sse::new(MpscEventStream(mpsc_rx)).keep_alive(KeepAlive::default()))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/workspaces/{wid}/attachments/{aid}/annotations",
             get(list_annotations).post(create_annotation),
+        )
+        .route(
+            "/workspaces/{wid}/attachments/{aid}/annotations/stream",
+            get(stream_annotations),
         )
         .route(
             "/workspaces/{wid}/attachments/{aid}/annotations/markdown",

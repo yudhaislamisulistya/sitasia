@@ -4,6 +4,7 @@ import type {
   AiConfig,
   Annotation,
   AnnotationPosition,
+  AnnotationStreamEvent,
   AnnotationType,
   ApiKeyInfo,
   Attachment,
@@ -480,6 +481,80 @@ export class HttpApiClient implements SitasiaApiClient {
 
   deleteAnnotation(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/annotations/${id}`, { method: 'DELETE' });
+  }
+
+  subscribeAnnotations(
+    wid: string,
+    attachmentId: string,
+    onEvent: (ev: AnnotationStreamEvent) => void,
+    onStatus?: (connected: boolean) => void
+  ): () => void {
+    const controller = new AbortController();
+    let stopped = false;
+
+    const connect = async () => {
+      let retryMs = 1500;
+      while (!stopped) {
+        try {
+          const tokens = this.getTokens();
+          const headers: Record<string, string> = { Accept: 'text/event-stream' };
+          if (tokens?.access_token) {
+            headers['Authorization'] = `Bearer ${tokens.access_token}`;
+          }
+          const resp = await fetch(
+            `${this.baseUrl}/workspaces/${wid}/attachments/${attachmentId}/annotations/stream`,
+            { headers, signal: controller.signal }
+          );
+          if (!resp.ok || !resp.body) {
+            onStatus?.(false);
+            throw new Error(`SSE HTTP ${resp.status}`);
+          }
+          onStatus?.(true);
+          retryMs = 1500;
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (!stopped) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split(/\r?\n\r?\n/);
+            buffer = blocks.pop() ?? '';
+            for (const block of blocks) {
+              const dataLines = block
+                .split(/\r?\n/)
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart());
+              if (dataLines.length === 0) continue;
+              const raw = dataLines.join('\n');
+              try {
+                const ev = JSON.parse(raw) as AnnotationStreamEvent;
+                onEvent(ev);
+              } catch {
+                // ignore malformed keep-alive/event frame
+              }
+            }
+          }
+        } catch {
+          if (stopped) break;
+          onStatus?.(false);
+        }
+
+        if (stopped) break;
+        await new Promise((resolve) => setTimeout(resolve, retryMs));
+        retryMs = Math.min(retryMs * 2, 15000);
+      }
+      onStatus?.(false);
+    };
+
+    void connect();
+
+    return () => {
+      stopped = true;
+      controller.abort();
+      onStatus?.(false);
+    };
   }
 
   exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string> {

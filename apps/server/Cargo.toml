@@ -35,6 +35,7 @@ jsonwebtoken.workspace = true
 hmac.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
+futures-core = "0.3"
 dotenvy.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

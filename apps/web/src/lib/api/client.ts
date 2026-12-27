@@ -3,6 +3,7 @@ import type {
   AiConfig,
   Annotation,
   AnnotationPosition,
+  AnnotationStreamEvent,
   AnnotationType,
   ApiKeyInfo,
   Attachment,
@@ -152,6 +153,12 @@ export interface SitasiaApiClient {
   ): Promise<Annotation>;
   deleteAnnotation(wid: string, id: string): Promise<void>;
   exportAnnotationsMarkdown(wid: string, attachmentId: string): Promise<string>;
+  subscribeAnnotations?(
+    wid: string,
+    attachmentId: string,
+    onEvent: (ev: AnnotationStreamEvent) => void,
+    onStatus?: (connected: boolean) => void
+  ): () => void;
 
   // Notes
   listNotes(wid: string, itemId?: string): Promise<Note[]>;
