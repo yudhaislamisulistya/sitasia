@@ -1,7 +1,8 @@
 use std::net::SocketAddr;
 
 use axum::extract::{Query, State};
-use axum::http::{header, Method, StatusCode};
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,11 @@ use sitasia_core::citation::{CitationFormat, CitationMode};
 use sitasia_core::lookup::MetadataLookupClient;
 use sitasia_core::models::{
     format_pdf_filename, Author, Item, ItemDraft, ItemType, DEFAULT_PDF_FILENAME_TEMPLATE,
+};
+use sitasia_core::plugins::{
+    build_libreoffice_oxt_bytes, google_docs_bundle, render_word_manifest_xml,
+    sanitize_plugin_origin, GoogleDocsBundle, DEFAULT_DESKTOP_BRIDGE_ORIGIN, WORD_ADDIN_CSS,
+    WORD_ADDIN_HTML, WORD_ADDIN_JS,
 };
 use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -305,6 +311,90 @@ fn is_allowed_bridge_origin(origin: &str) -> bool {
     false
 }
 
+fn static_plugin_asset(content_type: &'static str, body: &'static str) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn word_addin_redirect() -> Redirect {
+    Redirect::temporary("/word-addin/index.html")
+}
+
+async fn word_addin_html() -> Response {
+    static_plugin_asset("text/html; charset=utf-8", WORD_ADDIN_HTML)
+}
+
+async fn word_addin_css() -> Response {
+    static_plugin_asset("text/css; charset=utf-8", WORD_ADDIN_CSS)
+}
+
+async fn word_addin_js() -> Response {
+    static_plugin_asset("application/javascript; charset=utf-8", WORD_ADDIN_JS)
+}
+
+#[derive(Debug, Deserialize)]
+struct WordManifestQuery {
+    origin: Option<String>,
+}
+
+async fn word_addin_manifest(
+    Query(q): Query<WordManifestQuery>,
+) -> Result<Response, (StatusCode, String)> {
+    let origin = match q.origin.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => sanitize_plugin_origin(raw).map_err(|e| (StatusCode::BAD_REQUEST, e))?,
+        None => DEFAULT_DESKTOP_BRIDGE_ORIGIN.to_string(),
+    };
+    let source_url = format!("{origin}/word-addin/index.html");
+    let xml = render_word_manifest_xml(&source_url, env!("CARGO_PKG_VERSION"));
+    Ok((
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/xml; charset=utf-8"),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static(r#"attachment; filename="sitasia-word-manifest.xml""#),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        xml,
+    )
+        .into_response())
+}
+
+async fn libreoffice_oxt_download() -> Response {
+    let bytes = build_libreoffice_oxt_bytes();
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/vnd.openofficeorg.extension"),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static(r#"attachment; filename="sitasia-writer.oxt""#),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn google_docs_bundle_handler() -> Json<GoogleDocsBundle> {
+    Json(google_docs_bundle())
+}
+
 /// Build the Axum router for the local loopback bridge (`127.0.0.1:23119`).
 pub fn build_bridge_router(db: DesktopDb) -> Router {
     let cors = CorsLayer::new()
@@ -325,6 +415,14 @@ pub fn build_bridge_router(db: DesktopDb) -> Router {
         .route("/cite/styles", get(list_cite_styles))
         .route("/cite/search", get(cite_search))
         .route("/cite/format", post(cite_format))
+        .route("/word-addin", get(word_addin_redirect))
+        .route("/word-addin/", get(word_addin_redirect))
+        .route("/word-addin/index.html", get(word_addin_html))
+        .route("/word-addin/taskpane.css", get(word_addin_css))
+        .route("/word-addin/taskpane.js", get(word_addin_js))
+        .route("/word-addin/manifest.xml", get(word_addin_manifest))
+        .route("/plugins/sitasia-writer.oxt", get(libreoffice_oxt_download))
+        .route("/plugins/google-docs", get(google_docs_bundle_handler))
         .layer(cors)
         .with_state(db)
 }
