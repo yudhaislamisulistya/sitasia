@@ -67,6 +67,11 @@ const state = {
   clusters: [],
   citedIds: [],
   citedItems: new Map(),
+  activeClusterId: null,
+  activeClusterLabel: '',
+  selectionFromWordClick: false,
+  forceNewCitation: false,
+  selectionTimer: null,
   connected: false,
   loadingResults: false
 };
@@ -366,9 +371,43 @@ function renderLoadingSkeletons(count = 5) {
 
 function syncInsertButtonState() {
   const count = state.selectedIds.length;
+  const editing = Boolean(state.activeClusterId && !state.forceNewCitation);
   els.insertCitationBtn.disabled = count === 0;
-  els.insertCitationBtn.textContent =
-    count > 1 ? `Insert Citation (${count} papers)` : count === 1 ? 'Insert Citation (1 paper)' : 'Insert Citation';
+  if (editing) {
+    els.insertCitationBtn.textContent =
+      count > 1 ? `Update Citation (${count} papers)` : count === 1 ? 'Update Citation (1 paper)' : 'Update Citation';
+  } else {
+    els.insertCitationBtn.textContent =
+      count > 1 ? `Insert Citation (${count} papers)` : count === 1 ? 'Insert Citation (1 paper)' : 'Insert Citation';
+  }
+}
+
+function renderActiveCiteBanner() {
+  if (!els.activeCiteBanner || !els.activeCiteLabel) return;
+  const editing = Boolean(state.activeClusterId && !state.forceNewCitation);
+  els.activeCiteBanner.classList.toggle('hidden', !editing);
+  els.activeCiteLabel.textContent = state.activeClusterLabel || '#';
+}
+
+function openConfirmModal({ title, message, confirmLabel = 'Remove' }) {
+  if (!els.confirmModal) {
+    return Promise.resolve(true);
+  }
+  els.confirmModalTitle.textContent = title;
+  els.confirmModalMessage.textContent = message;
+  els.confirmOkBtn.textContent = confirmLabel;
+  els.confirmModal.classList.remove('hidden');
+
+  return new Promise((resolve) => {
+    const finish = (accepted) => {
+      els.confirmModal.classList.add('hidden');
+      els.confirmOkBtn.onclick = null;
+      els.confirmCancelBtn.onclick = null;
+      resolve(accepted);
+    };
+    els.confirmOkBtn.onclick = () => finish(true);
+    els.confirmCancelBtn.onclick = () => finish(false);
+  });
 }
 
 function toggleSelectItem(item) {
@@ -482,9 +521,11 @@ function renderResults() {
   }
 
   const selectedSet = new Set(state.selectedIds);
+  const citedIndexById = new Map(state.citedIds.map((id, idx) => [id, idx + 1]));
   for (const hit of state.results) {
     const item = hit.item || hit;
     const isChecked = selectedSet.has(item.id);
+    const citedNum = citedIndexById.get(item.id);
 
     const li = document.createElement('li');
     const label = document.createElement('label');
@@ -494,14 +535,32 @@ function renderResults() {
     checkbox.type = 'checkbox';
     checkbox.className = 'item-check';
     checkbox.checked = isChecked;
-    checkbox.onchange = () => toggleSelectItem(item);
+    checkbox.onchange = () => {
+      state.selectionFromWordClick = false;
+      toggleSelectItem(item);
+    };
 
     const body = document.createElement('div');
     body.className = 'item-body';
 
+    const headRow = document.createElement('div');
+    headRow.className = 'item-head-row';
+
     const title = document.createElement('span');
     title.className = 'item-title';
     title.textContent = item.title || 'Untitled';
+
+    const statusBadge = document.createElement('span');
+    if (citedNum != null) {
+      statusBadge.className = 'cite-status-badge is-cited';
+      statusBadge.textContent = `Cited #${citedNum}`;
+    } else {
+      statusBadge.className = 'cite-status-badge is-uncited';
+      statusBadge.textContent = 'Uncited';
+    }
+
+    headRow.appendChild(title);
+    headRow.appendChild(statusBadge);
 
     const meta = document.createElement('span');
     meta.className = 'item-meta';
@@ -509,7 +568,7 @@ function renderResults() {
     const venue = item.venue ? ` · ${item.venue}` : '';
     meta.textContent = `${formatAuthors(item.authors)}${year}${venue}`;
 
-    body.appendChild(title);
+    body.appendChild(headRow);
     body.appendChild(meta);
     label.appendChild(checkbox);
     label.appendChild(body);
@@ -550,10 +609,15 @@ function renderCited() {
   state.citedIds.forEach((id, idx) => {
     const cached = state.citedItems.get(id);
     const li = document.createElement('li');
-    li.className = 'item cited-row';
+    li.className = 'item cited-row cited-row-clickable';
 
     const body = document.createElement('div');
     body.className = 'item-body';
+    body.title = 'Click to check/uncheck this reference for citation';
+    body.onclick = () => {
+      state.selectionFromWordClick = false;
+      toggleSelectItem(cached || { id, title: id, authors: [] });
+    };
     const title = document.createElement('span');
     title.className = 'item-title';
     const badge = document.createElement('span');
@@ -575,7 +639,8 @@ function renderCited() {
     removeBtn.title = 'Remove this reference and update document citations';
     removeBtn.setAttribute('aria-label', `Remove ${cached ? cached.title : id}`);
     removeBtn.textContent = '×';
-    removeBtn.onclick = () => {
+    removeBtn.onclick = (event) => {
+      event.stopPropagation();
       void handleRemoveCitedItem(id);
     };
 
@@ -583,6 +648,10 @@ function renderCited() {
     li.appendChild(removeBtn);
     els.citedList.appendChild(li);
   });
+
+  if (state.results.length > 0 && !state.loadingResults) {
+    renderResults();
+  }
 }
 
 async function loadSavedPrefs() {
@@ -910,23 +979,112 @@ async function formatClustersRequest(clusters, mode = null) {
   });
 }
 
-async function detectActiveCiteClusterId() {
-  if (!inWordHost()) return null;
+function classifyCiteControlText(parentText, expectedText) {
+  const raw = String(parentText || '');
+  const trimmed = raw.trim();
+  const expected = String(expectedText || '').trim();
+
+  if (expected) {
+    if (trimmed === expected) return 'clean_cite';
+    // Tolerate deleting 1–2 trailing punctuation characters (e.g. `]` or `)`) with no prose added
+    if (
+      trimmed.length >= Math.max(1, expected.length - 2) &&
+      expected.startsWith(trimmed)
+    ) {
+      return 'clean_cite';
+    }
+    return 'expanded_with_prose';
+  }
+
+  // Legacy clusters saved without `last_text`: treat only short pure citation tokens as clean
+  const looksBracketed = /^[\[\(][^\]\)]{1,45}[\]\)]?$/.test(trimmed);
+  if (trimmed.length <= 45 && looksBracketed && !/[\[\]\)]+\s+\S/.test(trimmed)) {
+    return 'clean_cite';
+  }
+  return 'expanded_with_prose';
+}
+
+async function inspectActiveCiteControl() {
+  if (!inWordHost()) {
+    return { mode: 'none', clusterId: null, parentText: '', expectedText: '' };
+  }
   try {
-    let found = null;
+    let info = { mode: 'none', clusterId: null, parentText: '', expectedText: '' };
     await globalThis.Word.run(async (context) => {
       const sel = context.document.getSelection();
       const parent = sel.parentContentControlOrNullObject;
-      parent.load(['isNullObject', 'tag']);
+      parent.load(['isNullObject', 'tag', 'text']);
       await context.sync();
-      if (!parent.isNullObject && typeof parent.tag === 'string' && parent.tag.startsWith(CITE_TAG_PREFIX)) {
-        found = parent.tag.slice(CITE_TAG_PREFIX.length);
+      if (
+        !parent.isNullObject &&
+        typeof parent.tag === 'string' &&
+        parent.tag.startsWith(CITE_TAG_PREFIX)
+      ) {
+        const clusterId = parent.tag.slice(CITE_TAG_PREFIX.length);
+        const cluster = state.clusters.find((c) => c.id === clusterId);
+        const expectedText = cluster && cluster.last_text ? String(cluster.last_text).trim() : '';
+        const parentText = String(parent.text || '');
+        const mode = classifyCiteControlText(parentText, expectedText);
+        info = { mode, clusterId, parentText, expectedText };
       }
     });
-    return found;
+    return info;
   } catch {
-    return null;
+    return { mode: 'none', clusterId: null, parentText: '', expectedText: '' };
   }
+}
+
+async function handleDocumentSelectionChanged() {
+  if (!inWordHost()) return;
+  const info = await inspectActiveCiteControl();
+  if (info.mode === 'clean_cite' && info.clusterId) {
+    const cluster = state.clusters.find((c) => c.id === info.clusterId);
+    if (cluster) {
+      state.activeClusterId = cluster.id;
+      state.activeClusterLabel = info.expectedText || info.parentText.trim();
+      state.selectionFromWordClick = true;
+      state.forceNewCitation = false;
+      state.selectedIds = (cluster.items || []).map((e) => e.item_id).filter(Boolean);
+      for (const entry of cluster.items || []) {
+        if (!entry.item_id) continue;
+        state.selectedMeta.set(entry.item_id, {
+          locator: entry.locator || '',
+          prefix: entry.prefix || '',
+          suppress_author: Boolean(entry.suppress_author)
+        });
+      }
+      renderActiveCiteBanner();
+      renderResults();
+      renderSelectedTray();
+      syncInsertButtonState();
+      return;
+    }
+  }
+
+  const wasActive = Boolean(state.activeClusterId || state.selectionFromWordClick);
+  state.activeClusterId = null;
+  state.activeClusterLabel = '';
+  state.forceNewCitation = false;
+  if (state.selectionFromWordClick) {
+    state.selectedIds = [];
+    state.selectionFromWordClick = false;
+  }
+  if (wasActive) {
+    renderActiveCiteBanner();
+    renderResults();
+    renderSelectedTray();
+    syncInsertButtonState();
+  }
+}
+
+function scheduleSelectionSync() {
+  if (state.selectionTimer) {
+    clearTimeout(state.selectionTimer);
+  }
+  state.selectionTimer = setTimeout(() => {
+    state.selectionTimer = null;
+    void handleDocumentSelectionChanged();
+  }, 180);
 }
 
 async function syncClustersWithDocumentOrder(removedClusterIds = []) {
@@ -982,12 +1140,22 @@ async function syncClustersWithDocumentOrder(removedClusterIds = []) {
   return { clusters: ordered, removedCount, duplicateBibsRemoved };
 }
 
+function moveCursorOutsideAfter(cc) {
+  const after = cc.insertText(' ', globalThis.Word.InsertLocation.after);
+  if (typeof globalThis.Word.SelectionMode !== 'undefined') {
+    after.select(globalThis.Word.SelectionMode.end);
+  } else {
+    after.select('End');
+  }
+}
+
 async function syncWordDocumentControls(
   clusters,
   inTextList,
   bibEntries,
   newClusterId = null,
-  updateClusterId = null
+  updateClusterId = null,
+  splitOptions = null
 ) {
   if (!inWordHost()) {
     const targetId = newClusterId || updateClusterId;
@@ -1005,7 +1173,7 @@ async function syncWordDocumentControls(
   await globalThis.Word.run(async (context) => {
     const body = context.document.body;
     const controls = body.contentControls;
-    controls.load('items/tag');
+    controls.load('items/tag,items/text');
     await context.sync();
 
     const byTag = new Map();
@@ -1023,11 +1191,57 @@ async function syncWordDocumentControls(
       }
     }
 
+    // Handle safe split when user deleted closing paren/bracket, typed prose, then inserted a new cite
+    if (splitOptions && splitOptions.parentClusterId && newClusterId) {
+      const parentTag = `${CITE_TAG_PREFIX}${splitOptions.parentClusterId}`;
+      const parentCc = byTag.get(parentTag);
+      const newIdx = clusters.findIndex((c) => c.id === newClusterId);
+      const newText = newIdx >= 0 ? inTextList[newIdx] : '';
+
+      if (parentCc && newText) {
+        const expected = splitOptions.expectedText || '';
+        const rawText = String(parentCc.text || '');
+        let matchedPrefix = '';
+        if (expected && rawText.startsWith(expected)) {
+          matchedPrefix = expected;
+        } else if (expected.length >= 2 && rawText.startsWith(expected.slice(0, -1))) {
+          matchedPrefix = expected.slice(0, -1);
+        } else if (expected.length >= 3 && rawText.startsWith(expected.slice(0, -2))) {
+          matchedPrefix = expected.slice(0, -2);
+        }
+
+        if (matchedPrefix) {
+          const trailing = rawText.slice(matchedPrefix.length);
+          parentCc.insertText(expected, globalThis.Word.InsertLocation.replace);
+          const anchor = parentCc.insertText(trailing || ' ', globalThis.Word.InsertLocation.after);
+          const newRange =
+            typeof globalThis.Word.RangeLocation !== 'undefined'
+              ? anchor.getRange(globalThis.Word.RangeLocation.end)
+              : anchor;
+          const newCc = newRange.insertContentControl();
+          newCc.tag = `${CITE_TAG_PREFIX}${newClusterId}`;
+          newCc.title = 'Sitasia Citation';
+          if (typeof globalThis.Word.ContentControlAppearance !== 'undefined') {
+            newCc.appearance = globalThis.Word.ContentControlAppearance.hidden;
+          }
+          newCc.insertText(newText, globalThis.Word.InsertLocation.replace);
+          moveCursorOutsideAfter(newCc);
+          byTag.set(newCc.tag, newCc);
+          insertedText = newText;
+        } else {
+          // Unwrap old Content Control preserving 100% of user text
+          parentCc.delete(true);
+          byTag.delete(parentTag);
+        }
+      }
+    }
+
     // Update all existing citation Content Controls in-place for live renumbering / style switch
     for (let i = 0; i < clusters.length; i += 1) {
       const cluster = clusters[i];
       const text = inTextList[i];
       if (!text) continue;
+      cluster.last_text = text;
       const tag = `${CITE_TAG_PREFIX}${cluster.id}`;
       if (cluster.id === newClusterId && !byTag.has(tag)) {
         const range = context.document.getSelection();
@@ -1038,12 +1252,17 @@ async function syncWordDocumentControls(
           cc.appearance = globalThis.Word.ContentControlAppearance.hidden;
         }
         cc.insertText(text, globalThis.Word.InsertLocation.replace);
+        moveCursorOutsideAfter(cc);
         insertedText = text;
       } else if (byTag.has(tag)) {
         const cc = byTag.get(tag);
-        cc.insertText(text, globalThis.Word.InsertLocation.replace);
-        if (cluster.id === updateClusterId || cluster.id === newClusterId) {
+        if (cluster.id === newClusterId) {
           insertedText = text;
+        } else {
+          cc.insertText(text, globalThis.Word.InsertLocation.replace);
+          if (cluster.id === updateClusterId) {
+            insertedText = text;
+          }
         }
       }
     }
@@ -1102,31 +1321,43 @@ async function handleInsertCitation() {
       };
     });
 
-    const activeClusterId = await detectActiveCiteClusterId();
-    const activeIdx = activeClusterId
-      ? state.clusters.findIndex((c) => c.id === activeClusterId)
-      : -1;
+    const activeInfo = await inspectActiveCiteControl();
+    const treatAsNew = state.forceNewCitation;
+    const activeIdx =
+      !treatAsNew && activeInfo.mode === 'clean_cite' && activeInfo.clusterId
+        ? state.clusters.findIndex((c) => c.id === activeInfo.clusterId)
+        : -1;
 
     let nextClusters;
     let newClusterId = null;
     let updatedClusterId = null;
+    let splitOptions = null;
     let paperCount = incomingItems.length;
 
     if (activeIdx >= 0) {
       const target = state.clusters[activeIdx];
-      const mergedItems = mergeItemsIntoCluster(target.items || [], incomingItems);
+      const nextItems = state.selectionFromWordClick
+        ? incomingItems
+        : mergeItemsIntoCluster(target.items || [], incomingItems);
       nextClusters = state.clusters.map((c, idx) =>
-        idx === activeIdx ? { ...c, items: mergedItems } : c
+        idx === activeIdx ? { ...c, items: nextItems } : c
       );
       updatedClusterId = target.id;
-      paperCount = mergedItems.length;
+      paperCount = nextItems.length;
     } else {
       const newCluster = {
         id: makeClusterId(),
-        items: incomingItems
+        items: incomingItems,
+        last_text: ''
       };
       nextClusters = [...state.clusters, newCluster];
       newClusterId = newCluster.id;
+      if (activeInfo.mode === 'expanded_with_prose' && activeInfo.clusterId) {
+        splitOptions = {
+          parentClusterId: activeInfo.clusterId,
+          expectedText: activeInfo.expectedText
+        };
+      }
     }
 
     const formatted = await formatClustersRequest(nextClusters, null);
@@ -1144,11 +1375,20 @@ async function handleInsertCitation() {
       inTextList,
       bibEntries,
       newClusterId,
-      updatedClusterId
+      updatedClusterId,
+      splitOptions
     );
+    nextClusters.forEach((c, i) => {
+      if (inTextList[i]) c.last_text = inTextList[i];
+    });
     state.clusters = nextClusters;
+    state.activeClusterId = null;
+    state.activeClusterLabel = '';
+    state.selectionFromWordClick = false;
+    state.forceNewCitation = false;
     await persistCitationStateToDocument();
     state.selectedIds = [];
+    renderActiveCiteBanner();
     renderResults();
     renderSelectedTray();
     renderCited();
@@ -1171,6 +1411,15 @@ async function handleInsertCitation() {
 
 async function handleRemoveCitedItem(itemId) {
   if (!itemId) return;
+  const cached = state.citedItems.get(itemId);
+  const label = cached ? cached.title : itemId;
+  const confirmed = await openConfirmModal({
+    title: 'Remove cited reference?',
+    message: `"${label}" will be removed from all citations in this document and numbering/bibliography will be updated.`,
+    confirmLabel: 'Remove'
+  });
+  if (!confirmed) return;
+
   const emptyClusterIds = [];
   const nextClusters = [];
   for (const cluster of state.clusters) {
@@ -1227,6 +1476,9 @@ async function handleRefreshAllCitations(triggerBtn = null) {
     const formatted = await formatClustersRequest(state.clusters, null);
     const inTextList = Array.isArray(formatted.in_text) ? formatted.in_text : [];
     const bibEntries = Array.isArray(formatted.bibliography) ? formatted.bibliography : [];
+    state.clusters.forEach((c, i) => {
+      if (inTextList[i]) c.last_text = inTextList[i];
+    });
     await syncWordDocumentControls(state.clusters, inTextList, bibEntries, null, null);
     await persistCitationStateToDocument();
 
@@ -1334,6 +1586,10 @@ async function bootstrap() {
   els.resultsList = getEl('results-list');
   els.refreshBtn = getEl('refresh-btn');
 
+  els.activeCiteBanner = getEl('active-cite-banner');
+  els.activeCiteLabel = getEl('active-cite-label');
+  els.newCitationInsteadBtn = getEl('new-citation-instead-btn');
+
   els.selectedTray = getEl('selected-tray');
   els.selectedCount = getEl('selected-count');
   els.selectedList = getEl('selected-list');
@@ -1343,8 +1599,13 @@ async function bootstrap() {
   els.citedCount = getEl('cited-count');
   els.citedList = getEl('cited-list');
   els.refreshCitesBtn = getEl('refresh-cites-btn');
-  els.clearCitedBtn = getEl('clear-cited-btn');
   els.insertBibBtn = getEl('insert-bib-btn');
+
+  els.confirmModal = getEl('confirm-modal');
+  els.confirmModalTitle = getEl('confirm-modal-title');
+  els.confirmModalMessage = getEl('confirm-modal-message');
+  els.confirmCancelBtn = getEl('confirm-cancel-btn');
+  els.confirmOkBtn = getEl('confirm-ok-btn');
 
   await loadSavedPrefs();
   await loadCitationStateFromDocument();
@@ -1455,22 +1716,41 @@ async function bootstrap() {
 
   els.clearSelectedBtn.onclick = () => {
     state.selectedIds = [];
+    state.selectionFromWordClick = false;
     renderResults();
     renderSelectedTray();
     syncInsertButtonState();
   };
 
+  if (els.newCitationInsteadBtn) {
+    els.newCitationInsteadBtn.onclick = () => {
+      state.forceNewCitation = true;
+      state.selectionFromWordClick = false;
+      state.activeClusterId = null;
+      state.activeClusterLabel = '';
+      renderActiveCiteBanner();
+      syncInsertButtonState();
+    };
+  }
+
   els.refreshBtn.onclick = () => connectAndLoadStyles();
   els.refreshCitesBtn.onclick = () => handleRefreshAllCitations(els.refreshCitesBtn);
   els.insertCitationBtn.onclick = () => handleInsertCitation();
   els.insertBibBtn.onclick = () => handleInsertBibliography();
-  els.clearCitedBtn.onclick = async () => {
-    state.clusters = [];
-    state.citedIds = [];
-    await persistCitationStateToDocument();
-    renderCited();
-    setFeedback('Cleared document citation list.');
-  };
+
+  if (
+    typeof globalThis.Office !== 'undefined' &&
+    globalThis.Office.context &&
+    globalThis.Office.context.document &&
+    typeof globalThis.Office.context.document.addHandlerAsync === 'function' &&
+    globalThis.Office.EventType &&
+    globalThis.Office.EventType.DocumentSelectionChanged
+  ) {
+    globalThis.Office.context.document.addHandlerAsync(
+      globalThis.Office.EventType.DocumentSelectionChanged,
+      () => scheduleSelectionSync()
+    );
+  }
 
   await connectAndLoadStyles();
 }
