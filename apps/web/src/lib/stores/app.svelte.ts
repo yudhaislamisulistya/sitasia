@@ -1294,6 +1294,156 @@ export class SitasiaStore {
     this.notify(`Created collection "${col.name}"`, 'success');
   }
 
+  async bulkAddToCollection(itemIds: string[], collectionId: string): Promise<number> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !collectionId || itemIds.length === 0) return 0;
+    let added = 0;
+    for (const itemId of itemIds) {
+      try {
+        await this.api.addItemToCollection(wid, collectionId, itemId);
+        added += 1;
+      } catch {
+        // continue adding remaining items
+      }
+    }
+    if (this.activeCollectionId === collectionId && this.scopedItemIds) {
+      const next = new Set(this.scopedItemIds);
+      for (const id of itemIds) next.add(id);
+      this.scopedItemIds = next;
+    }
+    const colName = this.collections.find((c) => c.id === collectionId)?.name ?? 'collection';
+    this.notify(`Added ${added} paper(s) to "${colName}"`, 'success');
+    return added;
+  }
+
+  async bulkAddToTag(itemIds: string[], tagId: string): Promise<number> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || !tagId || itemIds.length === 0) return 0;
+    let added = 0;
+    for (const itemId of itemIds) {
+      try {
+        await this.api.addTagToItem(wid, tagId, itemId);
+        added += 1;
+      } catch {
+        // continue tagging remaining items
+      }
+    }
+    await this.refreshSmartTagCaches(wid);
+    const tagName = this.tags.find((t) => t.id === tagId)?.name ?? 'tag';
+    this.notify(`Tagged ${added} paper(s) with "${tagName}"`, 'success');
+    return added;
+  }
+
+  async bulkAddToGroup(
+    itemIds: string[],
+    targetWorkspaceId: string
+  ): Promise<{ added: number; skipped: number }> {
+    const sourceWid = this.activeWorkspaceId;
+    if (!sourceWid || !targetWorkspaceId || sourceWid === targetWorkspaceId || itemIds.length === 0) {
+      return { added: 0, skipped: 0 };
+    }
+    const groupName = this.workspaces.find((w) => w.id === targetWorkspaceId)?.name ?? 'group';
+    let existingDois = new Set<string>();
+    let existingTitles = new Set<string>();
+    try {
+      const existing = await this.api.listItems(targetWorkspaceId, {
+        is_trashed: false,
+        limit: 500
+      });
+      existingDois = new Set(
+        existing
+          .map((e) => e.doi?.trim().toLowerCase())
+          .filter((d): d is string => Boolean(d))
+      );
+      existingTitles = new Set(existing.map((e) => e.title.trim().toLowerCase()));
+    } catch {
+      // proceed without pre-dedup if list fails
+    }
+
+    let added = 0;
+    let skipped = 0;
+    for (const itemId of itemIds) {
+      const item = this.itemsById.get(itemId);
+      if (!item) continue;
+      const doiKey = item.doi?.trim().toLowerCase() ?? '';
+      const titleKey = item.title.trim().toLowerCase();
+      if ((doiKey && existingDois.has(doiKey)) || (titleKey && existingTitles.has(titleKey))) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        const created = await this.api.createItem(targetWorkspaceId, {
+          item_type: item.item_type,
+          citation_key: item.citation_key,
+          title: item.title,
+          abstract_text: item.abstract_text ?? undefined,
+          authors: item.authors,
+          year: item.year ?? undefined,
+          date_issued: item.date_issued ?? undefined,
+          venue: item.venue ?? undefined,
+          volume: item.volume ?? undefined,
+          issue: item.issue ?? undefined,
+          pages: item.pages ?? undefined,
+          publisher: item.publisher ?? undefined,
+          doi: item.doi ?? undefined,
+          isbn: item.isbn ?? undefined,
+          issn: item.issn ?? undefined,
+          arxiv_id: item.arxiv_id ?? undefined,
+          pmid: item.pmid ?? undefined,
+          url: item.url ?? undefined,
+          language: item.language ?? undefined,
+          extra_json: item.extra_json
+        });
+        if (doiKey) existingDois.add(doiKey);
+        if (titleKey) existingTitles.add(titleKey);
+
+        // Copy attached PDFs (server deduplicates storage automatically via SHA-256)
+        if (this.pdfItemIds.has(item.id)) {
+          try {
+            const atts = await this.api.listAttachments(sourceWid, item.id);
+            for (const att of atts) {
+              const bytes = await this.api.fetchAttachmentBytes(sourceWid, att.id);
+              const file = new File([bytes as BlobPart], att.file_name, {
+                type: att.mime_type || 'application/pdf'
+              });
+              await this.api.uploadAttachment(targetWorkspaceId, created.id, file);
+            }
+          } catch {
+            // metadata copy succeeded even if attachment transfer failed
+          }
+        }
+        added += 1;
+      } catch {
+        skipped += 1;
+      }
+    }
+
+    this.notify(
+      `Added ${added} paper(s) to group "${groupName}"${skipped > 0 ? ` (${skipped} skipped/duplicate)` : ''}`,
+      added > 0 ? 'success' : 'info'
+    );
+    return { added, skipped };
+  }
+
+  async bulkUpdateItems(itemIds: string[], patch: UpdateItemInput): Promise<void> {
+    if (itemIds.length === 0) return;
+    for (const id of itemIds) {
+      try {
+        await this.updateItem(id, patch);
+      } catch {
+        // continue updating remaining selected items
+      }
+    }
+    if (patch.is_trashed) {
+      this.clearChecked();
+      this.notify(`Moved ${itemIds.length} paper(s) to trash`, 'info');
+    } else if (patch.is_read === true) {
+      this.notify(`Marked ${itemIds.length} paper(s) as read`, 'success');
+    } else if (patch.is_favorite === true) {
+      this.notify(`Starred ${itemIds.length} paper(s)`, 'success');
+    }
+  }
+
   async deleteCollection(cid: string): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid) return;
