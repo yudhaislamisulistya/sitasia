@@ -802,3 +802,22 @@ async fn merge_all_duplicates_collapses_clusters_preserving_collections_and_note
         .expect("in col");
     assert_eq!(in_col.len(), 1);
 }
+
+#[tokio::test]
+async fn desktop_workspaces_serialize_type_for_personal_and_group_switchers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = DesktopDb::open(dir.path()).await.expect("open db");
+    let created = db
+        .create_workspace("NLP Lab", sitasia_core::models::WorkspaceType::Group)
+        .await
+        .expect("create group workspace");
+    let created_json = serde_json::to_value(&created).expect("serialize group");
+    assert_eq!(created_json["type"], "group");
+
+    let list = db.list_workspaces().await.expect("list workspaces");
+    let list_json = serde_json::to_value(&list).expect("serialize list");
+    let arr = list_json.as_array().expect("array");
+    assert_eq!(arr.len(), 2);
+    assert!(arr.iter().any(|w| w["type"] == "personal"));
+    assert!(arr.iter().any(|w| w["type"] == "group" && w["name"] == "NLP Lab"));
+}

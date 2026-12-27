@@ -37,6 +37,7 @@ pub struct Workspace {
     pub id: Uuid,
     pub name: String,
     pub slug: String,
+    #[serde(rename = "type", alias = "workspace_type")]
     pub workspace_type: WorkspaceType,
     pub owner_id: Uuid,
     pub created_at: DateTime<Utc>,

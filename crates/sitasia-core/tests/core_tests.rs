@@ -2293,3 +2293,32 @@ fn latex_citation_styles_and_tex_export() {
     assert!(item_res.bibliography[0].contains("\\bibitem{vaswani2017}"));
     assert!(!export_latex(&[]).is_empty());
 }
+
+#[test]
+fn workspace_serializes_type_field_and_accepts_legacy_alias() {
+    use sitasia_core::models::{Workspace, WorkspaceType};
+
+    let ws = Workspace {
+        id: Uuid::now_v7(),
+        name: "AI Lab".to_string(),
+        slug: "ai-lab".to_string(),
+        workspace_type: WorkspaceType::Group,
+        owner_id: Uuid::now_v7(),
+        created_at: chrono::Utc::now(),
+    };
+    let val = serde_json::to_value(&ws).expect("serialize workspace");
+    assert_eq!(val["type"], "group");
+    assert!(val.get("workspace_type").is_none());
+
+    let parsed_new: Workspace = serde_json::from_value(val.clone()).expect("parse type field");
+    assert_eq!(parsed_new.workspace_type, WorkspaceType::Group);
+
+    let mut legacy = val;
+    if let Some(obj) = legacy.as_object_mut() {
+        obj.remove("type");
+        obj.insert("workspace_type".to_string(), serde_json::json!("personal"));
+    }
+    let parsed_legacy: Workspace =
+        serde_json::from_value(legacy).expect("parse legacy workspace_type alias");
+    assert_eq!(parsed_legacy.workspace_type, WorkspaceType::Personal);
+}

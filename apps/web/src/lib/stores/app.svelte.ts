@@ -773,8 +773,16 @@ export class SitasiaStore {
     this.checkedIds = [];
   }
 
+  private normalizeWorkspace(raw: Workspace & { workspace_type?: WorkspaceType }): Workspace {
+    return {
+      ...raw,
+      type: raw.type ?? raw.workspace_type ?? 'personal'
+    };
+  }
+
   async loadWorkspaces(preferredId?: string): Promise<void> {
-    this.workspaces = await this.api.listWorkspaces();
+    const raw = (await this.api.listWorkspaces()) as (Workspace & { workspace_type?: WorkspaceType })[];
+    this.workspaces = raw.map((w) => this.normalizeWorkspace(w));
     if (this.workspaces.length === 0) return;
     const nextId =
       preferredId && this.workspaces.some((w) => w.id === preferredId)
@@ -789,8 +797,11 @@ export class SitasiaStore {
   }
 
   async createWorkspace(name: string): Promise<void> {
-    const ws = await this.api.createWorkspace(name, 'group');
-    this.workspaces = [...this.workspaces, ws];
+    const raw = (await this.api.createWorkspace(name, 'group')) as Workspace & {
+      workspace_type?: WorkspaceType;
+    };
+    const ws = this.normalizeWorkspace({ ...raw, type: raw.type ?? raw.workspace_type ?? 'group' });
+    this.workspaces = [...this.workspaces.filter((w) => w.id !== ws.id), ws];
     await this.selectWorkspace(ws.id);
     this.notify(`Created group "${ws.name}"`, 'success');
   }

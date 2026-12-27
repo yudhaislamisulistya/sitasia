@@ -432,6 +432,21 @@
         <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No groups yet. Create one to share papers with collaborators.</p>
       {:else}
         <div class="space-y-0.5">
+          {#each app.personalWorkspaces as ws (ws.id)}
+            <button
+              type="button"
+              class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[13px] transition-colors {app.activeWorkspaceId === ws.id
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+              onclick={() => app.selectWorkspace(ws.id)}
+            >
+              <span class="flex min-w-0 items-center gap-2">
+                <BookMarked class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span class="truncate">{ws.name}</span>
+              </span>
+              <span class="shrink-0 text-[10px] text-[var(--text-muted)]">personal</span>
+            </button>
+          {/each}
           {#each app.groupWorkspaces as group (group.id)}
             <div
               class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.activeWorkspaceId === group.id
@@ -446,7 +461,11 @@
                 <Users class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span class="truncate">{group.name}</span>
               </button>
-              {#if !app.isTauri}
+              {#if app.activeWorkspaceId === group.id}
+                <span class="shrink-0 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--accent-text)]">
+                  Active
+                </span>
+              {:else if !app.isTauri}
                 <button
                   type="button"
                   aria-label={`Manage members of ${group.name}`}
