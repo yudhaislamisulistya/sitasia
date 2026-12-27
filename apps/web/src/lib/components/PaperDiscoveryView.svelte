@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import {
     Check,
+    ChevronLeft,
+    ChevronRight,
     Compass,
     Database,
     ExternalLink,
@@ -55,6 +57,12 @@
   let cacheEntries = $state<CachedPaperSearchEntry[]>([]);
   let cacheStats = $state<{ count: number; bytes: number }>({ count: 0, bytes: 0 });
 
+  let page = $state(1);
+  let perPage = $state(10);
+  let totalEstimate = $state<number | null>(null);
+  let hasMore = $state(false);
+  let resultsScrollEl = $state<HTMLDivElement | null>(null);
+
   function refreshCacheMeta() {
     cacheEntries = listCachedPaperSearchQueries().slice(0, 8);
     cacheStats = getPaperSearchCacheStats();
@@ -90,6 +98,36 @@
     return list;
   });
 
+  const rangeStart = $derived(sortedResults.length === 0 ? 0 : (page - 1) * perPage + 1);
+  const rangeEnd = $derived(sortedResults.length === 0 ? 0 : (page - 1) * perPage + sortedResults.length);
+
+  const totalPagesEstimate = $derived.by(() => {
+    if (totalEstimate != null && totalEstimate > 0) {
+      return Math.max(page, Math.ceil(totalEstimate / perPage));
+    }
+    return hasMore ? page + 1 : page;
+  });
+
+  const pageNumbers = $derived.by(() => {
+    const endCap = totalEstimate != null ? Math.min(totalPagesEstimate, Math.max(page + 2, 5)) : hasMore ? page + 1 : page;
+    const start = Math.max(1, Math.min(page - 2, endCap - 4));
+    const end = Math.min(endCap, start + 4);
+    const out: number[] = [];
+    for (let p = start; p <= end; p += 1) out.push(p);
+    return out;
+  });
+
+  const hasCachedNextPage = $derived.by(() => {
+    if (!lastQuery) return false;
+    const nextKey = buildQueryPayload(false, page + 1);
+    return cacheEntries.some(
+      (e) =>
+        e.query.toLowerCase() === nextKey.query.toLowerCase() &&
+        (e.page ?? 1) === page + 1 &&
+        (e.limit ?? 10) === perPage
+    );
+  });
+
   function toggleSource(id: string) {
     if (selectedSources.includes(id)) {
       if (selectedSources.length === 1) return;
@@ -99,34 +137,40 @@
     }
   }
 
-  function buildQueryPayload(refresh = false): PaperSearchQuery {
+  function buildQueryPayload(refresh = false, targetPage = page): PaperSearchQuery {
     return {
       query: query.trim(),
       sources: selectedSources,
       year_from: yearFrom.trim() ? Number.parseInt(yearFrom, 10) : null,
       year_to: yearTo.trim() ? Number.parseInt(yearTo, 10) : null,
       oa_only: oaOnly,
-      limit: 25,
+      page: Math.max(1, targetPage),
+      limit: perPage,
       refresh,
       s2_api_key: app.semanticScholarApiKey || undefined
     };
   }
 
-  async function runSearch(refresh = false) {
+  async function runSearch(refresh = false, targetPage = 1) {
     const trimmed = query.trim();
     if (!trimmed) return;
+    const safePage = Math.max(1, targetPage);
 
-    const payload = buildQueryPayload(refresh);
+    const payload = buildQueryPayload(refresh, safePage);
     if (!refresh) {
       const cached = getCachedPaperSearch(payload);
       if (cached) {
         results = cached.response.results;
         warnings = cached.response.warnings;
         lastQuery = cached.query;
+        page = cached.page ?? cached.response.page ?? safePage;
+        totalEstimate = cached.response.total_estimate ?? null;
+        hasMore = Boolean(cached.response.has_more ?? cached.response.results.length >= perPage);
         servedFromCache = true;
         cachedSavedAt = cached.saved_at;
         refreshCacheMeta();
-        if (!isOnline) return;
+        resultsScrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
       }
     }
 
@@ -142,10 +186,14 @@
       results = resp.results;
       warnings = resp.warnings;
       lastQuery = resp.query;
+      page = resp.page ?? safePage;
+      totalEstimate = resp.total_estimate ?? null;
+      hasMore = Boolean(resp.has_more ?? resp.results.length >= perPage);
       servedFromCache = resp.cached;
       cachedSavedAt = Date.now();
       setCachedPaperSearch(payload, resp);
       refreshCacheMeta();
+      resultsScrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Paper search failed', 'error');
     } finally {
@@ -159,11 +207,16 @@
     yearFrom = entry.year_from != null ? String(entry.year_from) : '';
     yearTo = entry.year_to != null ? String(entry.year_to) : '';
     oaOnly = Boolean(entry.oa_only);
+    page = entry.page ?? entry.response.page ?? 1;
+    perPage = entry.limit ?? entry.response.per_page ?? 10;
+    totalEstimate = entry.response.total_estimate ?? null;
+    hasMore = Boolean(entry.response.has_more ?? entry.response.results.length >= perPage);
     results = entry.response.results;
     warnings = entry.response.warnings;
     lastQuery = entry.query;
     servedFromCache = true;
     cachedSavedAt = entry.saved_at;
+    resultsScrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function addToLibrary(paper: PaperSearchResult) {
@@ -315,8 +368,8 @@
         <button
           type="button"
           disabled={searching || !isOnline}
-          onclick={() => void runSearch(true)}
-          title="Bypass local PC cache and fetch fresh results"
+          onclick={() => void runSearch(true, page)}
+          title="Bypass local PC cache and fetch fresh results for this page"
           class="box-border inline-flex h-[34px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
         >
           <RefreshCw class="h-3.5 w-3.5 {searching ? 'animate-spin' : ''}" />
@@ -382,6 +435,26 @@
           class="w-[120px]"
           onchange={(v) => (sortMode = v as 'relevance' | 'citations' | 'newest')}
         />
+
+        <SearchableSelect
+          ariaLabel="Results per page"
+          size="sm"
+          value={String(perPage)}
+          options={[
+            { value: '10', label: '10 / page' },
+            { value: '15', label: '15 / page' },
+            { value: '20', label: '20 / page' }
+          ]}
+          searchPlaceholder="Per page…"
+          class="w-[108px]"
+          onchange={(v) => {
+            const nextSize = Number.parseInt(v, 10) || 10;
+            if (nextSize === perPage) return;
+            perPage = nextSize;
+            page = 1;
+            if (lastQuery) void runSearch(false, 1);
+          }}
+        />
       </div>
     </div>
 
@@ -394,7 +467,7 @@
             onclick={() => void replayCachedEntry(entry)}
             class="rounded-full border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
           >
-            {entry.query} ({entry.response.results.length})
+            {entry.query}{(entry.page ?? 1) > 1 ? ` · p.${entry.page}` : ''} ({entry.response.results.length})
           </button>
         {/each}
       </div>
@@ -402,7 +475,7 @@
   </div>
 
   <!-- Results Body -->
-  <div class="min-h-0 flex-1 overflow-y-auto p-4">
+  <div bind:this={resultsScrollEl} class="min-h-0 flex-1 overflow-y-auto p-4">
     {#if warnings.length > 0}
       <div class="mb-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
         {warnings.join(' · ')}
@@ -410,17 +483,49 @@
     {/if}
 
     {#if lastQuery && servedFromCache && cachedSavedAt}
-      <div class="mb-3 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-        <Database class="h-3 w-3 text-[var(--accent)]" />
-        <span>Loaded from local PC cache ({formatCacheTime(cachedSavedAt)}) — {sortedResults.length} results for <strong>"{lastQuery}"</strong></span>
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+        <span class="flex items-center gap-1.5">
+          <Database class="h-3 w-3 text-[var(--accent)]" />
+          <span>
+            Loaded from local PC cache ({formatCacheTime(cachedSavedAt)}) — Showing {rangeStart}–{rangeEnd} for <strong>"{lastQuery}"</strong>
+            {#if totalEstimate != null}
+              <span class="tabular-nums"> · ~{totalEstimate.toLocaleString()} matched</span>
+            {/if}
+          </span>
+        </span>
+        <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums font-medium text-[var(--text-secondary)]">
+          Page {page}
+        </span>
       </div>
-    {:else if lastQuery}
-      <div class="mb-3 text-[11px] text-[var(--text-muted)]">
-        {sortedResults.length} live result{sortedResults.length === 1 ? '' : 's'} for <strong>"{lastQuery}"</strong> (saved to local PC cache)
+    {:else if lastQuery && !searching}
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+        <span>
+          Showing {rangeStart}–{rangeEnd} live result{sortedResults.length === 1 ? '' : 's'} for <strong>"{lastQuery}"</strong> (saved to local PC cache)
+          {#if totalEstimate != null}
+            <span class="tabular-nums"> · ~{totalEstimate.toLocaleString()} matched</span>
+          {/if}
+        </span>
+        <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 tabular-nums font-medium text-[var(--text-secondary)]">
+          Page {page}
+        </span>
       </div>
     {/if}
 
-    {#if sortedResults.length === 0 && !searching}
+    {#if searching}
+      <div class="space-y-2.5" role="status" aria-label="Loading search results">
+        {#each [0, 1, 2, 3, 4] as idx (idx)}
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3.5 space-y-2">
+            <div class="sitasia-shimmer h-4 w-3/4 rounded"></div>
+            <div class="sitasia-shimmer h-3 w-1/2 rounded"></div>
+            <div class="flex gap-2 pt-1">
+              <div class="sitasia-shimmer h-4 w-16 rounded"></div>
+              <div class="sitasia-shimmer h-4 w-20 rounded"></div>
+              <div class="sitasia-shimmer h-4 w-24 rounded"></div>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else if sortedResults.length === 0}
       <div class="flex h-56 flex-col items-center justify-center text-center">
         <Compass class="mb-2.5 h-8 w-8 text-[var(--text-muted)]" />
         <p class="text-sm font-medium text-[var(--text-secondary)]">
@@ -522,6 +627,58 @@
           </article>
         {/each}
       </div>
+
+      {#if lastQuery && (page > 1 || hasMore || totalEstimate != null)}
+        <nav
+          aria-label="Paper discovery pagination"
+          class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
+        >
+          <span class="tabular-nums text-[11px] text-[var(--text-muted)]">
+            Showing {rangeStart}–{rangeEnd} · Page {page}
+            {#if totalEstimate != null}
+              of ~{totalPagesEstimate.toLocaleString()} (~{totalEstimate.toLocaleString()} matched)
+            {/if}
+          </span>
+
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={searching || page <= 1}
+              onclick={() => void runSearch(false, page - 1)}
+              class="inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <ChevronLeft class="h-3.5 w-3.5" />
+              Previous
+            </button>
+
+            {#each pageNumbers as p (p)}
+              <button
+                type="button"
+                disabled={searching || (p !== page && !isOnline && !cacheEntries.some((e) => e.query.toLowerCase() === lastQuery.toLowerCase() && (e.page ?? 1) === p))}
+                aria-current={p === page ? 'page' : undefined}
+                onclick={() => {
+                  if (p !== page) void runSearch(false, p);
+                }}
+                class="inline-flex h-[30px] min-w-[30px] items-center justify-center rounded-md border px-2 tabular-nums text-[11px] font-medium transition-colors {p === page
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--border)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'} disabled:opacity-45"
+              >
+                {p}
+              </button>
+            {/each}
+
+            <button
+              type="button"
+              disabled={searching || !hasMore || (!isOnline && !hasCachedNextPage)}
+              onclick={() => void runSearch(false, page + 1)}
+              class="inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              Next
+              <ChevronRight class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </nav>
+      {/if}
     {/if}
   </div>
 </section>

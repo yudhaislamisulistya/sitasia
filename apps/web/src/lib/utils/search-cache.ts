@@ -11,6 +11,8 @@ export interface CachedPaperSearchEntry {
   year_from?: number | null;
   year_to?: number | null;
   oa_only?: boolean;
+  page?: number;
+  limit?: number;
   saved_at: number;
   response: PaperSearchResponse;
 }
@@ -23,7 +25,8 @@ export function buildPaperSearchCacheKey(input: PaperSearchQuery): string {
     input.year_from ?? '',
     input.year_to ?? '',
     input.oa_only ? 'oa' : 'any',
-    input.limit ?? 20
+    input.limit ?? 10,
+    `p${input.page ?? 1}`
   ].join('|');
 }
 
@@ -78,6 +81,8 @@ export function setCachedPaperSearch(input: PaperSearchQuery, response: PaperSea
     year_from: input.year_from ?? null,
     year_to: input.year_to ?? null,
     oa_only: Boolean(input.oa_only),
+    page: input.page ?? 1,
+    limit: input.limit ?? 10,
     saved_at: Date.now(),
     response: { ...response, cached: true }
   };

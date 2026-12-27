@@ -570,6 +570,7 @@ export interface PaperSearchQuery {
   year_from?: number | null;
   year_to?: number | null;
   oa_only?: boolean;
+  page?: number;
   limit?: number;
   refresh?: boolean;
   s2_api_key?: string;
@@ -598,6 +599,10 @@ export interface PaperSearchResponse {
   sources_queried: string[];
   warnings: string[];
   cached: boolean;
+  page?: number;
+  per_page?: number;
+  total_estimate?: number | null;
+  has_more?: boolean;
 }
 
 export interface AuthorProfileSummary {
