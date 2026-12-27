@@ -236,7 +236,7 @@ fn sinta_h3_re() -> &'static Regex {
 fn sinta_score_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?is)([0-9][0-9.,]*)\s*</div>\s*<div[^>]*class=[\"'][^\"']*stat-text[^\"']*[\"'][^>]*>\s*([^<]+?)\s*</div>")
+        Regex::new(r#"(?is)([0-9][0-9.,]*)\s*</div>\s*<div[^>]*class=["'][^"']*stat-text[^"']*["'][^>]*>\s*([^<]+?)\s*</div>"#)
             .expect("sinta score regex")
     })
 }
@@ -244,7 +244,7 @@ fn sinta_score_re() -> &'static Regex {
 fn sinta_affil_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?is)class=[\"'][^\"']*meta-profile[^\"']*[\"'][^>]*>.*?<a[^>]*>\s*([^<]+?)\s*</a>")
+        Regex::new(r#"(?is)class=["'][^"']*meta-profile[^"']*["'][^>]*>.*?<a[^>]*>\s*([^<]+?)\s*</a>"#)
             .expect("sinta affil regex")
     })
 }
