@@ -13,6 +13,7 @@
     Loader2,
     Plus,
     Quote,
+    RotateCcw,
     Search,
     SlidersHorizontal,
     Sparkles,
@@ -47,6 +48,7 @@
   let dragDepth = $state(0);
   let filtersOpen = $state(false);
   let bulkBusy = $state(false);
+  let emptyingTrash = $state(false);
   const isDragging = $derived(dragDepth > 0);
   const targetGroupOptions = $derived(
     app.workspaces
@@ -299,6 +301,33 @@
         <Quote class="h-3.5 w-3.5" />
         <span class="hidden sm:inline">Cite</span>
       </button>
+
+      {#if app.view === 'trash' && app.trashItems.length > 0}
+        <button
+          type="button"
+          disabled={emptyingTrash || bulkBusy}
+          class="flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-red-500/20 disabled:opacity-55"
+          onclick={async () => {
+            const count = app.trashItems.length;
+            if (!window.confirm(`Permanently delete all ${count} paper(s) in Trash? This cannot be undone.`)) {
+              return;
+            }
+            emptyingTrash = true;
+            try {
+              await app.emptyTrash();
+            } finally {
+              emptyingTrash = false;
+            }
+          }}
+        >
+          {#if emptyingTrash}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {:else}
+            <Trash2 class="h-3.5 w-3.5" />
+          {/if}
+          <span>Empty Trash</span>
+        </button>
+      {/if}
     </div>
   </div>
 
@@ -572,111 +601,154 @@
         {app.checkedIds.length} selected
       </span>
 
-      <div class="flex flex-wrap items-center gap-1.5">
-        <SearchableSelect
-          ariaLabel="Add selected papers to collection"
-          size="sm"
-          value=""
-          disabled={bulkBusy || app.collections.length === 0}
-          placeholder={app.collections.length === 0 ? 'No collections' : 'Add to collection…'}
-          options={app.collections.map((c) => ({ value: c.id, label: c.name }))}
-          searchPlaceholder="Search collection…"
-          class="w-[152px]"
-          onchange={async (cid) => {
-            if (!cid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToCollection([...app.checkedIds], cid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
+      {#if app.view !== 'trash'}
+        <div class="flex flex-wrap items-center gap-1.5">
+          <SearchableSelect
+            ariaLabel="Add selected papers to collection"
+            size="sm"
+            value=""
+            disabled={bulkBusy || app.collections.length === 0}
+            placeholder={app.collections.length === 0 ? 'No collections' : 'Add to collection…'}
+            options={app.collections.map((c) => ({ value: c.id, label: c.name }))}
+            searchPlaceholder="Search collection…"
+            class="w-[152px]"
+            onchange={async (cid) => {
+              if (!cid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToCollection([...app.checkedIds], cid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
 
-        <SearchableSelect
-          ariaLabel="Add selected papers to group"
-          size="sm"
-          value=""
-          disabled={bulkBusy || targetGroupOptions.length === 0}
-          placeholder={targetGroupOptions.length === 0 ? 'No groups yet' : 'Add to group…'}
-          options={targetGroupOptions}
-          searchPlaceholder="Search group…"
-          class="w-[144px]"
-          onchange={async (gid) => {
-            if (!gid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToGroup([...app.checkedIds], gid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
+          <SearchableSelect
+            ariaLabel="Add selected papers to group"
+            size="sm"
+            value=""
+            disabled={bulkBusy || targetGroupOptions.length === 0}
+            placeholder={targetGroupOptions.length === 0 ? 'No groups yet' : 'Add to group…'}
+            options={targetGroupOptions}
+            searchPlaceholder="Search group…"
+            class="w-[144px]"
+            onchange={async (gid) => {
+              if (!gid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToGroup([...app.checkedIds], gid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
 
-        <SearchableSelect
-          ariaLabel="Add tags to selected papers"
-          size="sm"
-          value=""
-          disabled={bulkBusy || app.tags.length === 0}
-          placeholder={app.tags.length === 0 ? 'No tags' : 'Add to tags…'}
-          options={app.tags.map((t) => ({ value: t.id, label: t.name, color: t.color_hex }))}
-          searchPlaceholder="Search tag…"
-          class="w-[132px]"
-          onchange={async (tid) => {
-            if (!tid) return;
-            bulkBusy = true;
-            try {
-              await app.bulkAddToTag([...app.checkedIds], tid);
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-        />
-      </div>
+          <SearchableSelect
+            ariaLabel="Add tags to selected papers"
+            size="sm"
+            value=""
+            disabled={bulkBusy || app.tags.length === 0}
+            placeholder={app.tags.length === 0 ? 'No tags' : 'Add to tags…'}
+            options={app.tags.map((t) => ({ value: t.id, label: t.name, color: t.color_hex }))}
+            searchPlaceholder="Search tag…"
+            class="w-[132px]"
+            onchange={async (tid) => {
+              if (!tid) return;
+              bulkBusy = true;
+              try {
+                await app.bulkAddToTag([...app.checkedIds], tid);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+          />
+        </div>
+      {/if}
 
       <div class="ml-auto flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={() => (app.citationModalOpen = true)}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Quote class="h-3 w-3" />
-          Cite
-        </button>
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={async () => {
-            bulkBusy = true;
-            try {
-              await app.bulkUpdateItems([...app.checkedIds], { is_read: true });
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Check class="h-3 w-3" />
-          Mark read
-        </button>
-        <button
-          type="button"
-          disabled={bulkBusy}
-          onclick={async () => {
-            bulkBusy = true;
-            try {
-              await app.bulkUpdateItems([...app.checkedIds], { is_favorite: true });
-            } finally {
-              bulkBusy = false;
-            }
-          }}
-          class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-        >
-          <Star class="h-3 w-3" />
-          Star
-        </button>
-        {#if app.view !== 'trash'}
+        {#if app.view === 'trash'}
+          <button
+            type="button"
+            disabled={bulkBusy || emptyingTrash}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_trashed: false });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <RotateCcw class="h-3 w-3" />
+            Restore
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy || emptyingTrash}
+            onclick={async () => {
+              const count = app.checkedIds.length;
+              if (!window.confirm(`Permanently delete ${count} selected paper(s)? This cannot be undone.`)) {
+                return;
+              }
+              bulkBusy = true;
+              try {
+                await app.bulkDeletePermanently([...app.checkedIds]);
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-red-500/45 bg-red-500/10 px-2 font-medium text-[var(--danger)] hover:bg-red-500/20 disabled:opacity-50"
+          >
+            {#if bulkBusy}
+              <Loader2 class="h-3 w-3 animate-spin" />
+            {:else}
+              <Trash2 class="h-3 w-3" />
+            {/if}
+            Delete forever
+          </button>
+        {:else}
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={() => (app.citationModalOpen = true)}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Quote class="h-3 w-3" />
+            Cite
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_read: true });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Check class="h-3 w-3" />
+            Mark read
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            onclick={async () => {
+              bulkBusy = true;
+              try {
+                await app.bulkUpdateItems([...app.checkedIds], { is_favorite: true });
+              } finally {
+                bulkBusy = false;
+              }
+            }}
+            class="box-border inline-flex h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            <Star class="h-3 w-3" />
+            Star
+          </button>
           <button
             type="button"
             disabled={bulkBusy}

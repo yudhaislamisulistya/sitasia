@@ -1584,14 +1584,57 @@ export class SitasiaStore {
         // continue updating remaining selected items
       }
     }
-    if (patch.is_trashed) {
+    if (patch.is_trashed === true) {
       this.clearChecked();
       this.notify(`Moved ${itemIds.length} paper(s) to trash`, 'info');
+    } else if (patch.is_trashed === false) {
+      this.clearChecked();
+      this.notify(`Restored ${itemIds.length} paper(s) from trash`, 'success');
     } else if (patch.is_read === true) {
       this.notify(`Marked ${itemIds.length} paper(s) as read`, 'success');
     } else if (patch.is_favorite === true) {
       this.notify(`Starred ${itemIds.length} paper(s)`, 'success');
     }
+  }
+
+  async bulkDeletePermanently(itemIds: string[]): Promise<{ deleted: number; failed: number }> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || itemIds.length === 0) return { deleted: 0, failed: 0 };
+    let deleted = 0;
+    let failed = 0;
+    const deletedSet = new Set<string>();
+    for (const id of itemIds) {
+      try {
+        await this.api.deleteItem(wid, id);
+        deletedSet.add(id);
+        deleted += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    if (deletedSet.size > 0) {
+      this.items = this.items.filter((i) => !deletedSet.has(i.id));
+      this.trashItems = this.trashItems.filter((i) => !deletedSet.has(i.id));
+      this.checkedIds = this.checkedIds.filter((id) => !deletedSet.has(id));
+      this.selectedIds = this.selectedIds.filter((id) => !deletedSet.has(id));
+      if (this.selectedItemId && deletedSet.has(this.selectedItemId)) {
+        this.selectedItemId = null;
+        this.selectedAttachments = [];
+        this.selectedNotes = [];
+      }
+    }
+    if (failed > 0) {
+      this.notify(`Deleted ${deleted} paper(s) forever (${failed} failed)`, 'error');
+    } else if (deleted > 0) {
+      this.notify(`Deleted ${deleted} paper(s) forever`, 'info');
+    }
+    return { deleted, failed };
+  }
+
+  async emptyTrash(): Promise<{ deleted: number; failed: number }> {
+    const ids = this.trashItems.map((i) => i.id);
+    if (ids.length === 0) return { deleted: 0, failed: 0 };
+    return this.bulkDeletePermanently(ids);
   }
 
   async deleteCollection(cid: string): Promise<void> {
