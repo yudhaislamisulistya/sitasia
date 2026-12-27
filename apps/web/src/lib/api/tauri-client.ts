@@ -24,6 +24,7 @@ import type {
   Item,
   ItemDraft,
   ListItemsParams,
+  MergeAllResult,
   Note,
   PaperSearchQuery,
   PaperSearchResponse,
@@ -168,6 +169,13 @@ export class TauriApiClient implements SitasiaApiClient {
       workspace_id: wid,
       primary_id: primaryId,
       duplicate_id: duplicateId
+    });
+  }
+
+  mergeAllDuplicates(wid: string, threshold = 0.88): Promise<MergeAllResult> {
+    return tauriInvoke<MergeAllResult>('merge_all_duplicates', {
+      workspace_id: wid,
+      threshold
     });
   }
 

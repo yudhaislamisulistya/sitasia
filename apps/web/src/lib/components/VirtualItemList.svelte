@@ -13,6 +13,7 @@
     Loader2,
     Plus,
     Quote,
+    RefreshCw,
     RotateCcw,
     Search,
     SlidersHorizontal,
@@ -132,6 +133,24 @@
         return app.t('list.allPapers');
     }
   });
+
+  let confirmMergeAll = $state(false);
+  let rescanningDuplicates = $state(false);
+
+  async function handleRescanDuplicates() {
+    if (!app.activeWorkspaceId || rescanningDuplicates) return;
+    rescanningDuplicates = true;
+    try {
+      app.duplicateCandidates = await app.api.findDuplicates(app.activeWorkspaceId);
+    } finally {
+      rescanningDuplicates = false;
+    }
+  }
+
+  async function handleConfirmMergeAll() {
+    confirmMergeAll = false;
+    await app.mergeAllDuplicates();
+  }
 
   const duplicateRows = $derived(
     app.duplicateCandidates
@@ -791,6 +810,64 @@
           </p>
         </div>
       {:else}
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+          <div class="text-xs text-[var(--text-secondary)]">
+            <strong class="text-[var(--text-primary)]">{app.duplicateCandidates.length}</strong> duplicate pair{app.duplicateCandidates.length === 1 ? '' : 's'} detected. Merging keeps the richest metadata, collections, tags, notes, and PDFs.
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={rescanningDuplicates || app.mergingAllDuplicates}
+              onclick={() => void handleRescanDuplicates()}
+              class="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              {#if rescanningDuplicates}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+              {:else}
+                <RefreshCw class="h-3.5 w-3.5" />
+              {/if}
+              Rescan
+            </button>
+            {#if confirmMergeAll}
+              <button
+                type="button"
+                onclick={() => (confirmMergeAll = false)}
+                class="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={app.mergingAllDuplicates}
+                onclick={() => void handleConfirmMergeAll()}
+                class="inline-flex items-center gap-1.5 rounded-md bg-[var(--danger)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
+              >
+                {#if app.mergingAllDuplicates}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  Merging…
+                {:else}
+                  <GitMerge class="h-3.5 w-3.5" />
+                  Confirm merge all
+                {/if}
+              </button>
+            {:else}
+              <button
+                type="button"
+                disabled={app.mergingAllDuplicates}
+                onclick={() => (confirmMergeAll = true)}
+                class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              >
+                {#if app.mergingAllDuplicates}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  Merging…
+                {:else}
+                  <GitMerge class="h-3.5 w-3.5" />
+                  Merge All ({app.duplicateCandidates.length})
+                {/if}
+              </button>
+            {/if}
+          </div>
+        </div>
         <div class="space-y-3">
           {#each duplicateRows as { dup, primary, duplicate } (`${dup.primary_id}-${dup.duplicate_id}`)}
               <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-3.5">

@@ -715,3 +715,90 @@ async fn bulk_import_200_bibtex_items_runs_in_single_transaction_and_indexes_fts
         .expect("search fts5");
     assert_eq!(hits.hits.len(), 1);
 }
+
+#[tokio::test]
+async fn merge_all_duplicates_collapses_clusters_preserving_collections_and_notes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = DesktopDb::open(dir.path()).await.expect("open db");
+    let wid = db.list_workspaces().await.expect("workspaces")[0].id;
+    let col = db
+        .create_collection(
+            wid,
+            sitasia_desktop_lib::db::CreateCollectionInput {
+                name: "Kept Collection".to_string(),
+                parent_id: None,
+                icon: None,
+            },
+        )
+        .await
+        .expect("col");
+
+    let a = db
+        .create_item(
+            wid,
+            ItemDraft {
+                item_type: ItemType::ArticleJournal,
+                title: "Duplicate Cluster Paper".to_string(),
+                authors: vec![Author::person("Doe", Some("Jane".to_string()))],
+                year: Some(2024),
+                doi: Some("10.5555/dup-cluster".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("item a");
+    let b = db
+        .create_item(
+            wid,
+            ItemDraft {
+                item_type: ItemType::ArticleJournal,
+                title: "Duplicate Cluster Paper".to_string(),
+                authors: vec![Author::person("Doe", Some("Jane".to_string()))],
+                year: Some(2024),
+                doi: Some("10.5555/dup-cluster".to_string()),
+                abstract_text: Some("Complete abstract preserved on merge.".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("item b");
+
+    db.add_item_to_collection(wid, col.id, a.id).await.expect("tag col");
+    db.create_note(
+        wid,
+        CreateNoteInput {
+            item_id: Some(a.id),
+            title: "Kept Note".to_string(),
+            content_md: "Must survive batch merge".to_string(),
+        },
+    )
+    .await
+    .expect("note");
+
+    let res = db.merge_all_duplicates(wid, 0.88).await.expect("merge all");
+    assert_eq!(res.merged_groups, 1);
+    assert_eq!(res.removed_count, 1);
+    assert_eq!(res.remaining_duplicates, 0);
+
+    let remaining = db.list_items(wid, Default::default()).await.expect("list");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, b.id);
+    assert_eq!(
+        remaining[0].abstract_text.as_deref(),
+        Some("Complete abstract preserved on merge.")
+    );
+    let notes = db.list_notes(wid, Some(b.id)).await.expect("notes");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].title, "Kept Note");
+    let in_col = db
+        .list_items(
+            wid,
+            sitasia_desktop_lib::db::ListItemsParams {
+                collection_id: Some(col.id),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("in col");
+    assert_eq!(in_col.len(), 1);
+}

@@ -166,6 +166,12 @@ export interface DuplicateCandidate {
   reason: DuplicateReason;
 }
 
+export interface MergeAllResult {
+  merged_groups: number;
+  removed_count: number;
+  remaining_duplicates: number;
+}
+
 export interface Collection {
   id: string;
   workspace_id: string;

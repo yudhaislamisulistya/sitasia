@@ -208,6 +208,7 @@ export class SitasiaStore {
   items = $state<Item[]>([]);
   trashItems = $state<Item[]>([]);
   duplicateCandidates = $state<DuplicateCandidate[]>([]);
+  mergingAllDuplicates = $state(false);
   citationStyles = $state<CitationStyle[]>([
     { id: 'apa', name: 'APA 7th Edition', custom: false },
     { id: 'ieee', name: 'IEEE', custom: false },
@@ -1713,6 +1714,30 @@ export class SitasiaStore {
       .map((i) => (i.id === primaryId ? merged : i));
     this.duplicateCandidates = await this.api.findDuplicates(wid);
     this.notify(`Merged into "${merged.title}"`, 'success');
+  }
+
+  async mergeAllDuplicates(threshold = 0.88): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || this.mergingAllDuplicates) return;
+    this.mergingAllDuplicates = true;
+    const startedAt = performance.now();
+    try {
+      const res = await this.api.mergeAllDuplicates(wid, threshold);
+      const tookSec = ((performance.now() - startedAt) / 1000).toFixed(2);
+      await this.refreshWorkspaceData();
+      if (res.removed_count === 0) {
+        this.notify('No duplicates needed merging', 'info');
+      } else {
+        this.notify(
+          `Merged ${res.merged_groups} group(s), removed ${res.removed_count} duplicate(s) in ${tookSec}s`,
+          'success'
+        );
+      }
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Merge all failed', 'error');
+    } finally {
+      this.mergingAllDuplicates = false;
+    }
   }
 
   async createCollection(name: string, parentId: string | null = null): Promise<void> {

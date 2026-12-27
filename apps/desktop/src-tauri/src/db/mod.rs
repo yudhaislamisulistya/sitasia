@@ -8,7 +8,10 @@ use sitasia_core::citation::{
     format_citation_clusters, format_citations, list_builtin_styles, CitationClusterEntry,
     CitationFormat, CitationMode, StyleSource,
 };
-use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
+use sitasia_core::dedup::{
+    find_duplicates, group_duplicate_clusters, merge_items, DedupConfig, DuplicateCandidate,
+    MergeAllResult,
+};
 use sitasia_core::models::{
     disambiguate_citation_key, generate_citation_key, normalize_doi, Annotation, AnnotationType,
     Attachment, Author, Collection, Item, ItemDraft, ItemType, Note, Tag, User, Workspace,
@@ -1368,6 +1371,150 @@ impl DesktopDb {
 
         self.maybe_auto_export_bib(wid).await;
         Ok(merged)
+    }
+
+    pub async fn merge_all_duplicates(
+        &self,
+        wid: Uuid,
+        threshold: f64,
+    ) -> DesktopResult<MergeAllResult> {
+        let clamped = threshold.clamp(0.5, 1.0);
+        let items = self
+            .list_items(
+                wid,
+                ListItemsParams {
+                    is_trashed: Some(false),
+                    limit: Some(10_000),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let candidates = find_duplicates(
+            &items,
+            &DedupConfig {
+                title_similarity_threshold: clamped,
+            },
+        );
+        let clusters = group_duplicate_clusters(&items, &candidates);
+        if clusters.is_empty() {
+            return Ok(MergeAllResult {
+                merged_groups: 0,
+                removed_count: 0,
+                remaining_duplicates: candidates.len(),
+            });
+        }
+
+        let item_map: std::collections::HashMap<Uuid, &Item> =
+            items.iter().map(|i| (i.id, i)).collect();
+        let now = Utc::now();
+        let now_str = now.to_rfc3339();
+        let wid_str = wid.to_string();
+
+        let mut tx = self.pool.begin().await?;
+        let mut removed_count = 0usize;
+        let mut removed_ids = std::collections::HashSet::new();
+
+        for (primary_id, dup_ids) in &clusters {
+            let Some(&orig_primary) = item_map.get(primary_id) else {
+                continue;
+            };
+            let mut merged = orig_primary.clone();
+            let primary_str = primary_id.to_string();
+            for dup_id in dup_ids {
+                if let Some(&dup_item) = item_map.get(dup_id) {
+                    merged = merge_items(&merged, dup_item);
+                    let dup_str = dup_id.to_string();
+
+                    sqlx::query("INSERT OR IGNORE INTO item_collections (item_id, collection_id, added_at) SELECT ?1, collection_id, added_at FROM item_collections WHERE item_id = ?2")
+                        .bind(&primary_str)
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query("DELETE FROM item_collections WHERE item_id = ?1")
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+
+                    sqlx::query("INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT ?1, tag_id FROM item_tags WHERE item_id = ?2")
+                        .bind(&primary_str)
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query("DELETE FROM item_tags WHERE item_id = ?1")
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+
+                    sqlx::query("UPDATE attachments SET item_id = ?1 WHERE item_id = ?2 AND workspace_id = ?3")
+                        .bind(&primary_str)
+                        .bind(&dup_str)
+                        .bind(&wid_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query("UPDATE notes SET item_id = ?1 WHERE item_id = ?2 AND workspace_id = ?3")
+                        .bind(&primary_str)
+                        .bind(&dup_str)
+                        .bind(&wid_str)
+                        .execute(&mut *tx)
+                        .await?;
+
+                    sqlx::query("UPDATE items SET deleted_at = ?1, updated_at = ?1, version = version + 1 WHERE id = ?2")
+                        .bind(&now_str)
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query("DELETE FROM items_fts WHERE item_id = ?1")
+                        .bind(&dup_str)
+                        .execute(&mut *tx)
+                        .await?;
+                    self.enqueue_outbox(
+                        &mut tx,
+                        wid,
+                        "item",
+                        *dup_id,
+                        "delete",
+                        dup_item.version,
+                        &serde_json::json!({ "id": dup_id, "deleted_at": now }),
+                    )
+                    .await?;
+                    removed_ids.insert(*dup_id);
+                    removed_count += 1;
+                }
+            }
+
+            self.upsert_item_row_tx(&mut tx, &merged).await?;
+            self.enqueue_outbox(
+                &mut tx,
+                wid,
+                "item",
+                *primary_id,
+                "upsert",
+                orig_primary.version,
+                &serde_json::to_value(&merged)?,
+            )
+            .await?;
+        }
+
+        tx.commit().await?;
+        self.maybe_auto_export_bib(wid).await;
+
+        let remaining_items: Vec<Item> = items
+            .into_iter()
+            .filter(|i| !removed_ids.contains(&i.id))
+            .collect();
+        let remaining_duplicates = find_duplicates(
+            &remaining_items,
+            &DedupConfig {
+                title_similarity_threshold: clamped,
+            },
+        )
+        .len();
+
+        Ok(MergeAllResult {
+            merged_groups: clusters.len(),
+            removed_count,
+            remaining_duplicates,
+        })
     }
 
     pub async fn find_item_by_doi(&self, wid: Uuid, doi: &str) -> DesktopResult<Option<Item>> {

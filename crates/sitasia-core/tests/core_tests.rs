@@ -2151,3 +2151,67 @@ fn citation_graph_builds_inter_node_edges_and_clusters() {
     assert!(graph.edges.iter().any(|e| e.kind == "shared_topic"));
     assert!(graph.nodes.iter().all(|n| n.degree >= 2));
 }
+
+#[test]
+fn dedup_blocking_handles_2000_items_fast_and_groups_transitive_clusters() {
+    use sitasia_core::dedup::group_duplicate_clusters;
+
+    let wid = Uuid::now_v7();
+    let mut items = Vec::with_capacity(2000);
+    for i in 0..1997 {
+        let draft = ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: format!("Unique Quantum System Study Number {i} Alpha{i}"),
+            authors: vec![Author::person(&format!("Author{i}"), Some("A".to_string()))],
+            year: Some(2000 + (i % 25)),
+            doi: Some(format!("10.9999/unique-{i}")),
+            ..Default::default()
+        };
+        items.push(draft.into_item(wid, None));
+    }
+    // Transitive duplicate cluster A (DOI), B (DOI + title), C (same fuzzy title + author, no DOI)
+    let a = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triage".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        doi: Some("10.1234/triage2024".to_string()),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let b = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triage".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        doi: Some("10.1234/triage2024".to_string()),
+        abstract_text: Some("Rich abstract retained as primary.".to_string()),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let c = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triag".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let expected_primary = b.id;
+    items.push(a);
+    items.push(b);
+    items.push(c);
+
+    let start = std::time::Instant::now();
+    let cands = find_duplicates(&items, &DedupConfig::default());
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_secs_f64() < 2.0,
+        "2000-item blocked dedup took too long: {elapsed:?}"
+    );
+
+    let clusters = group_duplicate_clusters(&items, &cands);
+    assert_eq!(clusters.len(), 1);
+    assert_eq!(clusters[0].0, expected_primary, "richest item B must be primary");
+    assert_eq!(clusters[0].1.len(), 2, "both A and C must merge into B");
+}

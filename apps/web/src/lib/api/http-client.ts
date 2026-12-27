@@ -26,6 +26,7 @@ import type {
   Item,
   ItemDraft,
   ListItemsParams,
+  MergeAllResult,
   Note,
   PaperSearchQuery,
   PaperSearchResponse,
@@ -309,6 +310,13 @@ export class HttpApiClient implements SitasiaApiClient {
     return this.requestJson<Item>(`/workspaces/${wid}/items/merge`, {
       method: 'POST',
       body: JSON.stringify({ primary_id: primaryId, duplicate_id: duplicateId })
+    });
+  }
+
+  mergeAllDuplicates(wid: string, threshold = 0.88): Promise<MergeAllResult> {
+    return this.requestJson<MergeAllResult>(`/workspaces/${wid}/items/duplicates/merge-all`, {
+      method: 'POST',
+      body: JSON.stringify({ threshold })
     });
   }
 

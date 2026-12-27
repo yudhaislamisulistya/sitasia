@@ -26,6 +26,7 @@ import type {
   Item,
   ItemDraft,
   ListItemsParams,
+  MergeAllResult,
   Note,
   PaperSearchQuery,
   PaperSearchResponse,
@@ -97,6 +98,7 @@ export interface SitasiaApiClient {
   exportItems(wid: string, format: ReferenceFormat, collectionId?: string): Promise<string>;
   findDuplicates(wid: string, threshold?: number): Promise<DuplicateCandidate[]>;
   mergeItems(wid: string, primaryId: string, duplicateId: string): Promise<Item>;
+  mergeAllDuplicates(wid: string, threshold?: number): Promise<MergeAllResult>;
 
   // Lookup
   lookupIdentifier(identifier: string): Promise<ItemDraft>;
