@@ -1560,3 +1560,168 @@ fn author_profile_openalex_orcid_and_sinta_parsers() {
     assert_eq!(sinta.sinta_score_overall.as_deref(), Some("412"));
     assert_eq!(sinta.sinta_score_3yr.as_deref(), Some("185"));
 }
+
+#[test]
+fn builtin_styles_catalog_and_multi_paper_document_clusters() {
+    use sitasia_core::citation::{format_citation_clusters, CitationClusterEntry};
+
+    let styles = list_builtin_styles();
+    assert!(
+        styles.len() >= 75,
+        "expected >= 75 built-in CSL styles, got {}",
+        styles.len()
+    );
+    let ids: Vec<&str> = styles.iter().map(|(id, _)| *id).collect();
+    for expected in [
+        "apa",
+        "ieee",
+        "vancouver",
+        "chicago",
+        "harvard",
+        "mla",
+        "indonesia-author-date",
+        "indonesia-ieee",
+        "association-for-computing-machinery",
+        "springer-lecture-notes-in-computer-science",
+        "nature",
+        "elsevier-harvard",
+        "american-medical-association",
+    ] {
+        assert!(ids.contains(&expected), "missing built-in style {expected}");
+    }
+
+    let papers = vec![
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "First Study".to_string(),
+            authors: vec![Author::person("Alpha", Some("A.".to_string()))],
+            year: Some(2021),
+            venue: Some("Journal One".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Second Study".to_string(),
+            authors: vec![Author::person("Beta", Some("B.".to_string()))],
+            year: Some(2022),
+            venue: Some("Journal Two".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Third Study".to_string(),
+            authors: vec![Author::person("Gamma", Some("C.".to_string()))],
+            year: Some(2023),
+            venue: Some("Journal Three".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: "Fourth Study".to_string(),
+            authors: vec![Author::person("Delta", Some("D.".to_string()))],
+            year: Some(2024),
+            venue: Some("Journal Four".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    let clusters = vec![
+        vec![CitationClusterEntry {
+            index: 0,
+            ..Default::default()
+        }],
+        vec![
+            CitationClusterEntry {
+                index: 1,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 2,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 3,
+                ..Default::default()
+            },
+        ],
+        vec![
+            CitationClusterEntry {
+                index: 0,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 2,
+                ..Default::default()
+            },
+        ],
+    ];
+
+    let ieee = format_citation_clusters(
+        &papers,
+        &clusters,
+        &StyleSource::BuiltIn("ieee".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("ieee cluster format");
+    assert_eq!(ieee.in_text.len(), 3);
+    assert_eq!(ieee.in_text[0], "[1]");
+    assert!(
+        ieee.in_text[1].contains('2') && ieee.in_text[1].contains('4'),
+        "expected multi-paper IEEE cluster [2]-[4], got {}",
+        ieee.in_text[1]
+    );
+    assert!(
+        !ieee.in_text[1].contains('1'),
+        "cluster 1 must not reuse [1], got {}",
+        ieee.in_text[1]
+    );
+    assert!(
+        ieee.in_text[2].contains('1') && ieee.in_text[2].contains('3'),
+        "expected reused IEEE numbers [1], [3], got {}",
+        ieee.in_text[2]
+    );
+    assert_eq!(ieee.bibliography.len(), 4);
+
+    let apa = format_citation_clusters(
+        &papers,
+        &clusters,
+        &StyleSource::BuiltIn("apa".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("apa cluster format");
+    assert_eq!(apa.in_text.len(), 3);
+    assert!(
+        apa.in_text[1].contains("Beta")
+            && apa.in_text[1].contains("Gamma")
+            && apa.in_text[1].contains("Delta")
+            && apa.in_text[1].contains("; "),
+        "expected combined APA citation, got {}",
+        apa.in_text[1]
+    );
+
+    let opts_res = format_citation_clusters(
+        &papers,
+        &[vec![CitationClusterEntry {
+            index: 0,
+            locator: Some("42".to_string()),
+            prefix: Some("see".to_string()),
+            suffix: Some("emphasis added".to_string()),
+            suppress_author: true,
+        }]],
+        &StyleSource::BuiltIn("apa".to_string()),
+        CitationFormat::Plain,
+        Some("id-ID"),
+    )
+    .expect("apa locator/affix/suppress/locale");
+    assert_eq!(opts_res.in_text.len(), 1);
+    assert!(
+        opts_res.in_text[0].contains("see ")
+            && opts_res.in_text[0].contains("42")
+            && opts_res.in_text[0].contains("emphasis added")
+            && !opts_res.in_text[0].contains("Alpha"),
+        "unexpected formatted citation with options: {}",
+        opts_res.in_text[0]
+    );
+}

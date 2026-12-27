@@ -2,14 +2,14 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 
 use hayagriva::archive::{locales as archived_locales, ArchivedStyle};
-use hayagriva::citationberg::{IndependentStyle, Locale, Style};
+use hayagriva::citationberg::{taxonomy::Locator, IndependentStyle, Locale, LocaleCode, Style};
 use hayagriva::types::{
     Date, EntryType as HayagrivaEntryType, FormatString, MaybeTyped, Numeric, PageRanges,
     Person, Publisher, QualifiedUrl,
 };
 use hayagriva::{
     BibliographyDriver, BibliographyRequest, BufWriteFormat, CitationItem, CitationRequest,
-    Entry,
+    CitePurpose, Entry, LocatorPayload, SpecificLocator,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,18 +50,58 @@ pub struct CitationResult {
     pub bibliography: Vec<String>,
 }
 
-/// Return the curated list of pre-bundled core citation styles `(alias, label)`.
+/// A single item reference inside an in-text citation cluster (supports
+/// multi-paper citations such as `(Smith, 2020; Lee, 2022)` or `[2]–[4]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CitationClusterEntry {
+    /// 0-based index into the `items` slice.
+    pub index: usize,
+    #[serde(default)]
+    pub locator: Option<String>,
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub suffix: Option<String>,
+    #[serde(default)]
+    pub suppress_author: bool,
+}
+
+/// Return the curated list of pre-bundled CSL 1.0.2 citation styles `(alias, label)`.
+///
+/// The 8 core/Indonesian styles appear first for quick discovery, followed by
+/// every remaining academic style embedded in `hayagriva`'s archive.
 pub fn list_builtin_styles() -> Vec<(&'static str, &'static str)> {
-    vec![
+    const PINNED_CANONICAL: &[&str] = &[
+        "american-psychological-association",
+        "ieee",
+        "vancouver",
+        "chicago-author-date",
+        "harvard-cite-them-right",
+        "mla",
+    ];
+
+    let mut styles = vec![
         ("apa", "APA 7th Edition"),
         ("ieee", "IEEE"),
         ("vancouver", "Vancouver (NLM)"),
-        ("chicago", "Chicago Author-Date (18th ed.)"),
+        ("chicago", "Chicago Author-Date (17th/18th ed.)"),
         ("harvard", "Harvard (Cite Them Right)"),
-        ("mla", "MLA"),
+        ("mla", "MLA 9th Edition"),
         ("indonesia-author-date", "Indonesia Author-Date (Skripsi/Tesis — dkk.)"),
         ("indonesia-ieee", "Indonesia Numerik (IEEE / Jurnal SINTA)"),
-    ]
+    ];
+
+    for archived in ArchivedStyle::all() {
+        let Some(&canonical) = archived.names().first() else {
+            continue;
+        };
+        if PINNED_CANONICAL.contains(&canonical) {
+            continue;
+        }
+        styles.push((canonical, archived.display_name()));
+    }
+
+    styles
 }
 
 fn cached_locales() -> &'static [Locale] {
@@ -92,6 +132,22 @@ fn resolve_builtin_style(name: &str) -> CoreResult<IndependentStyle> {
         "chicago" | "chicago-author-date" => "chicago-author-date",
         "harvard" | "harvard-cite-them-right" => "harvard-cite-them-right",
         "mla" | "mla9" | "mla-9" | "modern-language-association" => "mla",
+        "acm" => "association-for-computing-machinery",
+        "ama" => "american-medical-association",
+        "acs" => "american-chemical-society",
+        "asa" => "american-sociological-association",
+        "aip" => "american-institute-of-physics",
+        "aps" => "american-physics-society",
+        "springer-lncs" | "lncs" => "springer-lecture-notes-in-computer-science",
+        "elsevier" => "elsevier-harvard",
+        "mdpi" => "multidisciplinary-digital-publishing-institute",
+        "plos" => "public-library-of-science",
+        "turabian" => "turabian-author-date",
+        "iso690" => "iso-690-author-date",
+        "abnt" => "associacao-brasileira-de-normas-tecnicas",
+        "rsc" => "royal-society-of-chemistry",
+        "bmj" => "british-medical-journal",
+        "lancet" => "the-lancet",
         other => other,
     };
 
@@ -356,13 +412,90 @@ pub fn draft_to_hayagriva_entry(draft: &ItemDraft, fallback_key: &str) -> Entry 
     entry
 }
 
-/// Format citations (both in-text and bibliography) for `items` using `style_source`.
-pub fn format_citations(
+fn has_single_outer_pair(s: &str, open: char, close: char) -> bool {
+    if !s.starts_with(open) || !s.ends_with(close) {
+        return false;
+    }
+    let mut depth = 0i32;
+    let last_idx = s.len().saturating_sub(close.len_utf8());
+    for (idx, ch) in s.char_indices() {
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth -= 1;
+            if depth == 0 && idx < last_idx {
+                return false;
+            }
+        }
+    }
+    depth == 0
+}
+
+fn splice_cluster_affixes(raw: String, prefix: Option<&str>, suffix: Option<&str>) -> String {
+    let pref = prefix.map(str::trim).filter(|s| !s.is_empty());
+    let suff = suffix.map(str::trim).filter(|s| !s.is_empty());
+    if pref.is_none() && suff.is_none() {
+        return raw;
+    }
+
+    let pref_text = pref
+        .map(|p| {
+            if p.ends_with(char::is_whitespace) {
+                p.to_string()
+            } else {
+                format!("{p} ")
+            }
+        })
+        .unwrap_or_default();
+    let suff_text = suff
+        .map(|s| {
+            if s.starts_with(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '.' | ':')) {
+                s.to_string()
+            } else {
+                format!(", {s}")
+            }
+        })
+        .unwrap_or_default();
+
+    let trimmed = raw.trim();
+    if has_single_outer_pair(trimmed, '(', ')') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        return format!("({pref_text}{inner}{suff_text})");
+    }
+    if has_single_outer_pair(trimmed, '[', ']') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        return format!("[{pref_text}{inner}{suff_text}]");
+    }
+    format!("{pref_text}{trimmed}{suff_text}")
+}
+
+fn build_unique_entries(items: &[ItemDraft]) -> Vec<Entry> {
+    let mut entries = Vec::with_capacity(items.len());
+    for (idx, draft) in items.iter().enumerate() {
+        let mut entry = draft_to_hayagriva_entry(draft, &format!("ref-{idx}"));
+        if entries
+            .iter()
+            .any(|existing: &Entry| existing.key() == entry.key())
+        {
+            let mut renamed = draft.clone();
+            renamed.citation_key = Some(format!("{}-{idx}", entry.key()));
+            entry = draft_to_hayagriva_entry(&renamed, &format!("ref-{idx}"));
+        }
+        entries.push(entry);
+    }
+    entries
+}
+
+/// Format multi-paper document citation clusters (preserving document-wide
+/// numbering, disambiguation, locators, affixes, and locale override).
+pub fn format_citation_clusters(
     items: &[ItemDraft],
+    clusters: &[Vec<CitationClusterEntry>],
     style_source: &StyleSource,
     format: CitationFormat,
+    locale_override: Option<&str>,
 ) -> CoreResult<CitationResult> {
-    if items.is_empty() {
+    if items.is_empty() || clusters.is_empty() {
         return Ok(CitationResult {
             in_text: Vec::new(),
             bibliography: Vec::new(),
@@ -371,26 +504,58 @@ pub fn format_citations(
 
     let style = resolve_style(style_source)?;
     let locale_files = cached_locales();
+    let locale = locale_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| LocaleCode(s.to_string()));
 
-    // Ensure unique keys when formatting multiple entries.
-    let mut entries = Vec::with_capacity(items.len());
-    for (idx, draft) in items.iter().enumerate() {
-        let mut entry = draft_to_hayagriva_entry(draft, &format!("ref-{idx}"));
-        if entries.iter().any(|existing: &Entry| existing.key() == entry.key()) {
-            let mut renamed = draft.clone();
-            renamed.citation_key = Some(format!("{}-{idx}", entry.key()));
-            entry = draft_to_hayagriva_entry(&renamed, &format!("ref-{idx}"));
-        }
-        entries.push(entry);
-    }
-
+    let entries = build_unique_entries(items);
     let mut driver = BibliographyDriver::new();
-    for entry in &entries {
-        let cite_items = vec![CitationItem::with_entry(entry)];
-        driver.citation(CitationRequest::from_items(cite_items, &style, locale_files));
+    let mut active_clusters: Vec<&[CitationClusterEntry]> = Vec::with_capacity(clusters.len());
+
+    for cluster in clusters {
+        let cite_items: Vec<CitationItem<'_, Entry>> = cluster
+            .iter()
+            .filter_map(|entry_cfg| {
+                let entry = entries.get(entry_cfg.index)?;
+                let locator = entry_cfg
+                    .locator
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|loc| SpecificLocator(Locator::Page, LocatorPayload::Str(loc)));
+                let purpose = if entry_cfg.suppress_author {
+                    Some(CitePurpose::Year)
+                } else {
+                    None
+                };
+                Some(CitationItem::new(
+                    entry,
+                    locator,
+                    locale.clone(),
+                    false,
+                    purpose,
+                ))
+            })
+            .collect();
+        if !cite_items.is_empty() {
+            driver.citation(CitationRequest::new(
+                cite_items,
+                &style,
+                locale.clone(),
+                locale_files,
+                None,
+            ));
+            active_clusters.push(cluster.as_slice());
+        }
     }
 
-    let rendered = driver.finish(BibliographyRequest::new(&style, None, locale_files));
+    let is_id_locale = locale
+        .as_ref()
+        .is_some_and(|l| l.0.to_ascii_lowercase().starts_with("id"))
+        || matches!(style_source, StyleSource::BuiltIn(name) if name.to_ascii_lowercase().starts_with("indonesia"));
+
+    let rendered = driver.finish(BibliographyRequest::new(&style, locale, locale_files));
 
     let write_fmt = match format {
         CitationFormat::Plain => BufWriteFormat::Plain,
@@ -398,12 +563,38 @@ pub fn format_citations(
     };
 
     let mut in_text = Vec::with_capacity(rendered.citations.len());
-    for cite in rendered.citations {
+    for (idx, cite) in rendered.citations.into_iter().enumerate() {
         let mut buf = String::new();
         cite.citation
             .write_buf(&mut buf, write_fmt)
             .map_err(|e| CoreError::CitationFormat(e.to_string()))?;
-        in_text.push(buf.trim().to_string());
+        let mut trimmed = buf.trim().to_string();
+        let meta = active_clusters.get(idx).copied().unwrap_or(&[]);
+        if meta.len() == 1 && meta[0].suppress_author {
+            if let Some(loc) = meta[0]
+                .locator
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !trimmed.contains(loc) {
+                    let page_label = if is_id_locale {
+                        "hal."
+                    } else if loc.contains('-') || loc.contains('–') {
+                        "pp."
+                    } else {
+                        "p."
+                    };
+                    trimmed = format!("{trimmed}, {page_label} {loc}");
+                }
+            }
+            if !trimmed.starts_with('(') && !trimmed.starts_with('[') {
+                trimmed = format!("({trimmed})");
+            }
+        }
+        let prefix = meta.first().and_then(|c| c.prefix.as_deref());
+        let suffix = meta.last().and_then(|c| c.suffix.as_deref());
+        in_text.push(splice_cluster_affixes(trimmed, prefix, suffix));
     }
 
     let mut bibliography = Vec::new();
@@ -436,4 +627,27 @@ pub fn format_citations(
         in_text,
         bibliography,
     })
+}
+
+/// Format citations (both in-text and bibliography) for `items` using `style_source`.
+pub fn format_citations(
+    items: &[ItemDraft],
+    style_source: &StyleSource,
+    format: CitationFormat,
+) -> CoreResult<CitationResult> {
+    if items.is_empty() {
+        return Ok(CitationResult {
+            in_text: Vec::new(),
+            bibliography: Vec::new(),
+        });
+    }
+    let clusters: Vec<Vec<CitationClusterEntry>> = (0..items.len())
+        .map(|index| {
+            vec![CitationClusterEntry {
+                index,
+                ..Default::default()
+            }]
+        })
+        .collect();
+    format_citation_clusters(items, &clusters, style_source, format, None)
 }

@@ -21,7 +21,7 @@ use tokio::net::TcpListener;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
 
-use crate::db::{DesktopDb, FormatCitationsInput, SearchParams};
+use crate::db::{CitationClusterItemInput, DesktopDb, FormatCitationsInput, SearchParams};
 
 pub const DEFAULT_BRIDGE_PORT: u16 = 23119;
 
@@ -204,6 +204,7 @@ async fn connector_save(
 #[derive(Debug, Deserialize)]
 struct CiteSearchQuery {
     workspace_id: Option<Uuid>,
+    collection_id: Option<Uuid>,
     q: Option<String>,
     limit: Option<i64>,
 }
@@ -221,7 +222,7 @@ async fn cite_search(
             wid,
             SearchParams {
                 q: q.q.unwrap_or_default(),
-                collection_id: None,
+                collection_id: q.collection_id,
                 tag_id: None,
                 year_from: None,
                 year_to: None,
@@ -257,7 +258,12 @@ async fn list_cite_styles(
 #[derive(Debug, Deserialize)]
 struct CiteFormatRequest {
     workspace_id: Option<Uuid>,
+    #[serde(default)]
     item_ids: Vec<Uuid>,
+    #[serde(default)]
+    clusters: Option<Vec<Vec<CitationClusterItemInput>>>,
+    #[serde(default)]
+    locale: Option<String>,
     style: Option<String>,
     mode: Option<CitationMode>,
     format: Option<CitationFormat>,
@@ -271,6 +277,8 @@ async fn cite_format(
         .format_citations(FormatCitationsInput {
             workspace_id: req.workspace_id,
             item_ids: req.item_ids,
+            clusters: req.clusters,
+            locale: req.locale,
             style: req.style.unwrap_or_else(|| "apa".to_string()),
             mode: req.mode,
             format: req.format,

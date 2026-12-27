@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -5,7 +7,8 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sitasia_core::citation::{
-    format_citations, list_builtin_styles, CitationFormat, CitationMode, StyleSource,
+    format_citation_clusters, format_citations, list_builtin_styles, CitationClusterEntry,
+    CitationFormat, CitationMode, StyleSource,
 };
 use sitasia_core::models::{Item, ItemDraft, WorkspaceRole};
 use uuid::Uuid;
@@ -143,10 +146,28 @@ async fn upload_custom_style(
     ))
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct CitationClusterItemInput {
+    pub item_id: Uuid,
+    #[serde(default)]
+    pub locator: Option<String>,
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub suffix: Option<String>,
+    #[serde(default)]
+    pub suppress_author: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct FormatCitationsRequest {
     pub workspace_id: Option<Uuid>,
+    #[serde(default)]
     pub item_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub clusters: Option<Vec<Vec<CitationClusterItemInput>>>,
+    #[serde(default)]
+    pub locale: Option<String>,
     pub style: String,
     pub mode: Option<CitationMode>,
     pub format: Option<CitationFormat>,
@@ -165,7 +186,23 @@ async fn format_citations_handler(
     auth: AuthUser,
     Json(req): Json<FormatCitationsRequest>,
 ) -> ApiResult<Json<FormatCitationsResponse>> {
-    if req.item_ids.is_empty() {
+    let mut requested_ids: Vec<Uuid> = Vec::new();
+    for id in &req.item_ids {
+        if !requested_ids.contains(id) {
+            requested_ids.push(*id);
+        }
+    }
+    if let Some(clusters) = &req.clusters {
+        for cluster in clusters {
+            for entry in cluster {
+                if !requested_ids.contains(&entry.item_id) {
+                    requested_ids.push(entry.item_id);
+                }
+            }
+        }
+    }
+
+    if requested_ids.is_empty() {
         return Ok(Json(FormatCitationsResponse {
             style: req.style,
             mode: req.mode,
@@ -188,13 +225,14 @@ async fn format_citations_handler(
         "#,
     )
     .bind(auth.id)
-    .bind(&req.item_ids)
+    .bind(&requested_ids)
     .fetch_all(&state.pool)
     .await?;
 
-    // Preserve caller-requested item order.
-    let mut drafts = Vec::with_capacity(req.item_ids.len());
-    for wanted in &req.item_ids {
+    // Preserve caller-requested item order and map UUID -> draft index.
+    let mut drafts = Vec::with_capacity(requested_ids.len());
+    let mut id_to_index: HashMap<Uuid, usize> = HashMap::with_capacity(requested_ids.len());
+    for wanted in &requested_ids {
         if let Some(row) = rows.iter().find(|r| r.id == *wanted) {
             let item = Item::from(ItemRow {
                 id: row.id,
@@ -232,6 +270,7 @@ async fn format_citations_handler(
                 deleted_at: row.deleted_at,
                 has_pdf: row.has_pdf,
             });
+            id_to_index.insert(*wanted, drafts.len());
             drafts.push(item.to_draft());
         }
     }
@@ -262,7 +301,52 @@ async fn format_citations_handler(
     };
 
     let output_fmt = req.format.unwrap_or(CitationFormat::Plain);
-    let rendered = format_citations(&drafts, &style_source, output_fmt)?;
+    let rendered = if let Some(raw_clusters) = &req.clusters {
+        let mapped: Vec<Vec<CitationClusterEntry>> = raw_clusters
+            .iter()
+            .map(|cluster| {
+                cluster
+                    .iter()
+                    .filter_map(|c| {
+                        let &index = id_to_index.get(&c.item_id)?;
+                        Some(CitationClusterEntry {
+                            index,
+                            locator: c.locator.clone(),
+                            prefix: c.prefix.clone(),
+                            suffix: c.suffix.clone(),
+                            suppress_author: c.suppress_author,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|c| !c.is_empty())
+            .collect();
+        format_citation_clusters(
+            &drafts,
+            &mapped,
+            &style_source,
+            output_fmt,
+            req.locale.as_deref(),
+        )?
+    } else if req.locale.as_deref().is_some_and(|l| !l.trim().is_empty()) {
+        let single_clusters: Vec<Vec<CitationClusterEntry>> = (0..drafts.len())
+            .map(|index| {
+                vec![CitationClusterEntry {
+                    index,
+                    ..Default::default()
+                }]
+            })
+            .collect();
+        format_citation_clusters(
+            &drafts,
+            &single_clusters,
+            &style_source,
+            output_fmt,
+            req.locale.as_deref(),
+        )?
+    } else {
+        format_citations(&drafts, &style_source, output_fmt)?
+    };
 
     let (in_text, bibliography) = match req.mode {
         Some(CitationMode::InText) => (rendered.in_text, Vec::new()),
