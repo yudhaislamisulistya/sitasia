@@ -324,6 +324,9 @@
       if (!app.selectedAttachments.some((a) => a.id === res.attachment.id)) {
         app.selectedAttachments = [res.attachment, ...app.selectedAttachments];
       }
+      const nextPdfIds = new Set(app.pdfItemIds);
+      nextPdfIds.add(item.id);
+      app.pdfItemIds = nextPdfIds;
       app.notify(
         `Downloaded Open Access PDF (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · deduplicated' : ''}`,
         'success'

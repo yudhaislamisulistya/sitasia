@@ -98,7 +98,9 @@ export class SitasiaStore {
     { id: 'vancouver', name: 'Vancouver (NLM)', custom: false },
     { id: 'chicago', name: 'Chicago Author-Date (18th ed.)', custom: false },
     { id: 'harvard', name: 'Harvard (Cite Them Right)', custom: false },
-    { id: 'mla', name: 'MLA', custom: false }
+    { id: 'mla', name: 'MLA', custom: false },
+    { id: 'indonesia-author-date', name: 'Indonesia Author-Date (Skripsi/Tesis — dkk.)', custom: false },
+    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false }
   ]);
 
   // Scoped cache for the currently selected item
@@ -116,6 +118,7 @@ export class SitasiaStore {
   activeSmartId = $state<string | null>(null);
   smartCollections = $state<SmartCollection[]>([]);
   smartTagItemIds = $state<Record<string, string[]>>({});
+  pdfItemIds = $state<Set<string>>(new Set());
   scopedItemIds = $state<Set<string> | null>(null);
   searchQuery = $state('');
   semanticSearchEnabled = $state(false);
@@ -525,6 +528,7 @@ export class SitasiaStore {
     if (rule.is_favorite && !item.is_favorite) return false;
     if (rule.unread_only && item.is_read) return false;
     if (rule.has_doi && !item.doi?.trim()) return false;
+    if (rule.has_pdf && !this.pdfItemIds.has(item.id)) return false;
     if (rule.tag_id) {
       const taggedIds = this.smartTagItemIds[rule.tag_id];
       if (!taggedIds || !taggedIds.includes(item.id)) return false;
@@ -622,14 +626,15 @@ export class SitasiaStore {
     if (!wid) return;
     this.dataLoading = true;
     try {
-      const [items, trash, collections, tags, styles, duplicates, allNotes] = await Promise.all([
+      const [items, trash, collections, tags, styles, duplicates, allNotes, withPdf] = await Promise.all([
         this.api.listItems(wid, { is_trashed: false, limit: 500 }),
         this.api.listItems(wid, { is_trashed: true, limit: 500 }),
         this.api.listCollections(wid),
         this.api.listTags(wid),
         this.api.listStyles(wid).catch(() => this.citationStyles),
         this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[]),
-        this.api.listNotes(wid).catch(() => [] as Note[])
+        this.api.listNotes(wid).catch(() => [] as Note[]),
+        this.api.listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 }).catch(() => [] as Item[])
       ]);
       this.items = items;
       this.trashItems = trash;
@@ -638,6 +643,7 @@ export class SitasiaStore {
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
       this.workspaceNotes = allNotes;
+      this.pdfItemIds = new Set(withPdf.map((i) => i.id));
       await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {
@@ -867,6 +873,9 @@ export class SitasiaStore {
             : file;
 
         const res = await this.api.uploadAttachment(wid, itemId, uploadFile);
+        const nextPdfIds = new Set(this.pdfItemIds);
+        nextPdfIds.add(itemId);
+        this.pdfItemIds = nextPdfIds;
         if (res.detected_doi && !targetItemId) {
           try {
             const enriched = await this.api.lookupIdentifier(res.detected_doi);

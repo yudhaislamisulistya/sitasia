@@ -201,6 +201,7 @@ pub struct ListItemsParams {
     pub is_favorite: Option<bool>,
     pub is_read: Option<bool>,
     pub is_trashed: Option<bool>,
+    pub has_pdf: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -788,6 +789,7 @@ impl DesktopDb {
         let read = params.is_read.map(|b| if b { 1i64 } else { 0i64 });
         let cid = params.collection_id.map(|u| u.to_string());
         let tid = params.tag_id.map(|u| u.to_string());
+        let has_pdf = params.has_pdf.map(|b| if b { 1i64 } else { 0i64 });
 
         let rows = sqlx::query_as::<_, ItemDbRow>(
             r#"
@@ -808,8 +810,12 @@ impl DesktopDb {
               AND (?6 IS NULL OR EXISTS (
                   SELECT 1 FROM item_tags it WHERE it.item_id = i.id AND it.tag_id = ?6
               ))
+              AND (?7 IS NULL OR (CASE WHEN EXISTS (
+                  SELECT 1 FROM attachments a
+                  WHERE a.item_id = i.id AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+              ) THEN 1 ELSE 0 END) = ?7)
             ORDER BY i.updated_at DESC
-            LIMIT ?7 OFFSET ?8
+            LIMIT ?8 OFFSET ?9
             "#,
         )
         .bind(wid.to_string())
@@ -818,6 +824,7 @@ impl DesktopDb {
         .bind(read)
         .bind(cid)
         .bind(tid)
+        .bind(has_pdf)
         .bind(limit)
         .bind(offset)
         .fetch_all(&self.pool)

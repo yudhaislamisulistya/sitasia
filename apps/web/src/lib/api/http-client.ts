@@ -240,6 +240,7 @@ export class HttpApiClient implements SitasiaApiClient {
       is_favorite: params.is_favorite,
       is_read: params.is_read,
       is_trashed: params.is_trashed,
+      has_pdf: params.has_pdf,
       limit: params.limit ?? 500,
       offset: params.offset ?? 0
     });

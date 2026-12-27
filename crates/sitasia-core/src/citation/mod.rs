@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, CoreResult};
 use crate::models::{generate_citation_key, normalize_doi, Author, ItemDraft, ItemType};
 
+mod indonesia_styles;
+
 /// Output format for rendered citations and bibliographies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +59,8 @@ pub fn list_builtin_styles() -> Vec<(&'static str, &'static str)> {
         ("chicago", "Chicago Author-Date (18th ed.)"),
         ("harvard", "Harvard (Cite Them Right)"),
         ("mla", "MLA"),
+        ("indonesia-author-date", "Indonesia Author-Date (Skripsi/Tesis — dkk.)"),
+        ("indonesia-ieee", "Indonesia Numerik (IEEE / Jurnal SINTA)"),
     ]
 }
 
@@ -67,6 +71,18 @@ fn cached_locales() -> &'static [Locale] {
 
 fn resolve_builtin_style(name: &str) -> CoreResult<IndependentStyle> {
     let normalized = name.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "indonesia-author-date" | "indonesia" | "skripsi" | "sinta-author-date" => {
+            return IndependentStyle::from_xml(indonesia_styles::INDONESIA_AUTHOR_DATE_CSL)
+                .map_err(|e| CoreError::CitationStyleParse(e.to_string()));
+        }
+        "indonesia-ieee" | "sinta" | "sinta-ieee" => {
+            return IndependentStyle::from_xml(indonesia_styles::INDONESIA_IEEE_CSL)
+                .map_err(|e| CoreError::CitationStyleParse(e.to_string()));
+        }
+        _ => {}
+    }
+
     let canonical = match normalized.as_str() {
         "apa" | "apa7" | "apa-7" | "american-psychological-association" => {
             "american-psychological-association"

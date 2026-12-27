@@ -320,6 +320,7 @@ export interface ListItemsParams {
   is_favorite?: boolean;
   is_read?: boolean;
   is_trashed?: boolean;
+  has_pdf?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -491,4 +492,5 @@ export interface SmartCollection {
   is_favorite?: boolean;
   unread_only?: boolean;
   has_doi?: boolean;
+  has_pdf?: boolean;
 }

@@ -113,6 +113,7 @@ pub struct ListItemsQuery {
     pub is_favorite: Option<bool>,
     pub is_read: Option<bool>,
     pub is_trashed: Option<bool>,
+    pub has_pdf: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -154,8 +155,12 @@ async fn list_items(
               SELECT 1 FROM item_tags it
               WHERE it.item_id = i.id AND it.tag_id = $6
           ))
+          AND ($7::boolean IS NULL OR EXISTS (
+              SELECT 1 FROM attachments a
+              WHERE a.item_id = i.id AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+          ) = $7)
         ORDER BY i.updated_at DESC
-        LIMIT $7 OFFSET $8
+        LIMIT $8 OFFSET $9
         "#
     );
 
@@ -166,6 +171,7 @@ async fn list_items(
         .bind(q.is_read)
         .bind(q.collection_id)
         .bind(q.tag_id)
+        .bind(q.has_pdf)
         .bind(limit)
         .bind(offset)
         .fetch_all(&state.pool)

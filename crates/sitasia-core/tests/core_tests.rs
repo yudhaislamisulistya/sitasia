@@ -1181,3 +1181,35 @@ fn semantic_cosine_and_hybrid_ranking() {
     assert_eq!(fallback[0].item_id, c2.item_id);
     assert_eq!(fallback[0].mode, "bm25_fallback");
 }
+
+#[test]
+fn indonesian_csl_presets_format_dkk_and_numeric() {
+    let items = sample_journal_and_conf();
+
+    let id_ad = format_citations(
+        &items,
+        &StyleSource::BuiltIn("indonesia-author-date".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format Indonesia author-date");
+    assert!(
+        id_ad.in_text[0].contains("LeCun") && id_ad.in_text[0].contains("dkk.") && id_ad.in_text[0].contains("2015"),
+        "unexpected Indonesian author-date in-text: {}",
+        id_ad.in_text[0]
+    );
+    assert!(
+        id_ad.bibliography[0].contains("hal.") || id_ad.bibliography[1].contains("hal."),
+        "expected Indonesian 'hal.' term in bibliography: {:?}",
+        id_ad.bibliography
+    );
+
+    let id_num = format_citations(
+        &items,
+        &StyleSource::BuiltIn("indonesia-ieee".to_string()),
+        CitationFormat::Plain,
+    )
+    .expect("format Indonesia numeric");
+    assert_eq!(id_num.in_text[0], "[1]");
+    assert_eq!(id_num.in_text[1], "[2]");
+    assert!(id_num.bibliography[0].contains("[1]"));
+}

@@ -12,6 +12,7 @@
   let isFavorite = $state(false);
   let unreadOnly = $state(false);
   let hasDoi = $state(false);
+  let hasPdf = $state(false);
 
   $effect(() => {
     if (app.smartCollectionModalOpen) {
@@ -25,6 +26,7 @@
       isFavorite = Boolean(existing?.is_favorite);
       unreadOnly = Boolean(existing?.unread_only);
       hasDoi = Boolean(existing?.has_doi);
+      hasPdf = Boolean(existing?.has_pdf);
     }
   });
 
@@ -37,7 +39,8 @@
     tag_id: tagId || null,
     is_favorite: isFavorite || undefined,
     unread_only: unreadOnly || undefined,
-    has_doi: hasDoi || undefined
+    has_doi: hasDoi || undefined,
+    has_pdf: hasPdf || undefined
   });
 
   const previewCount = $derived(
@@ -175,6 +178,10 @@
           <label class="flex items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" bind:checked={hasDoi} class="accent-[var(--accent)]" />
             Has DOI
+          </label>
+          <label class="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <input type="checkbox" bind:checked={hasPdf} class="accent-[var(--accent)]" />
+            Has PDF
           </label>
         </div>
 
