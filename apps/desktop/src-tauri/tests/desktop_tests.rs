@@ -179,6 +179,13 @@ async fn sqlite_fts5_watcher_auto_bib_bridge_and_two_way_sync() {
     .await
     .unwrap();
 
+    let before_pdf = db
+        .list_items(wid, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(before_pdf.len(), 1);
+    assert_eq!(before_pdf[0].has_pdf, Some(false));
+
     let pdf_bytes = build_test_pdf(
         "UniqueDesktopPdfToken DOI: 10.1038/nature14539",
         "Deep Learning Foundations",
@@ -195,6 +202,13 @@ async fn sqlite_fts5_watcher_auto_bib_bridge_and_two_way_sync() {
         .unwrap();
     assert!(!upload.deduplicated);
     assert_eq!(upload.detected_doi.as_deref(), Some("10.1038/nature14539"));
+
+    let after_pdf = db
+        .list_items(wid, Default::default())
+        .await
+        .unwrap();
+    assert_eq!(after_pdf.len(), 1);
+    assert_eq!(after_pdf[0].has_pdf, Some(true));
 
     let search_title = db
         .search_items(

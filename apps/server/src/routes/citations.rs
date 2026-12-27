@@ -230,6 +230,7 @@ async fn format_citations_handler(
                 created_at: row.created_at,
                 updated_at: row.updated_at,
                 deleted_at: row.deleted_at,
+                has_pdf: row.has_pdf,
             });
             drafts.push(item.to_draft());
         }

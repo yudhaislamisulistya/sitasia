@@ -57,6 +57,8 @@ pub struct ItemRow {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub has_pdf: Option<bool>,
 }
 
 impl From<ItemRow> for Item {
@@ -96,6 +98,7 @@ impl From<ItemRow> for Item {
             created_at: r.created_at,
             updated_at: r.updated_at,
             deleted_at: r.deleted_at,
+            has_pdf: r.has_pdf,
         }
     }
 }
@@ -137,13 +140,17 @@ async fn list_items(
 ) -> ApiResult<Json<Vec<Item>>> {
     require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Viewer).await?;
 
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let limit = q.limit.unwrap_or(100).clamp(1, 2000);
     let offset = q.offset.unwrap_or(0).max(0);
     let is_trashed = q.is_trashed.unwrap_or(false);
 
     let sql = format!(
         r#"
-        SELECT {ITEM_SELECT_COLS}
+        SELECT {ITEM_SELECT_COLS},
+               EXISTS (
+                   SELECT 1 FROM attachments a
+                   WHERE a.item_id = i.id AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+               ) AS has_pdf
         FROM items i
         WHERE i.workspace_id = $1
           AND i.deleted_at IS NULL

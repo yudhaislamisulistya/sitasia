@@ -903,21 +903,45 @@ export class SitasiaStore {
     await this.refreshWorkspaceData();
   }
 
+  private async fetchAllItems(wid: string, isTrashed: boolean): Promise<Item[]> {
+    const pageSize = 500;
+    const maxTotal = 10_000;
+    const out: Item[] = [];
+    for (let offset = 0; offset < maxTotal; offset += pageSize) {
+      const batch = await this.api.listItems(wid, {
+        is_trashed: isTrashed,
+        limit: pageSize,
+        offset
+      });
+      out.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return out;
+  }
+
   async refreshWorkspaceData(): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid) return;
     this.dataLoading = true;
     try {
-      const [items, trash, collections, tags, styles, duplicates, allNotes, withPdf] = await Promise.all([
-        this.api.listItems(wid, { is_trashed: false, limit: 500 }),
-        this.api.listItems(wid, { is_trashed: true, limit: 500 }),
+      const [items, trash, collections, tags, styles, duplicates, allNotes] = await Promise.all([
+        this.fetchAllItems(wid, false),
+        this.fetchAllItems(wid, true),
         this.api.listCollections(wid),
         this.api.listTags(wid),
         this.api.listStyles(wid).catch(() => this.citationStyles),
         this.api.findDuplicates(wid).catch(() => [] as DuplicateCandidate[]),
-        this.api.listNotes(wid).catch(() => [] as Note[]),
-        this.api.listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 }).catch(() => [] as Item[])
+        this.api.listNotes(wid).catch(() => [] as Note[])
       ]);
+      let pdfIds: Set<string>;
+      if (items.length === 0 || items.some((i) => typeof i.has_pdf === 'boolean')) {
+        pdfIds = new Set(items.filter((i) => i.has_pdf === true).map((i) => i.id));
+      } else {
+        const withPdf = await this.api
+          .listItems(wid, { is_trashed: false, has_pdf: true, limit: 500 })
+          .catch(() => [] as Item[]);
+        pdfIds = new Set(withPdf.map((i) => i.id));
+      }
       this.items = items;
       this.trashItems = trash;
       this.collections = collections;
@@ -925,7 +949,7 @@ export class SitasiaStore {
       this.citationStyles = styles;
       this.duplicateCandidates = duplicates;
       this.workspaceNotes = allNotes;
-      this.pdfItemIds = new Set(withPdf.map((i) => i.id));
+      this.pdfItemIds = pdfIds;
       await this.refreshSmartTagCaches(wid);
 
       if (this.selectedItemId && !this.itemsById.has(this.selectedItemId)) {

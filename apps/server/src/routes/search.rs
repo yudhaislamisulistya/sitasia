@@ -268,6 +268,7 @@ async fn search_items(
                 created_at: r.created_at,
                 updated_at: r.updated_at,
                 deleted_at: r.deleted_at,
+                has_pdf: None,
             };
             SearchHit {
                 item,

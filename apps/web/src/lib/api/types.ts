@@ -111,6 +111,7 @@ export interface Item {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  has_pdf?: boolean;
 }
 
 export interface UpdateItemInput {

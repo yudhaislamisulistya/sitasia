@@ -413,6 +413,8 @@ struct ItemDbRow {
     created_at: String,
     updated_at: String,
     deleted_at: Option<String>,
+    #[sqlx(default)]
+    has_pdf: Option<i64>,
 }
 
 impl ItemDbRow {
@@ -454,6 +456,7 @@ impl ItemDbRow {
             created_at: parse_dt(&self.created_at),
             updated_at: parse_dt(&self.updated_at),
             deleted_at: self.deleted_at.as_deref().map(parse_dt),
+            has_pdf: self.has_pdf.map(|v| v != 0),
         })
     }
 }
@@ -810,7 +813,11 @@ impl DesktopDb {
                    i.authors_json, i.year, i.date_issued, i.venue, i.volume, i.issue, i.pages,
                    i.publisher, i.doi, i.isbn, i.issn, i.arxiv_id, i.pmid, i.url, i.language,
                    i.csl_json, i.extra_json, i.is_favorite, i.is_read, i.is_trashed, i.trashed_at,
-                   i.version, i.revision, i.created_by, i.created_at, i.updated_at, i.deleted_at
+                   i.version, i.revision, i.created_by, i.created_at, i.updated_at, i.deleted_at,
+                   CASE WHEN EXISTS (
+                       SELECT 1 FROM attachments a
+                       WHERE a.item_id = i.id AND a.deleted_at IS NULL AND a.mime_type = 'application/pdf'
+                   ) THEN 1 ELSE 0 END AS has_pdf
             FROM items i
             WHERE i.workspace_id = ?1
               AND i.deleted_at IS NULL
@@ -2213,6 +2220,7 @@ impl DesktopDb {
                 created_at: r.created_at,
                 updated_at: r.updated_at,
                 deleted_at: r.deleted_at,
+                has_pdf: None,
             }
             .into_item()?;
 

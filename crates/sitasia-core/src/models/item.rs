@@ -166,6 +166,7 @@ impl ItemDraft {
             created_at: now,
             updated_at: now,
             deleted_at: None,
+            has_pdf: None,
         }
     }
 }
@@ -206,6 +207,10 @@ pub struct Item {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+    /// Optional computed flag populated by list endpoints indicating whether the
+    /// item has at least one non-deleted PDF attachment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_pdf: Option<bool>,
 }
 
 impl Item {
