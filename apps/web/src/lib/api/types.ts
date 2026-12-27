@@ -399,6 +399,12 @@ export interface SyncReport {
   latest_revision: number;
 }
 
+export interface GraphCluster {
+  id: number;
+  label: string;
+  count: number;
+}
+
 export interface GraphPaper {
   id: string;
   openalex_id: string;
@@ -409,12 +415,16 @@ export interface GraphPaper {
   venue?: string;
   cited_by_count: number;
   relation: 'seed' | 'reference' | 'cited_by' | 'related' | string;
+  cluster_id?: number;
+  topic?: string;
+  degree?: number;
 }
 
 export interface GraphEdge {
   source: string;
   target: string;
-  kind: 'cites' | 'related' | string;
+  kind: 'cites' | 'related' | 'co_cited' | 'shared_author' | 'shared_topic' | string;
+  weight?: number;
 }
 
 export interface JournalMetrics {
@@ -434,6 +444,7 @@ export interface CitationGraph {
   seed: GraphPaper;
   nodes: GraphPaper[];
   edges: GraphEdge[];
+  clusters?: GraphCluster[];
   journal_metrics?: JournalMetrics;
 }
 

@@ -2113,3 +2113,41 @@ fn extract_ojs_pdf_url_handles_meta_tags_and_download_links() {
         None
     );
 }
+
+#[test]
+fn citation_graph_builds_inter_node_edges_and_clusters() {
+    use sitasia_core::lookup::citation_graph::build_enriched_citation_graph;
+    use std::collections::HashMap;
+
+    let make_work = |id: &str, title: &str, author: &str, topic: &str, rel: &str| {
+        let val = serde_json::json!({
+            "id": format!("https://openalex.org/{id}"),
+            "display_name": title,
+            "publication_year": 2022,
+            "cited_by_count": 100,
+            "authorships": [{ "author": { "display_name": author } }],
+            "primary_topic": { "display_name": topic }
+        });
+        parse_openalex_work_summary(&val, rel).expect("parse work")
+    };
+
+    let seed = make_work("W1", "Seed Paper", "Alice Smith", "Transformers", "seed");
+    let r1 = make_work("W2", "Ref One", "Bob Jones", "Transformers", "reference");
+    let c1 = make_work("W3", "Citing One", "Bob Jones", "Vision", "cited_by");
+    let c2 = make_work("W4", "Citing Two", "Carol Lee", "Vision", "cited_by");
+
+    let mut ref_map = HashMap::new();
+    // Both W3 and W4 share references W90 and W91 -> co_cited edge!
+    // W3 directly cites W2 -> inter-node cites edge!
+    ref_map.insert("W3".to_string(), vec!["W2".to_string(), "W90".to_string(), "W91".to_string()]);
+    ref_map.insert("W4".to_string(), vec!["W90".to_string(), "W91".to_string()]);
+
+    let graph = build_enriched_citation_graph(seed, vec![r1], vec![c1, c2], vec![], None, &ref_map);
+    assert_eq!(graph.nodes.len(), 4);
+    assert_eq!(graph.clusters.len(), 2);
+    assert!(graph.edges.iter().any(|e| e.source == "W3" && e.target == "W2" && e.kind == "cites"));
+    assert!(graph.edges.iter().any(|e| e.kind == "co_cited"));
+    assert!(graph.edges.iter().any(|e| e.kind == "shared_author"));
+    assert!(graph.edges.iter().any(|e| e.kind == "shared_topic"));
+    assert!(graph.nodes.iter().all(|n| n.degree >= 2));
+}

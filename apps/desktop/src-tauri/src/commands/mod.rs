@@ -1016,7 +1016,7 @@ pub async fn fetch_citation_graph(
         .fetch_citation_graph(
             doi.as_deref(),
             title.as_deref(),
-            max_per_group.unwrap_or(6),
+            max_per_group.unwrap_or(14),
         )
         .await
         .map_err(|e| e.to_string())

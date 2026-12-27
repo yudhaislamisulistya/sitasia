@@ -207,7 +207,7 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<CitationGraph>('fetch_citation_graph', {
       doi: input.doi || null,
       title: input.title || null,
-      max_per_group: input.max_per_group ?? 6
+      max_per_group: input.max_per_group ?? 14
     });
   }
 
