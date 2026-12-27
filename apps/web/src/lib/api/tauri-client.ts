@@ -111,6 +111,10 @@ export class TauriApiClient implements SitasiaApiClient {
     return tauriInvoke<Workspace>('create_workspace', { name, workspace_type: type });
   }
 
+  deleteWorkspace(wid: string): Promise<void> {
+    return tauriInvoke<void>('delete_workspace', { workspace_id: wid });
+  }
+
   listItems(wid: string, params: ListItemsParams = {}): Promise<Item[]> {
     return tauriInvoke<Item[]>('list_items', { workspace_id: wid, params });
   }

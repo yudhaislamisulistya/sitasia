@@ -7,6 +7,7 @@
     Copy,
     Filter,
     FolderPlus,
+    Loader2,
     Pencil,
     Plus,
     Star,
@@ -42,6 +43,8 @@
   let editTagColor = $state(TAG_COLORS[0]);
   let addingGroup = $state(false);
   let newGroupName = $state('');
+  let confirmDeleteGroupId = $state<string | null>(null);
+  let deletingGroupId = $state<string | null>(null);
 
   const collectionTree = $derived(buildCollectionTree(app.collections));
   const favoriteCount = $derived(app.items.filter((i) => i.is_favorite).length);
@@ -109,6 +112,18 @@
       addingGroup = false;
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to create group', 'error');
+    }
+  }
+
+  async function handleDeleteGroup(groupId: string) {
+    deletingGroupId = groupId;
+    try {
+      await app.deleteWorkspace(groupId);
+      confirmDeleteGroupId = null;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to delete group', 'error');
+    } finally {
+      deletingGroupId = null;
     }
   }
 </script>
@@ -575,40 +590,81 @@
             </button>
           {/each}
           {#each app.groupWorkspaces as group (group.id)}
-            <div
-              class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.activeWorkspaceId === group.id
-                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
-            >
-              <button
-                type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 text-left"
-                onclick={() => app.selectWorkspace(group.id)}
+            {#if confirmDeleteGroupId === group.id}
+              <div class="flex items-center justify-between gap-1.5 rounded-md border border-red-500/35 bg-red-500/10 px-2 py-1.5 text-[11px]">
+                <span class="min-w-0 truncate text-[var(--text-primary)]">Delete "{group.name}"?</span>
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={deletingGroupId === group.id}
+                    class="inline-flex items-center gap-1 rounded bg-[var(--danger)] px-1.5 py-0.5 text-[10px] font-medium text-white hover:opacity-90 disabled:opacity-60"
+                    onclick={() => handleDeleteGroup(group.id)}
+                  >
+                    {#if deletingGroupId === group.id}
+                      <Loader2 class="h-2.5 w-2.5 animate-spin" />
+                    {/if}
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingGroupId === group.id}
+                    class="rounded border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    onclick={() => (confirmDeleteGroupId = null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <div
+                class="group flex items-center justify-between gap-1 rounded-md px-2 py-1 text-[13px] transition-colors {app.activeWorkspaceId === group.id
+                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
               >
-                <Users class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                <span class="truncate">{group.name}</span>
-              </button>
-              {#if app.activeWorkspaceId === group.id}
-                <span class="shrink-0 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--accent-text)]">
-                  Active
-                </span>
-              {:else if !app.isTauri}
                 <button
                   type="button"
-                  aria-label={`Manage members of ${group.name}`}
-                  title="Manage members"
-                  class="hidden rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] group-hover:block"
-                  onclick={async () => {
-                    if (app.activeWorkspaceId !== group.id) {
-                      await app.selectWorkspace(group.id);
-                    }
-                    app.openSettings('members');
-                  }}
+                  class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  onclick={() => app.selectWorkspace(group.id)}
                 >
-                  Members
+                  <Users class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  <span class="truncate">{group.name}</span>
                 </button>
-              {/if}
-            </div>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  {#if app.activeWorkspaceId === group.id}
+                    <span class="shrink-0 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--accent-text)] group-hover:hidden">
+                      Active
+                    </span>
+                  {:else if !app.isTauri}
+                    <button
+                      type="button"
+                      aria-label={`Manage members of ${group.name}`}
+                      title="Manage members"
+                      class="hidden rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] group-hover:block"
+                      onclick={async () => {
+                        if (app.activeWorkspaceId !== group.id) {
+                          await app.selectWorkspace(group.id);
+                        }
+                        app.openSettings('members');
+                      }}
+                    >
+                      Members
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    aria-label={`Delete group ${group.name}`}
+                    title="Delete group"
+                    class="rounded p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--danger)] focus:opacity-100 group-hover:opacity-100"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      confirmDeleteGroupId = group.id;
+                    }}
+                  >
+                    <Trash2 class="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            {/if}
           {/each}
         </div>
       {/if}

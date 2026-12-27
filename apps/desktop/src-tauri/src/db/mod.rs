@@ -821,6 +821,46 @@ impl DesktopDb {
         })
     }
 
+    pub async fn delete_workspace(&self, wid: Uuid) -> DesktopResult<()> {
+        let wid_str = wid.to_string();
+        let ws_type = sqlx::query_scalar::<_, String>("SELECT type FROM workspaces WHERE id = ?1")
+            .bind(&wid_str)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| DesktopError::NotFound(format!("Workspace {wid} not found")))?;
+
+        if ws_type != "group" {
+            return Err(DesktopError::BadRequest(
+                "Personal workspace cannot be deleted".to_string(),
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let settings_pattern = format!("%:{wid_str}");
+        sqlx::query("DELETE FROM items_fts WHERE workspace_id = ?1")
+            .bind(&wid_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM sync_outbox WHERE workspace_id = ?1")
+            .bind(&wid_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM sync_state WHERE workspace_id = ?1")
+            .bind(&wid_str)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM app_settings WHERE key LIKE ?1")
+            .bind(&settings_pattern)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM workspaces WHERE id = ?1")
+            .bind(&wid_str)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     // ---- Items ----
 
     pub async fn list_items(&self, wid: Uuid, params: ListItemsParams) -> DesktopResult<Vec<Item>> {

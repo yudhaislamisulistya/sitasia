@@ -89,6 +89,18 @@ pub async fn create_workspace(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn delete_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+) -> Result<(), String> {
+    state
+        .db
+        .delete_workspace(workspace_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn list_items(
     state: State<'_, DesktopState>,
     workspace_id: Uuid,

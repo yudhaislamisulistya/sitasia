@@ -239,6 +239,10 @@ export class HttpApiClient implements SitasiaApiClient {
     });
   }
 
+  deleteWorkspace(wid: string): Promise<void> {
+    return this.requestJson<void>(`/workspaces/${wid}`, { method: 'DELETE' });
+  }
+
   // Items
   listItems(wid: string, params: ListItemsParams = {}): Promise<Item[]> {
     const q = buildQuery({

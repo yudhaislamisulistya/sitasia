@@ -807,6 +807,36 @@ export class SitasiaStore {
     this.notify(`Created group "${ws.name}"`, 'success');
   }
 
+  async deleteWorkspace(wid: string): Promise<void> {
+    const ws = this.workspaces.find((w) => w.id === wid);
+    if (!ws) return;
+    if (ws.type !== 'group') {
+      this.notify('Personal workspace cannot be deleted', 'error');
+      return;
+    }
+    await this.api.deleteWorkspace(wid);
+    this.workspaces = this.workspaces.filter((w) => w.id !== wid);
+    try {
+      localStorage.removeItem(this.smartStorageKey(wid));
+      localStorage.removeItem(this.claimedProfileStorageKey(wid));
+    } catch {
+      // ignore storage errors
+    }
+    if (this.activeWorkspaceId === wid) {
+      const fallback = this.personalWorkspaces[0] ?? this.workspaces[0] ?? null;
+      if (fallback) {
+        await this.selectWorkspace(fallback.id);
+      } else {
+        this.activeWorkspaceId = null;
+        this.items = [];
+        this.trashItems = [];
+        this.collections = [];
+        this.tags = [];
+      }
+    }
+    this.notify(`Group "${ws.name}" deleted`, 'info');
+  }
+
   private claimedProfileStorageKey(wid: string): string {
     return `sitasia.claimedProfile.${wid}`;
   }
