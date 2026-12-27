@@ -281,23 +281,114 @@ fn has_pdf_header(bytes: &[u8]) -> bool {
     prefix.windows(5).any(|w| w == b"%PDF-")
 }
 
-/// Safely download an Open Access PDF candidate, verifying scheme/host before and
-/// after redirects, enforcing `max_bytes`, and validating the `%PDF-` signature.
-pub async fn download_open_access_pdf(
-    client: &Client,
-    candidate: &OaPdfCandidate,
-    max_bytes: usize,
-) -> CoreResult<Vec<u8>> {
-    let url = validate_oa_pdf_url(&candidate.url)?;
-    let mut resp = client
-        .get(url)
-        .header(reqwest::header::ACCEPT, "application/pdf,*/*;q=0.8")
-        .send()
-        .await?
-        .error_for_status()?;
+fn looks_like_html(bytes: &[u8], content_type: Option<&str>) -> bool {
+    if let Some(ct) = content_type {
+        let lower = ct.to_ascii_lowercase();
+        if lower.contains("text/html") || lower.contains("application/xhtml") {
+            return true;
+        }
+    }
+    let prefix = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(prefix).to_ascii_lowercase();
+    text.contains("<!doctype html") || text.contains("<html") || text.contains("citation_pdf_url")
+}
 
-    // Re-validate final redirected URL to prevent open-redirect SSRF.
-    let _ = validate_oa_pdf_url(resp.url().as_str())?;
+/// Extract a direct PDF URL from an OJS / journal HTML landing or viewer page
+/// (supports `<meta name="citation_pdf_url" ...>` and `/article/download/` links).
+pub fn extract_ojs_pdf_url_from_html(html: &str, base_url: &str) -> Option<String> {
+    let base = Url::parse(base_url).ok();
+    let resolve = |raw: &str| -> Option<String> {
+        let cleaned = raw
+            .trim()
+            .replace("&amp;", "&");
+        if cleaned.is_empty() {
+            return None;
+        }
+        if let Ok(abs) = Url::parse(&cleaned) {
+            return Some(abs.to_string());
+        }
+        base.as_ref()?.join(&cleaned).ok().map(|u| u.to_string())
+    };
+
+    // 1. Highwire / OJS <meta name="citation_pdf_url" content="...">
+    let meta_re = regex::Regex::new(
+        r#"(?is)<meta\b[^>]*\bname\s*=\s*["']citation_pdf_url["'][^>]*\bcontent\s*=\s*["']([^"']+)["']"#,
+    )
+    .ok()?;
+    if let Some(cap) = meta_re.captures(html) {
+        if let Some(resolved) = resolve(&cap[1]) {
+            return Some(resolved);
+        }
+    }
+    let meta_rev_re = regex::Regex::new(
+        r#"(?is)<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']citation_pdf_url["']"#,
+    )
+    .ok()?;
+    if let Some(cap) = meta_rev_re.captures(html) {
+        if let Some(resolved) = resolve(&cap[1]) {
+            return Some(resolved);
+        }
+    }
+
+    // 2. Direct OJS article download link
+    let href_re = regex::Regex::new(
+        r#"(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']*?/article/download/[^"'#]+)["']"#,
+    )
+    .ok()?;
+    if let Some(cap) = href_re.captures(html) {
+        if let Some(resolved) = resolve(&cap[1]) {
+            return Some(resolved);
+        }
+    }
+
+    None
+}
+
+const OA_BROWSER_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Sitasia/0.5";
+
+async fn send_oa_request(client: &Client, url: &Url) -> CoreResult<reqwest::Response> {
+    let build_req = |c: &Client| {
+        c.get(url.clone())
+            .timeout(std::time::Duration::from_secs(45))
+            .header(reqwest::header::USER_AGENT, OA_BROWSER_UA)
+            .header(
+                reqwest::header::ACCEPT,
+                "application/pdf,application/octet-stream;q=0.9,text/html;q=0.5,*/*;q=0.3",
+            )
+    };
+
+    match build_req(client).send().await {
+        Ok(resp) => Ok(resp.error_for_status()?),
+        Err(err) => {
+            // Indonesian campus OJS journals (*.ac.id) often omit intermediate CA certs.
+            // Only retry on transport/TLS errors for an already SSRF-validated public HTTPS URL.
+            if url.scheme() == "https" && (err.is_connect() || err.is_request()) {
+                let fallback_client = Client::builder()
+                    .danger_accept_invalid_certs(true)
+                    .timeout(std::time::Duration::from_secs(45))
+                    .user_agent(OA_BROWSER_UA)
+                    .build()
+                    .map_err(CoreError::from)?;
+                let resp = build_req(&fallback_client).send().await?.error_for_status()?;
+                Ok(resp)
+            } else {
+                Err(CoreError::from(err))
+            }
+        }
+    }
+}
+
+async fn read_response_capped(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> CoreResult<(Vec<u8>, Url, Option<String>)> {
+    let final_url = validate_oa_pdf_url(resp.url().as_str())?;
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
 
     if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
@@ -317,11 +408,38 @@ pub async fn download_open_access_pdf(
         buf.extend_from_slice(&chunk);
     }
 
-    if !has_pdf_header(&buf) {
-        return Err(CoreError::Lookup(
-            "Remote Open Access URL did not return a valid PDF document".to_string(),
-        ));
+    Ok((buf, final_url, content_type))
+}
+
+/// Safely download an Open Access PDF candidate, verifying scheme/host before and
+/// after redirects, retrying incomplete TLS chains on validated public OJS servers,
+/// following OJS HTML landing pages once, enforcing `max_bytes`, and validating `%PDF-`.
+pub async fn download_open_access_pdf(
+    client: &Client,
+    candidate: &OaPdfCandidate,
+    max_bytes: usize,
+) -> CoreResult<Vec<u8>> {
+    let url = validate_oa_pdf_url(&candidate.url)?;
+    let resp = send_oa_request(client, &url).await?;
+    let (buf, final_url, content_type) = read_response_capped(resp, max_bytes).await?;
+
+    if has_pdf_header(&buf) {
+        return Ok(buf);
     }
 
-    Ok(buf)
+    if looks_like_html(&buf, content_type.as_deref()) {
+        let html = String::from_utf8_lossy(&buf);
+        if let Some(pdf_link) = extract_ojs_pdf_url_from_html(&html, final_url.as_str()) {
+            let next_url = validate_oa_pdf_url(&pdf_link)?;
+            let next_resp = send_oa_request(client, &next_url).await?;
+            let (next_buf, _, _) = read_response_capped(next_resp, max_bytes).await?;
+            if has_pdf_header(&next_buf) {
+                return Ok(next_buf);
+            }
+        }
+    }
+
+    Err(CoreError::Lookup(
+        "Remote Open Access URL did not return a valid PDF document".to_string(),
+    ))
 }

@@ -130,6 +130,7 @@ pub fn run() {
             commands::rename_attachment,
             commands::delete_attachment,
             commands::read_attachment_bytes,
+            commands::save_attachment_to_downloads,
             commands::list_annotations,
             commands::create_annotation,
             commands::update_annotation,

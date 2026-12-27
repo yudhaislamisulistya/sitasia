@@ -840,6 +840,22 @@ export class HttpApiClient implements SitasiaApiClient {
     }
   }
 
+  async saveAttachmentToDownloads(wid: string, id: string, fileName: string): Promise<string> {
+    const bytes = await this.fetchAttachmentBytes(wid, id);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || 'paper.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return fileName || 'paper.pdf';
+  }
+
   getWordManifestDownloadUrl(origin?: string | null): string {
     const trimmed = origin?.trim();
     const qs = trimmed ? `?origin=${encodeURIComponent(trimmed)}` : '';

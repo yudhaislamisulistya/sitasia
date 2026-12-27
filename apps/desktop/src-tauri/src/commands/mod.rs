@@ -19,7 +19,7 @@ use sitasia_core::models::{
 use sitasia_core::parsers::{render_obsidian_note_markdown, ReferenceFormat};
 use sitasia_core::plugins::{google_docs_bundle, GoogleDocsBundle};
 use sitasia_sync::{SyncReport, SyncStatus};
-use tauri::State;
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 use crate::db::{
@@ -1276,4 +1276,75 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
             .map_err(|e| format!("Failed to open link via xdg-open: {e}"))?;
     }
     Ok(())
+}
+
+fn sanitize_download_filename(raw: &str) -> String {
+    let base = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("paper.pdf");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "paper.pdf".to_string()
+    } else if !trimmed.to_ascii_lowercase().ends_with(".pdf") {
+        format!("{trimmed}.pdf")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_attachment_to_downloads(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    id: Uuid,
+    file_name: Option<String>,
+) -> Result<String, String> {
+    let bytes = state
+        .db
+        .read_attachment_bytes(workspace_id, id)
+        .await
+        .map_err(String::from)?;
+
+    let downloads_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().desktop_dir())
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("Failed to resolve Downloads folder: {e}"))?;
+
+    std::fs::create_dir_all(&downloads_dir)
+        .map_err(|e| format!("Failed to access Downloads folder: {e}"))?;
+
+    let safe_name = sanitize_download_filename(file_name.as_deref().unwrap_or("paper.pdf"));
+    let mut target = downloads_dir.join(&safe_name);
+    if target.exists() {
+        let stem = std::path::Path::new(&safe_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("paper");
+        let ext = std::path::Path::new(&safe_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("pdf");
+        let mut idx = 2usize;
+        while target.exists() && idx < 1000 {
+            target = downloads_dir.join(format!("{stem} ({idx}).{ext}"));
+            idx += 1;
+        }
+    }
+
+    std::fs::write(&target, &bytes)
+        .map_err(|e| format!("Failed to write PDF to {}: {e}", target.display()))?;
+
+    Ok(target.to_string_lossy().to_string())
 }

@@ -144,6 +144,7 @@ export interface SitasiaApiClient {
   renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment>;
   deleteAttachment(wid: string, id: string): Promise<void>;
   fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array>;
+  saveAttachmentToDownloads?(wid: string, id: string, fileName: string): Promise<string>;
 
   // Annotations
   listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]>;

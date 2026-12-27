@@ -510,7 +510,9 @@
       nextPdfIds.add(item.id);
       app.pdfItemIds = nextPdfIds;
       app.notify(
-        `Downloaded Open Access PDF (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · deduplicated' : ''}`,
+        app.language === 'id'
+          ? `PDF berhasil diunduh: ${res.attachment.file_name} (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · duplikat dilewati' : ''}`
+          : `PDF downloaded & saved: ${res.attachment.file_name} (${res.oa_source ?? 'OA'})${res.deduplicated ? ' · deduplicated' : ''}`,
         'success'
       );
     } catch (err) {
@@ -1424,6 +1426,28 @@
                         onclick={() => app.openPdfTab(att, item.title)}
                       >
                         Read
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Save ${att.file_name} to Downloads`}
+                        title="Save PDF to Downloads"
+                        class="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+                        onclick={async () => {
+                          if (!app.activeWorkspaceId || !app.api.saveAttachmentToDownloads) return;
+                          try {
+                            const saved = await app.api.saveAttachmentToDownloads(app.activeWorkspaceId, att.id, att.file_name);
+                            app.notify(
+                              app.language === 'id'
+                                ? `PDF berhasil diunduh ke ${saved}`
+                                : `PDF downloaded to ${saved}`,
+                              'success'
+                            );
+                          } catch (err) {
+                            app.notify(err instanceof Error ? err.message : 'Failed to save PDF', 'error');
+                          }
+                        }}
+                      >
+                        <Download class="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"

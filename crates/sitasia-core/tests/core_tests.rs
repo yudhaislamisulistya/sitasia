@@ -2064,3 +2064,52 @@ fn parse_bibtex_handles_large_mendeley_batch_with_corrupted_entries() {
         .collect();
     assert_eq!(keys.len(), 250, "all 250 citation keys must be unique");
 }
+
+#[test]
+fn extract_ojs_pdf_url_handles_meta_tags_and_download_links() {
+    use sitasia_core::lookup::open_access::extract_ojs_pdf_url_from_html;
+
+    let meta_html = r#"<html><head>
+        <meta name="citation_pdf_url" content="https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/pdf" />
+    </head><body></body></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            meta_html,
+            "https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/view/1541"
+        )
+        .as_deref(),
+        Some("https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/pdf")
+    );
+
+    let rev_meta_html = r#"<html><head>
+        <meta content='/index.php/JTI/article/download/99/45?inline=0&amp;v=1' name='citation_pdf_url'>
+    </head></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            rev_meta_html,
+            "https://ojs.kampus.ac.id/index.php/JTI/article/view/99"
+        )
+        .as_deref(),
+        Some("https://ojs.kampus.ac.id/index.php/JTI/article/download/99/45?inline=0&v=1")
+    );
+
+    let anchor_html = r#"<html><body>
+        <a class="obj_galley_link pdf" href="/index.php/ILKOM/article/download/1541/888">PDF</a>
+    </body></html>"#;
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            anchor_html,
+            "https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/view/1541"
+        )
+        .as_deref(),
+        Some("https://jurnal.fikom.umi.ac.id/index.php/ILKOM/article/download/1541/888")
+    );
+
+    assert_eq!(
+        extract_ojs_pdf_url_from_html(
+            "<html><body><p>No PDF here</p></body></html>",
+            "https://example.com"
+        ),
+        None
+    );
+}

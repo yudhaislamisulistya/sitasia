@@ -321,6 +321,14 @@ export class TauriApiClient implements SitasiaApiClient {
     return new Uint8Array(data);
   }
 
+  saveAttachmentToDownloads(wid: string, id: string, fileName: string): Promise<string> {
+    return tauriInvoke<string>('save_attachment_to_downloads', {
+      workspace_id: wid,
+      id,
+      file_name: fileName
+    });
+  }
+
   listAnnotations(wid: string, attachmentId: string): Promise<Annotation[]> {
     return tauriInvoke<Annotation[]>('list_annotations', {
       workspace_id: wid,
