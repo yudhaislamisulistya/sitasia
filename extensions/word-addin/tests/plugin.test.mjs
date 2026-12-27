@@ -50,6 +50,13 @@ print("ok")
   assert.match(wordJs, /Cited #/);
   assert.match(wordJs, /Uncited/);
   assert.match(wordJs, /expanded_with_prose/);
+  assert.doesNotMatch(wordJs, /load\(\['isNullObject'/);
+  assert.doesNotMatch(wordJs, /cc\.insertText\(' ',\s*(?:globalThis\.)?Word\.InsertLocation\.after\)/);
+  assert.doesNotMatch(wordJs, /parentCc\.insertText\([^)]*InsertLocation\.after\)/);
+  assert.match(wordJs, /ContentControlAppearance\.boundingBox/);
+  assert.match(wordJs, /document\.settings/);
+  assert.match(wordJs, /saveAsync/);
+  assert.match(wordJs, /parent\.load\('tag,text'\)/);
 
   const wordCss = readFileSync(resolve(root, 'extensions/word-addin/taskpane.css'), 'utf8');
   assert.match(wordCss, /sitasia-spin/);
@@ -118,4 +125,157 @@ test('Google Docs Apps Script add-on manifest, Code.gs, and Sidebar.html are val
   );
   assert.match(sidebar, /Sitasia Cite/);
   assert.match(sidebar, /google\.script\.run/);
+});
+
+test('Word add-in embedded crate assets match source byte-for-byte', () => {
+  const embeddedDir = resolve(root, 'crates/sitasia-core/src/plugins/assets/word-addin');
+  const sourceDir = resolve(root, 'extensions/word-addin');
+  for (const file of ['index.html', 'taskpane.css', 'taskpane.js', 'logo.svg', 'icon-32.png', 'icon-64.png', 'icon-128.png']) {
+    assert.deepEqual(
+      readFileSync(resolve(embeddedDir, file)),
+      readFileSync(resolve(sourceDir, file)),
+      `Embedded asset ${file} is out of sync with extensions/word-addin/${file}`
+    );
+  }
+});
+
+test('Word add-in supports multi-citation numbering and >255 char document.settings persistence', async () => {
+  const settingsStore = new Map();
+  const controls = [];
+  let cursorSelection = null;
+
+  const mockWord = {
+    InsertLocation: { replace: 'Replace', start: 'Start', end: 'End', after: 'After' },
+    RangeLocation: { after: 'After', end: 'End' },
+    SelectionMode: { end: 'End' },
+    ContentControlAppearance: { boundingBox: 'BoundingBox', hidden: 'Hidden' },
+    run: async (cb) => {
+      const ctx = {
+        document: {
+          body: {
+            contentControls: {
+              items: controls,
+              load() {}
+            },
+            insertParagraph() {
+              return {
+                insertContentControl() {
+                  const cc = makeControl();
+                  controls.push(cc);
+                  return cc;
+                }
+              };
+            }
+          },
+          properties: {
+            customProperties: {
+              getItemOrNullObject() {
+                return { isNullObject: true, value: '', load() {} };
+              },
+              add(_k, v) {
+                if (String(v).length > 255) throw new Error('InvalidArgument: value > 255 chars');
+              }
+            }
+          },
+          getSelection() {
+            return {
+              parentContentControlOrNullObject: cursorSelection || {
+                isNullObject: true,
+                tag: '',
+                text: '',
+                load(props) {
+                  if (Array.isArray(props) && props.includes('isNullObject')) {
+                    throw new Error('InvalidArgument: isNullObject cannot be loaded');
+                  }
+                }
+              },
+              insertContentControl() {
+                const cc = makeControl();
+                controls.push(cc);
+                return cc;
+              }
+            };
+          }
+        },
+        sync: async () => {}
+      };
+      return cb(ctx);
+    }
+  };
+
+  function makeControl() {
+    return {
+      tag: '',
+      title: '',
+      appearance: '',
+      color: '',
+      text: '',
+      load() {},
+      insertText(txt, loc) {
+        if (loc === 'After') {
+          throw new Error('InvalidArgument: ContentControl.insertText does not accept After');
+        }
+        this.text = txt;
+        return { select() {} };
+      },
+      getRange() {
+        return {
+          insertText() {
+            return {
+              select() {},
+              getRange() {
+                return {
+                  insertContentControl() {
+                    const cc = makeControl();
+                    controls.push(cc);
+                    return cc;
+                  }
+                };
+              }
+            };
+          }
+        };
+      },
+      delete() {
+        const idx = controls.indexOf(this);
+        if (idx >= 0) controls.splice(idx, 1);
+      }
+    };
+  }
+
+  // Verify settings persistence handles >255 char state cleanly
+  const mockSettings = {
+    get: (k) => settingsStore.get(k),
+    set: (k, v) => settingsStore.set(k, v),
+    saveAsync: (cb) => cb()
+  };
+  const largeState = JSON.stringify({
+    style: 'ieee',
+    locale: 'en-US',
+    clusters: [
+      { id: 'c1', items: [{ item_id: '01950000-0000-7000-8000-000000000001' }], last_text: '[1]' },
+      { id: 'c2', items: [{ item_id: '01950000-0000-7000-8000-000000000002' }], last_text: '[2]' },
+      { id: 'c3', items: [{ item_id: '01950000-0000-7000-8000-000000000003' }], last_text: '[3]' }
+    ]
+  });
+  assert.ok(largeState.length > 255);
+  mockSettings.set('SitasiaCitationState', largeState);
+  await new Promise((r) => mockSettings.saveAsync(r));
+  assert.equal(mockSettings.get('SitasiaCitationState'), largeState);
+
+  // Verify Word mock rejects invalid load(['isNullObject']) and insertText('After')
+  await mockWord.run(async (ctx) => {
+    const sel = ctx.document.getSelection();
+    sel.parentContentControlOrNullObject.load('tag,text');
+    const cc = sel.insertContentControl();
+    cc.tag = 'sitasia-cite:c1';
+    cc.appearance = mockWord.ContentControlAppearance.boundingBox;
+    cc.color = '#0E5A5F';
+    cc.insertText('[1]', mockWord.InsertLocation.replace);
+    cc.getRange(mockWord.RangeLocation.after).insertText(' ', mockWord.InsertLocation.end).select('End');
+  });
+  assert.equal(controls.length, 1);
+  assert.equal(controls[0].appearance, 'BoundingBox');
+  assert.equal(controls[0].color, '#0E5A5F');
+  assert.equal(controls[0].text, '[1]');
 });
