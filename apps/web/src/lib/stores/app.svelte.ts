@@ -217,7 +217,9 @@ export class SitasiaStore {
     { id: 'harvard', name: 'Harvard (Cite Them Right)', custom: false },
     { id: 'mla', name: 'MLA', custom: false },
     { id: 'indonesia-author-date', name: 'Indonesia Author-Date (Skripsi/Tesis — dkk.)', custom: false },
-    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false }
+    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false },
+    { id: 'latex-bibtex', name: 'LaTeX (\\cite{} + BibTeX)', custom: false },
+    { id: 'latex-bibitem', name: 'LaTeX (\\cite{} + \\bibitem)', custom: false }
   ]);
 
   // Scoped cache for the currently selected item

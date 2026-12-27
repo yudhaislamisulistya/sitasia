@@ -685,9 +685,14 @@ async fn export_items(
             "application/xml; charset=utf-8",
             "sitasia-library.xml",
         ),
+        "latex" | "tex" | "thebibliography" => (
+            ReferenceFormat::Latex,
+            "application/x-tex; charset=utf-8",
+            "sitasia-library.tex",
+        ),
         other => {
             return Err(ApiError::bad_request(format!(
-                "Unsupported export format '{other}' (expected bibtex, ris, csljson, or endnotexml)"
+                "Unsupported export format '{other}' (expected bibtex, ris, csljson, endnotexml, or latex)"
             )))
         }
     };

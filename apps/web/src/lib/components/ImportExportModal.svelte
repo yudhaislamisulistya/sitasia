@@ -133,7 +133,9 @@
               ? 'ris'
               : format === 'endnotexml'
                 ? 'xml'
-                : 'json';
+                : format === 'latex'
+                  ? 'tex'
+                  : 'json';
         const mime =
           format === 'bibtex'
             ? 'application/x-bibtex'
@@ -141,7 +143,9 @@
               ? 'application/x-research-info-systems'
               : format === 'endnotexml'
                 ? 'application/xml'
-                : 'application/json';
+                : format === 'latex'
+                  ? 'application/x-tex'
+                  : 'application/json';
         downloadTextFile(`sitasia-library.${ext}`, out, mime);
         app.notify(`Downloaded sitasia-library.${ext}`, 'success');
       }
@@ -173,7 +177,11 @@
         <button
           type="button"
           class="rounded-md py-1.5 {mode === 'import' ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs' : 'text-[var(--text-secondary)]'}"
-          onclick={() => { mode = 'import'; error = ''; }}
+          onclick={() => {
+            mode = 'import';
+            if (format === 'latex') format = 'bibtex';
+            error = '';
+          }}
         >
           Import
         </button>
@@ -196,7 +204,10 @@
             { value: 'bibtex', label: 'BibTeX (.bib)' },
             { value: 'ris', label: 'RIS (.ris)' },
             { value: 'csljson', label: 'CSL-JSON (.json)' },
-            { value: 'endnotexml', label: 'EndNote XML (.xml)' }
+            { value: 'endnotexml', label: 'EndNote XML (.xml)' },
+            ...(mode === 'export'
+              ? [{ value: 'latex', label: 'LaTeX (.tex / thebibliography)' }]
+              : [])
           ]}
           searchPlaceholder="Search format…"
           class="w-48"

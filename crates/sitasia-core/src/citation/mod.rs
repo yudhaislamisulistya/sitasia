@@ -89,6 +89,8 @@ pub fn list_builtin_styles() -> Vec<(&'static str, &'static str)> {
         ("mla", "MLA 9th Edition"),
         ("indonesia-author-date", "Indonesia Author-Date (Skripsi/Tesis — dkk.)"),
         ("indonesia-ieee", "Indonesia Numerik (IEEE / Jurnal SINTA)"),
+        ("latex-bibtex", "LaTeX (\\cite{} + BibTeX)"),
+        ("latex-bibitem", "LaTeX (\\cite{} + \\bibitem)"),
     ];
 
     for archived in ArchivedStyle::all() {
@@ -500,6 +502,82 @@ pub fn format_citation_clusters(
             in_text: Vec::new(),
             bibliography: Vec::new(),
         });
+    }
+
+    if let StyleSource::BuiltIn(name) = style_source {
+        let lower = name.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "latex" | "latex-bibtex" | "latex-bibitem" | "tex") {
+            let keys: Vec<String> = items
+                .iter()
+                .enumerate()
+                .map(|(idx, item)| {
+                    item.citation_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|k| !k.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            let g = generate_citation_key(&item.authors, item.year, &item.title);
+                            if g.is_empty() {
+                                format!("ref{}", idx + 1)
+                            } else {
+                                g
+                            }
+                        })
+                })
+                .collect();
+
+            let in_text: Vec<String> = clusters
+                .iter()
+                .map(|cluster| {
+                    let ckeys: Vec<&str> = cluster
+                        .iter()
+                        .filter_map(|e| keys.get(e.index).map(String::as_str))
+                        .collect();
+                    if ckeys.is_empty() {
+                        return String::new();
+                    }
+                    if cluster.len() == 1 {
+                        if let Some(loc) = cluster[0]
+                            .locator
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            return format!("\\cite[p.~{loc}]{{{}}}", ckeys[0]);
+                        }
+                    }
+                    format!("\\cite{{{}}}", ckeys.join(","))
+                })
+                .collect();
+
+            let bibliography: Vec<String> = if lower == "latex-bibitem" {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, item)| {
+                        let mut draft = item.clone();
+                        draft.citation_key = Some(keys[idx].clone());
+                        crate::parsers::format_latex_bibitem(&draft)
+                    })
+                    .collect()
+            } else {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, item)| {
+                        let mut draft = item.clone();
+                        draft.citation_key = Some(keys[idx].clone());
+                        crate::parsers::export_bibtex(&[draft])
+                    })
+                    .collect()
+            };
+
+            return Ok(CitationResult {
+                in_text,
+                bibliography,
+            });
+        }
     }
 
     let style = resolve_style(style_source)?;

@@ -2215,3 +2215,81 @@ fn dedup_blocking_handles_2000_items_fast_and_groups_transitive_clusters() {
     assert_eq!(clusters[0].0, expected_primary, "richest item B must be primary");
     assert_eq!(clusters[0].1.len(), 2, "both A and C must merge into B");
 }
+
+#[test]
+fn latex_citation_styles_and_tex_export() {
+    use sitasia_core::parsers::{escape_latex, export_latex, export_references, ReferenceFormat};
+    use sitasia_core::{format_citation_clusters, CitationClusterEntry};
+
+    let items = vec![
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            citation_key: Some("vaswani2017".to_string()),
+            title: "Attention & Self_Attention: 100% Neural".to_string(),
+            authors: vec![Author::person("Vaswani", Some("Ashish".to_string()))],
+            year: Some(2017),
+            venue: Some("NeurIPS".to_string()),
+            doi: Some("10.48550/arXiv.1706.03762".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::PaperConference,
+            citation_key: Some("devlin2019".to_string()),
+            title: "BERT: Pre-training for $NLP$ #1".to_string(),
+            authors: vec![Author::person("Devlin", Some("Jacob".to_string()))],
+            year: Some(2019),
+            venue: Some("NAACL".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    assert_eq!(escape_latex("A & B_1 % $ #"), "A \\& B\\_1 \\% \\$ \\#");
+
+    let tex = export_references(ReferenceFormat::Latex, &items).expect("export latex");
+    assert!(tex.contains("\\begin{thebibliography}{99}"));
+    assert!(tex.contains("\\bibitem{vaswani2017}"));
+    assert!(tex.contains("Attention \\& Self\\_Attention: 100\\% Neural"));
+    assert!(tex.contains("\\$NLP\\$ \\#1"));
+    assert!(tex.contains("\\end{thebibliography}"));
+
+    let styles = list_builtin_styles();
+    assert!(styles.iter().any(|(id, _)| *id == "latex-bibtex"));
+    assert!(styles.iter().any(|(id, _)| *id == "latex-bibitem"));
+
+    let bib_res = format_citation_clusters(
+        &items,
+        &[vec![
+            CitationClusterEntry {
+                index: 0,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 1,
+                ..Default::default()
+            },
+        ]],
+        &StyleSource::BuiltIn("latex-bibtex".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("latex-bibtex");
+    assert_eq!(bib_res.in_text, vec!["\\cite{vaswani2017,devlin2019}"]);
+    assert_eq!(bib_res.bibliography.len(), 2);
+    assert!(bib_res.bibliography[0].contains("@article{vaswani2017"));
+
+    let item_res = format_citation_clusters(
+        &items,
+        &[vec![CitationClusterEntry {
+            index: 0,
+            locator: Some("4".to_string()),
+            ..Default::default()
+        }]],
+        &StyleSource::BuiltIn("latex-bibitem".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("latex-bibitem");
+    assert_eq!(item_res.in_text, vec!["\\cite[p.~4]{vaswani2017}"]);
+    assert!(item_res.bibliography[0].contains("\\bibitem{vaswani2017}"));
+    assert!(!export_latex(&[]).is_empty());
+}
