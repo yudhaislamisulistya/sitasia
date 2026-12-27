@@ -10,19 +10,22 @@
     Plus,
     Quote,
     Search,
+    SlidersHorizontal,
     Sparkles,
     Star,
     Upload,
     X
   } from 'lucide-svelte';
   import SearchableSelect from './SearchableSelect.svelte';
+  import type { ItemType, SlrDecision } from '$lib/api/types';
   import { app, type SortField } from '$lib/stores/app.svelte';
   import {
     formatAddedDateTime,
     formatAuthorsShort,
     formatDuplicateReason,
     formatItemType,
-    getItemSlr
+    getItemSlr,
+    ITEM_TYPE_OPTIONS
   } from '$lib/utils/format';
 
   const SORT_OPTIONS: { value: SortField; label: string }[] = [
@@ -35,6 +38,7 @@
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let dragDepth = $state(0);
+  let filtersOpen = $state(false);
   const isDragging = $derived(dragDepth > 0);
 
   const items = $derived(app.filteredItems);
@@ -224,6 +228,23 @@
       <div class="flex shrink-0 items-center gap-1 text-xs">
         <button
           type="button"
+          onclick={() => (filtersOpen = !filtersOpen)}
+          aria-expanded={filtersOpen}
+          class="box-border flex h-[30px] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors {filtersOpen || app.activeFilterCount > 0
+            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+            : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        >
+          <SlidersHorizontal class="h-3 w-3" />
+          <span class="hidden sm:inline">Filters</span>
+          {#if app.activeFilterCount > 0}
+            <span class="rounded-full bg-[var(--accent)] px-1.5 text-[10px] font-semibold leading-tight text-white">
+              {app.activeFilterCount}
+            </span>
+          {/if}
+        </button>
+
+        <button
+          type="button"
           onclick={() => app.toggleSemanticSearch()}
           title="Toggle Hybrid Semantic Vector Search (Ollama/BYOK embeddings with BM25 fallback)"
           class="box-border flex h-[30px] items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors {app.semanticSearchEnabled
@@ -259,6 +280,151 @@
         </button>
       </div>
     </div>
+
+    {#if filtersOpen}
+      <div class="space-y-2.5 border-b border-[var(--border)] bg-[var(--bg-canvas)]/80 px-3.5 py-2.5 text-[11px]">
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+          <SearchableSelect
+            ariaLabel="Filter by reference type"
+            size="sm"
+            value={app.listFilters.itemType}
+            options={[{ value: '', label: 'All types' }, ...ITEM_TYPE_OPTIONS]}
+            searchPlaceholder="Type…"
+            onchange={(v) => (app.listFilters.itemType = v as ItemType | '')}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by read status"
+            size="sm"
+            value={app.listFilters.readStatus}
+            options={[
+              { value: 'all', label: 'All read states' },
+              { value: 'unread', label: 'Unread only' },
+              { value: 'read', label: 'Read only' }
+            ]}
+            searchPlaceholder="Read state…"
+            onchange={(v) => (app.listFilters.readStatus = v as 'all' | 'unread' | 'read')}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by PDF availability"
+            size="sm"
+            value={app.listFilters.pdfStatus}
+            options={[
+              { value: 'all', label: 'Any PDF' },
+              { value: 'has_pdf', label: 'Has PDF' },
+              { value: 'no_pdf', label: 'No PDF' }
+            ]}
+            searchPlaceholder="PDF…"
+            onchange={(v) => (app.listFilters.pdfStatus = v as 'all' | 'has_pdf' | 'no_pdf')}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by DOI availability"
+            size="sm"
+            value={app.listFilters.doiStatus}
+            options={[
+              { value: 'all', label: 'Any DOI' },
+              { value: 'has_doi', label: 'Has DOI' },
+              { value: 'no_doi', label: 'No DOI' }
+            ]}
+            searchPlaceholder="DOI…"
+            onchange={(v) => (app.listFilters.doiStatus = v as 'all' | 'has_doi' | 'no_doi')}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by collection"
+            size="sm"
+            value={app.listFilters.collectionId}
+            options={[
+              { value: '', label: 'All collections' },
+              ...app.collections.map((c) => ({ value: c.id, label: c.name }))
+            ]}
+            searchPlaceholder="Collection…"
+            onchange={(v) => void app.setFilterCollection(v)}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by tag"
+            size="sm"
+            value={app.listFilters.tagId}
+            options={[
+              { value: '', label: 'All tags' },
+              ...app.tags.map((t) => ({ value: t.id, label: t.name, color: t.color_hex }))
+            ]}
+            searchPlaceholder="Tag…"
+            onchange={(v) => void app.setFilterTag(v)}
+          />
+          <SearchableSelect
+            ariaLabel="Filter by SLR status"
+            size="sm"
+            value={app.listFilters.slrDecision}
+            options={[
+              { value: 'all', label: 'All SLR states' },
+              { value: 'unscreened', label: 'Unscreened' },
+              { value: 'include', label: 'Include' },
+              { value: 'maybe', label: 'Maybe' },
+              { value: 'exclude', label: 'Exclude' }
+            ]}
+            searchPlaceholder="SLR…"
+            onchange={(v) => (app.listFilters.slrDecision = v as 'all' | SlrDecision)}
+          />
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1">
+              <label for="filter-year-from" class="text-[var(--text-muted)]">Year</label>
+              <input
+                id="filter-year-from"
+                type="number"
+                min="1800"
+                max="2100"
+                bind:value={app.listFilters.yearFrom}
+                placeholder="From"
+                class="box-border h-[30px] w-20 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              <span class="text-[var(--text-muted)]">–</span>
+              <input
+                id="filter-year-to"
+                type="number"
+                min="1800"
+                max="2100"
+                bind:value={app.listFilters.yearTo}
+                placeholder="To"
+                class="box-border h-[30px] w-20 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              onclick={() => (app.listFilters.favoriteOnly = !app.listFilters.favoriteOnly)}
+              class="box-border flex h-[30px] items-center gap-1 rounded-md border px-2.5 font-medium transition-colors {app.listFilters.favoriteOnly
+                ? 'border-amber-400/60 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              <Star class="h-3 w-3 {app.listFilters.favoriteOnly ? 'fill-amber-400 text-amber-400' : ''}" />
+              Favorites only
+            </button>
+
+            <button
+              type="button"
+              onclick={() => (app.listFilters.retractedOnly = !app.listFilters.retractedOnly)}
+              class="box-border flex h-[30px] items-center gap-1 rounded-md border px-2.5 font-medium transition-colors {app.listFilters.retractedOnly
+                ? 'border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-300'
+                : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'}"
+            >
+              Retracted only
+            </button>
+          </div>
+
+          {#if app.activeFilterCount > 0}
+            <button
+              type="button"
+              class="font-medium text-[var(--accent)] hover:underline"
+              onclick={() => app.resetListFilters()}
+            >
+              Reset filters
+            </button>
+          {/if}
+        </div>
+      </div>
+    {/if}
   {/if}
 
   <!-- Content: Duplicate Merger OR Virtualized List -->

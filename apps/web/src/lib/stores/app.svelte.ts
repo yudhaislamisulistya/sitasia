@@ -7,7 +7,9 @@ import type {
   DuplicateCandidate,
   Item,
   ItemDraft,
+  ItemType,
   Note,
+  SlrDecision,
   SmartCollection,
   SyncStatus,
   Tag,
@@ -21,7 +23,8 @@ import {
   DEFAULT_CITATION_KEY_TEMPLATE,
   DEFAULT_PDF_FILENAME_TEMPLATE,
   formatAuthorsShort,
-  formatPdfFilenameFromTemplate
+  formatPdfFilenameFromTemplate,
+  getItemSlr
 } from '$lib/utils/format';
 
 export type LibraryView =
@@ -37,6 +40,36 @@ export type LibraryView =
 export type SortField = 'added' | 'updated' | 'year' | 'title' | 'author';
 export type SortDir = 'asc' | 'desc';
 export type ThemeMode = 'light' | 'dark';
+
+export interface ListFilterState {
+  itemType: ItemType | '';
+  yearFrom: string;
+  yearTo: string;
+  readStatus: 'all' | 'unread' | 'read';
+  favoriteOnly: boolean;
+  pdfStatus: 'all' | 'has_pdf' | 'no_pdf';
+  doiStatus: 'all' | 'has_doi' | 'no_doi';
+  collectionId: string;
+  tagId: string;
+  slrDecision: 'all' | SlrDecision;
+  retractedOnly: boolean;
+}
+
+function defaultListFilters(): ListFilterState {
+  return {
+    itemType: '',
+    yearFrom: '',
+    yearTo: '',
+    readStatus: 'all',
+    favoriteOnly: false,
+    pdfStatus: 'all',
+    doiStatus: 'all',
+    collectionId: '',
+    tagId: '',
+    slrDecision: 'all',
+    retractedOnly: false
+  };
+}
 
 export interface PdfTab {
   id: string;
@@ -129,6 +162,9 @@ export class SitasiaStore {
   searchSourcesById = $state<Record<string, string[]>>({});
   sortBy = $state<SortField>('added');
   sortDir = $state<SortDir>('desc');
+  listFilters = $state<ListFilterState>(defaultListFilters());
+  filterCollectionItemIds = $state<Set<string> | null>(null);
+  filterTagItemIds = $state<Set<string> | null>(null);
 
   // Multi-tab PDF Reader
   openTabs = $state<PdfTab[]>([]);
@@ -178,6 +214,23 @@ export class SitasiaStore {
     this.openTabs.find((t) => t.id === this.activeTabId) ?? null
   );
 
+  activeFilterCount = $derived.by(() => {
+    const f = this.listFilters;
+    let count = 0;
+    if (f.itemType) count += 1;
+    if (f.yearFrom.trim()) count += 1;
+    if (f.yearTo.trim()) count += 1;
+    if (f.readStatus !== 'all') count += 1;
+    if (f.favoriteOnly) count += 1;
+    if (f.pdfStatus !== 'all') count += 1;
+    if (f.doiStatus !== 'all') count += 1;
+    if (f.collectionId) count += 1;
+    if (f.tagId) count += 1;
+    if (f.slrDecision !== 'all') count += 1;
+    if (f.retractedOnly) count += 1;
+    return count;
+  });
+
   filteredItems = $derived.by(() => {
     let list: Item[] = this.view === 'trash' ? [...this.trashItems] : [...this.items];
 
@@ -204,6 +257,34 @@ export class SitasiaStore {
           formatAuthorsShort(i.authors).toLowerCase().includes(q) ||
           (i.venue?.toLowerCase().includes(q) ?? false)
       );
+    }
+
+    if (this.view !== 'duplicates') {
+      const f = this.listFilters;
+      if (f.itemType) list = list.filter((i) => i.item_type === f.itemType);
+      const yFrom = f.yearFrom.trim() ? Number.parseInt(f.yearFrom, 10) : NaN;
+      if (Number.isFinite(yFrom)) list = list.filter((i) => i.year != null && i.year >= yFrom);
+      const yTo = f.yearTo.trim() ? Number.parseInt(f.yearTo, 10) : NaN;
+      if (Number.isFinite(yTo)) list = list.filter((i) => i.year != null && i.year <= yTo);
+      if (f.readStatus === 'unread') list = list.filter((i) => !i.is_read);
+      else if (f.readStatus === 'read') list = list.filter((i) => i.is_read);
+      if (f.favoriteOnly) list = list.filter((i) => i.is_favorite);
+      if (f.pdfStatus === 'has_pdf') list = list.filter((i) => this.pdfItemIds.has(i.id));
+      else if (f.pdfStatus === 'no_pdf') list = list.filter((i) => !this.pdfItemIds.has(i.id));
+      if (f.doiStatus === 'has_doi') list = list.filter((i) => Boolean(i.doi?.trim()));
+      else if (f.doiStatus === 'no_doi') list = list.filter((i) => !i.doi?.trim());
+      if (f.collectionId && this.filterCollectionItemIds) {
+        list = list.filter((i) => this.filterCollectionItemIds!.has(i.id));
+      }
+      if (f.tagId && this.filterTagItemIds) {
+        list = list.filter((i) => this.filterTagItemIds!.has(i.id));
+      }
+      if (f.slrDecision !== 'all') {
+        list = list.filter((i) => getItemSlr(i).decision === f.slrDecision);
+      }
+      if (f.retractedOnly) {
+        list = list.filter((i) => i.extra_json?.retracted === true);
+      }
     }
 
     const dir = this.sortDir === 'asc' ? 1 : -1;
@@ -641,6 +722,48 @@ export class SitasiaStore {
     this.notify('Smart collection deleted', 'info');
   }
 
+  async setFilterCollection(collectionId: string): Promise<void> {
+    this.listFilters.collectionId = collectionId;
+    if (!collectionId || !this.activeWorkspaceId) {
+      this.filterCollectionItemIds = null;
+      return;
+    }
+    try {
+      const rows = await this.api.listItems(this.activeWorkspaceId, {
+        collection_id: collectionId,
+        is_trashed: false,
+        limit: 500
+      });
+      this.filterCollectionItemIds = new Set(rows.map((r) => r.id));
+    } catch {
+      this.filterCollectionItemIds = new Set();
+    }
+  }
+
+  async setFilterTag(tagId: string): Promise<void> {
+    this.listFilters.tagId = tagId;
+    if (!tagId || !this.activeWorkspaceId) {
+      this.filterTagItemIds = null;
+      return;
+    }
+    try {
+      const rows = await this.api.listItems(this.activeWorkspaceId, {
+        tag_id: tagId,
+        is_trashed: false,
+        limit: 500
+      });
+      this.filterTagItemIds = new Set(rows.map((r) => r.id));
+    } catch {
+      this.filterTagItemIds = new Set();
+    }
+  }
+
+  resetListFilters(): void {
+    this.listFilters = defaultListFilters();
+    this.filterCollectionItemIds = null;
+    this.filterTagItemIds = null;
+  }
+
   async selectWorkspace(wid: string): Promise<void> {
     this.activeWorkspaceId = wid;
     this.view = 'all';
@@ -650,6 +773,7 @@ export class SitasiaStore {
     this.scopedItemIds = null;
     this.searchQuery = '';
     this.searchHitIds = null;
+    this.resetListFilters();
     this.openTabs = [];
     this.activeTabId = 'library';
     this.selectedItemId = null;
