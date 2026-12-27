@@ -1300,9 +1300,28 @@ fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
             let disk = std::fs::read_to_string(ext_root.join(rel))
                 .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
             assert_eq!(
-                embedded, disk,
+                *embedded, disk,
                 "embedded plugin asset {rel} drifted from extensions/{rel}"
             );
         }
+    }
+
+    // Verify ZIP archive integrity (CRC-32, central directory, offsets) via Python zipfile if available.
+    let tmp_path = std::env::temp_dir().join(format!("sitasia-oxt-test-{}.oxt", Uuid::now_v7()));
+    std::fs::write(&tmp_path, &oxt).expect("write temp oxt");
+    let py_result = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.testzip() is None; names = sorted(zf.namelist()); assert names == ['Addons.xcu', 'META-INF/manifest.xml', 'description.xml', 'python/sitasia_writer.py'], names",
+        ])
+        .arg(&tmp_path)
+        .output();
+    let _ = std::fs::remove_file(&tmp_path);
+    if let Ok(output) = py_result {
+        assert!(
+            output.status.success(),
+            "python3 zipfile validation failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
