@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BookOpen, Loader2 } from 'lucide-svelte';
+  import { Loader2 } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
 
   let mode = $state<'login' | 'register'>('login');
@@ -31,14 +31,13 @@
 
 <div class="flex h-full w-full items-center justify-center bg-[var(--bg-canvas)] px-4">
   <div class="w-full max-w-[400px] rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-7 shadow-sm">
-    <div class="mb-6 flex items-center gap-3">
-      <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--accent)] text-white">
-        <BookOpen class="h-5 w-5" />
-      </div>
-      <div>
-        <h1 class="font-serif text-xl font-semibold leading-tight text-[var(--text-primary)]">Sitasia</h1>
-        <p class="text-xs text-[var(--text-muted)]">Self-hosted research library</p>
-      </div>
+    <div class="mb-6 flex flex-col items-start gap-1.5">
+      <img
+        src={app.theme === 'dark' ? '/brand/horizontal-dark.svg' : '/brand/horizontal-light.svg'}
+        alt="Sitasia"
+        class="h-12 w-auto max-w-full object-contain"
+      />
+      <p class="text-xs text-[var(--text-muted)]">Self-hosted research library</p>
     </div>
 
     <div class="mb-5 grid grid-cols-2 rounded-lg bg-[var(--bg-subtle)] p-1 text-xs font-medium">

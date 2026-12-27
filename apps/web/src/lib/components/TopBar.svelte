@@ -51,9 +51,11 @@
         aria-expanded={workspaceMenuOpen}
         aria-label="Switch workspace"
       >
-        <span class="flex h-5 w-5 items-center justify-center rounded bg-[var(--accent)] text-white">
-          <BookOpen class="h-3 w-3" />
-        </span>
+        <img
+          src={app.theme === 'dark' ? '/brand/symbol-dark.svg' : '/brand/symbol-light.svg'}
+          alt="Sitasia"
+          class="h-6 w-6 shrink-0 object-contain"
+        />
         <span class="max-w-[140px] truncate">{app.activeWorkspace?.name ?? 'Sitasia'}</span>
       </button>
 
