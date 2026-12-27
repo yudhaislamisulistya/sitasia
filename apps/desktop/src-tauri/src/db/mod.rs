@@ -273,6 +273,10 @@ pub struct UploadAttachmentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author_hint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub year_hint: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venue_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oa_url: Option<String>,
@@ -1571,6 +1575,8 @@ impl DesktopDb {
         let mut detected_arxiv_id = None;
         let mut title_hint = None;
         let mut author_hint = None;
+        let mut year_hint = None;
+        let mut venue_hint = None;
 
         if is_pdf {
             let owned = bytes.clone();
@@ -1583,6 +1589,8 @@ impl DesktopDb {
                 detected_arxiv_id = extraction.detected_arxiv_id;
                 title_hint = extraction.title_hint;
                 author_hint = extraction.author_hint;
+                year_hint = extraction.year_hint;
+                venue_hint = extraction.venue_hint;
             }
         }
 
@@ -1638,6 +1646,8 @@ impl DesktopDb {
             detected_arxiv_id,
             title_hint,
             author_hint,
+            year_hint,
+            venue_hint,
             oa_source: None,
             oa_url: None,
         })
@@ -1653,6 +1663,92 @@ impl DesktopDb {
         .await?
         .ok_or_else(|| DesktopError::NotFound("Attachment not found".to_string()))?;
         self.read_blob(&hash).await
+    }
+
+    pub async fn rename_attachment(
+        &self,
+        wid: Uuid,
+        id: Uuid,
+        file_name: String,
+    ) -> DesktopResult<Attachment> {
+        let trimmed = file_name.trim();
+        if trimmed.is_empty() {
+            return Err(DesktopError::BadRequest("file_name cannot be empty".to_string()));
+        }
+        let safe_name = sanitize_attachment_name(trimmed);
+        let now = Utc::now();
+        let mut tx = self.pool.begin().await?;
+        let existing = sqlx::query_as::<
+            _,
+            (
+                String,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                String,
+                Option<String>,
+                Option<i64>,
+                i64,
+                Option<i64>,
+                String,
+            ),
+        >(
+            r#"
+            SELECT id, workspace_id, item_id, file_name, mime_type, file_size, sha256_hash,
+                   storage_key, extracted_text, page_count, version, revision, created_at
+            FROM attachments
+            WHERE id = ?1 AND workspace_id = ?2 AND deleted_at IS NULL
+            "#,
+        )
+        .bind(id.to_string())
+        .bind(wid.to_string())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| DesktopError::NotFound("Attachment not found".to_string()))?;
+
+        let next_version = existing.10 + 1;
+        sqlx::query(
+            "UPDATE attachments SET file_name = ?1, updated_at = ?2, version = ?3 WHERE id = ?4",
+        )
+        .bind(&safe_name)
+        .bind(now.to_rfc3339())
+        .bind(next_version)
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await?;
+
+        let attachment = Attachment {
+            id: parse_uuid(&existing.0)?,
+            workspace_id: parse_uuid(&existing.1)?,
+            item_id: parse_uuid(&existing.2)?,
+            file_name: safe_name,
+            mime_type: existing.4,
+            file_size: existing.5,
+            sha256_hash: existing.6,
+            storage_key: existing.7,
+            extracted_text: existing.8,
+            page_count: existing.9.map(|p| p as i32),
+            version: next_version as i32,
+            revision: existing.11,
+            created_at: parse_dt(&existing.12),
+            updated_at: now,
+            deleted_at: None,
+        };
+        self.enqueue_outbox(
+            &mut tx,
+            wid,
+            "attachment",
+            attachment.id,
+            "upsert",
+            existing.10 as i32,
+            &serde_json::to_value(&attachment)?,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(attachment)
     }
 
     pub async fn delete_attachment(&self, wid: Uuid, id: Uuid) -> DesktopResult<()> {

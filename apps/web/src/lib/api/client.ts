@@ -141,6 +141,7 @@ export interface SitasiaApiClient {
   listAttachments(wid: string, itemId: string): Promise<Attachment[]>;
   uploadAttachment(wid: string, itemId: string, file: File): Promise<UploadAttachmentResponse>;
   fetchOpenAccessPdf(wid: string, itemId: string): Promise<UploadAttachmentResponse>;
+  renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment>;
   deleteAttachment(wid: string, id: string): Promise<void>;
   fetchAttachmentBytes(wid: string, id: string): Promise<Uint8Array>;
 

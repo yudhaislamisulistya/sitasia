@@ -127,6 +127,7 @@ pub fn run() {
             commands::list_attachments,
             commands::upload_attachment,
             commands::fetch_open_access_pdf,
+            commands::rename_attachment,
             commands::delete_attachment,
             commands::read_attachment_bytes,
             commands::list_annotations,

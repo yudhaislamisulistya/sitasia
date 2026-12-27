@@ -1732,3 +1732,138 @@ fn builtin_styles_catalog_and_multi_paper_document_clusters() {
         opts_res.in_text[0]
     );
 }
+
+#[test]
+fn pdf_garbage_title_filter_and_first_page_heuristics() {
+    use sitasia_core::pdf::{
+        extract_first_page_title_hint, extract_year_hint, is_garbage_pdf_title,
+    };
+
+    for bad in [
+        "",
+        "abc",
+        "Untitled",
+        "document",
+        "Microsoft Word - paper.docx",
+        "1-s2.0-S0957417423001234-main.pdf",
+        "s41586-021-03819-2",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "a1b2c3d4e5f6789012345",
+        "https://example.com/paper.pdf",
+    ] {
+        assert!(is_garbage_pdf_title(bad), "expected garbage title for {bad:?}");
+    }
+    assert!(!is_garbage_pdf_title("Attention Is All You Need"));
+    assert!(!is_garbage_pdf_title("Deep Learning for Scientific Citation Analysis"));
+
+    let sample_page = "\
+ELSEVIER\n\
+Journal homepage: www.elsevier.com/locate/eswa\n\
+Available online 12 March 2024\n\
+ORIGINAL ARTICLE\n\
+Adaptive Neural Ranking for Offline Reference Managers\n\
+Yudha Islami Sulistya, Jane Doe\n\
+© 2024 Elsevier Ltd. All rights reserved.\n";
+    assert_eq!(
+        extract_first_page_title_hint(sample_page).as_deref(),
+        Some("Adaptive Neural Ranking for Offline Reference Managers")
+    );
+    assert_eq!(extract_year_hint(sample_page), Some(2024));
+}
+
+#[test]
+fn pdf_extracts_xmp_metadata_and_link_annotation_doi() {
+    use sitasia_core::pdf::extract_pdf_bytes;
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+    let content = Content {
+        operations: vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![50.into(), 700.into()]),
+            Operation::new("Tj", vec![Object::string_literal("Plain body without DOI text")]),
+            Operation::new("ET", vec![]),
+        ],
+    };
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+
+    let annot_id = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![50.into(), 700.into(), 200.into(), 720.into()],
+        "A" => dictionary! {
+            "S" => "URI",
+            "URI" => Object::string_literal("https://doi.org/10.1145/3534678.3539999"),
+        },
+    });
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Contents" => content_id,
+        "Resources" => resources_id,
+        "Annots" => vec![annot_id.into()],
+    });
+    let pages = dictionary! {
+        "Type" => "Pages",
+        "Kids" => vec![page_id.into()],
+        "Count" => 1,
+    };
+    doc.objects.insert(pages_id, Object::Dictionary(pages));
+
+    let xmp_xml = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:prism="http://prismstandard.org/namespaces/basic/2.0/">
+      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Self-Hosted Citation Engines at Scale</rdf:li></rdf:Alt></dc:title>
+      <dc:creator><rdf:Seq><rdf:li>Yudha Sulistya</rdf:li><rdf:li>Budi Santoso</rdf:li></rdf:Seq></dc:creator>
+      <prism:publicationName>Journal of Open Science Systems</prism:publicationName>
+      <prism:coverDate>2025-06-15</prism:coverDate>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>"#;
+    let xmp_id = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        xmp_xml.as_bytes().to_vec(),
+    ));
+    let info_id = doc.add_object(dictionary! {
+        "Title" => Object::String(b"1-s2.0-S0000000025000012-main.pdf".to_vec(), StringFormat::Literal),
+    });
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Metadata" => xmp_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.trailer.set("Info", info_id);
+
+    let mut pdf_bytes = Vec::new();
+    doc.save_to(&mut pdf_bytes).unwrap();
+
+    let extracted = extract_pdf_bytes(&pdf_bytes).expect("extract pdf");
+    assert_eq!(
+        extracted.detected_doi.as_deref(),
+        Some("10.1145/3534678.3539999")
+    );
+    assert_eq!(
+        extracted.title_hint.as_deref(),
+        Some("Self-Hosted Citation Engines at Scale")
+    );
+    assert_eq!(
+        extracted.author_hint.as_deref(),
+        Some("Yudha Sulistya; Budi Santoso")
+    );
+    assert_eq!(
+        extracted.venue_hint.as_deref(),
+        Some("Journal of Open Science Systems")
+    );
+    assert_eq!(extracted.year_hint, Some(2025));
+}

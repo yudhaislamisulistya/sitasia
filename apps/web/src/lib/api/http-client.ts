@@ -465,6 +465,13 @@ export class HttpApiClient implements SitasiaApiClient {
     );
   }
 
+  renameAttachment(wid: string, id: string, fileName: string): Promise<Attachment> {
+    return this.requestJson<Attachment>(`/workspaces/${wid}/attachments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ file_name: fileName })
+    });
+  }
+
   deleteAttachment(wid: string, id: string): Promise<void> {
     return this.requestJson<void>(`/workspaces/${wid}/attachments/${id}`, { method: 'DELETE' });
   }
