@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create release if missing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -33,24 +33,26 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   desktop:
-    name: Build Desktop (${{ matrix.target }})
+    name: Build Desktop (${{ matrix.artifact_name }})
     needs: prepare-release
     if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     permissions:
@@ -60,34 +62,34 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
+            primary_target: x86_64-pc-windows-msvc
+            secondary_target: ""
             bundles: msi,nsis
-            artifact_name: sitasia-windows-x86_64
+            artifact_name: windows-x86_64
           - os: macos-latest
-            target: aarch64-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            primary_target: aarch64-apple-darwin
+            secondary_target: x86_64-apple-darwin
             bundles: dmg
-            artifact_name: sitasia-macos-aarch64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            bundles: dmg
-            artifact_name: sitasia-macos-x86_64
+            artifact_name: macos-arm64-and-x64
           - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
+            primary_target: x86_64-unknown-linux-gnu
+            secondary_target: ""
             bundles: appimage,deb
-            artifact_name: sitasia-linux-x86_64
+            artifact_name: linux-x86_64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - name: Install Linux dependencies
         if: matrix.os == 'ubuntu-22.04'
         run: |
@@ -101,9 +103,9 @@ jobs:
             libxdo-dev \
             libssl-dev
       - run: pnpm install --frozen-lockfile
-      - name: Build and publish release bundle
+      - name: Build and publish release bundle (${{ matrix.primary_target }})
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NO_STRIP: "true"
@@ -112,15 +114,34 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Sitasia ${{ github.ref_name }}"
           releaseDraft: false
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - name: Build bundle (workflow dispatch)
+          retryAttempts: 3
+          args: --target ${{ matrix.primary_target }} --bundles ${{ matrix.bundles }}
+      - name: Build and publish release bundle (${{ matrix.secondary_target }})
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.secondary_target != ''
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: "true"
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: "Sitasia ${{ github.ref_name }}"
+          releaseDraft: false
+          retryAttempts: 3
+          args: --target ${{ matrix.secondary_target }} --bundles ${{ matrix.bundles }}
+      - name: Build bundle (workflow dispatch - ${{ matrix.primary_target }})
         if: "!startsWith(github.ref, 'refs/tags/v')"
         env:
           NO_STRIP: "true"
-        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.primary_target }} --bundles ${{ matrix.bundles }}
+      - name: Build bundle (workflow dispatch - ${{ matrix.secondary_target }})
+        if: "!startsWith(github.ref, 'refs/tags/v') && matrix.secondary_target != ''"
+        env:
+          NO_STRIP: "true"
+        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.secondary_target }} --bundles ${{ matrix.bundles }}
       - name: Upload bundle artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact_name }}
-          path: target/${{ matrix.target }}/release/bundle/**/*
+          name: sitasia-${{ matrix.artifact_name }}
+          path: target/*/release/bundle/**/*
           if-no-files-found: warn
