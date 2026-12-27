@@ -169,6 +169,7 @@ const PDF_NAME_TPL_STORAGE_KEY = 'sitasia.pdfFilenameTemplate';
 const AUTO_RENAME_PDF_STORAGE_KEY = 'sitasia.autoRenamePdf';
 const AI_CONFIG_STORAGE_KEY = 'sitasia.aiConfig';
 const S2_API_KEY_STORAGE_KEY = 'sitasia.s2ApiKey';
+const INSPECTOR_OPEN_KEY = 'sitasia.inspector_open';
 
 const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'ollama',
@@ -274,6 +275,7 @@ export class SitasiaStore {
   editingSmartCollection = $state<SmartCollection | null>(null);
   mobileSidebarOpen = $state(false);
   mobileInspectorOpen = $state(false);
+  inspectorOpen = $state(true);
 
   // Desktop Sync & Updater state
   syncStatus = $state<SyncStatus | null>(null);
@@ -687,6 +689,8 @@ export class SitasiaStore {
       if (savedPdfTpl) this.pdfFilenameTemplate = savedPdfTpl;
       const savedAutoRename = localStorage.getItem(AUTO_RENAME_PDF_STORAGE_KEY);
       if (savedAutoRename === '1') this.autoRenamePdf = true;
+      const savedInspector = localStorage.getItem(INSPECTOR_OPEN_KEY);
+      if (savedInspector === 'false') this.inspectorOpen = false;
       const savedS2Key = localStorage.getItem(S2_API_KEY_STORAGE_KEY);
       if (savedS2Key) this.semanticScholarApiKey = savedS2Key;
       const savedAi = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
@@ -802,6 +806,40 @@ export class SitasiaStore {
         ? preferredId
         : this.workspaces[0].id;
     await this.selectWorkspace(nextId);
+  }
+
+  hideInspector(): void {
+    this.inspectorOpen = false;
+    this.mobileInspectorOpen = false;
+    try {
+      localStorage.setItem(INSPECTOR_OPEN_KEY, 'false');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  showInspector(): void {
+    this.inspectorOpen = true;
+    try {
+      localStorage.setItem(INSPECTOR_OPEN_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      this.mobileInspectorOpen = true;
+    }
+  }
+
+  toggleInspector(): void {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      this.mobileInspectorOpen = !this.mobileInspectorOpen;
+      return;
+    }
+    if (this.inspectorOpen) {
+      this.hideInspector();
+    } else {
+      this.showInspector();
+    }
   }
 
   openSettings(tab?: SettingsTab): void {

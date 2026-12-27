@@ -11,6 +11,8 @@
     FileUp,
     GitMerge,
     Loader2,
+    PanelRightClose,
+    PanelRightOpen,
     Plus,
     Quote,
     RefreshCw,
@@ -345,6 +347,29 @@
             <Trash2 class="h-3.5 w-3.5" />
           {/if}
           <span>{app.t('list.emptyTrash')}</span>
+        </button>
+      {/if}
+
+      {#if app.inspectorOpen}
+        <button
+          type="button"
+          aria-label="Hide details panel"
+          title="Hide details panel"
+          class="hidden items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
+          onclick={() => app.hideInspector()}
+        >
+          <PanelRightClose class="h-3.5 w-3.5" />
+        </button>
+      {:else}
+        <button
+          type="button"
+          aria-label="Show details panel"
+          title="Show details panel"
+          class="hidden items-center gap-1 rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-1.5 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/20 lg:inline-flex"
+          onclick={() => app.showInspector()}
+        >
+          <PanelRightOpen class="h-3.5 w-3.5" />
+          <span>Details</span>
         </button>
       {/if}
     </div>
