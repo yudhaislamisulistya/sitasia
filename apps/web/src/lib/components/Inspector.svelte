@@ -30,6 +30,7 @@
     formatFileSize,
     generateCitationKeyFromTemplate,
     getItemSlr,
+    getItemTypeFieldSchema,
     ITEM_TYPE_OPTIONS
   } from '$lib/utils/format';
   import { extractWikilinks, renderMarkdownWithLatex } from '$lib/utils/markdown';
@@ -58,6 +59,9 @@
   let saving = $state(false);
   let checkingPdfMeta = $state(false);
   let checkingPublisherMeta = $state(false);
+  let showAllInfoFields = $state(false);
+
+  const infoSchema = $derived(getItemTypeFieldSchema(formType).fields);
 
   // Notes editor state
   let activeNoteId = $state<string | null>(null);
@@ -985,45 +989,56 @@
             </div>
           </div>
 
-          <div>
-            <label for="ins-venue" class="mb-1 block font-medium text-[var(--text-secondary)]">Journal / Conference</label>
-            <input
-              id="ins-venue"
-              type="text"
-              bind:value={formVenue}
-              class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
+          {#if showAllInfoFields || infoSchema.venue || formVenue.trim()}
+            <div>
+              <label for="ins-venue" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.venue?.label ?? 'Journal / Conference'}</label>
+              <input
+                id="ins-venue"
+                type="text"
+                bind:value={formVenue}
+                placeholder={infoSchema.venue?.placeholder ?? ''}
+                class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+          {/if}
 
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label for="ins-vol" class="mb-1 block font-medium text-[var(--text-secondary)]">Volume</label>
-              <input id="ins-vol" type="text" bind:value={formVolume} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {#if showAllInfoFields || infoSchema.volume || infoSchema.issue || infoSchema.pages || formVolume.trim() || formIssue.trim() || formPages.trim()}
+            <div class="grid grid-cols-3 gap-2">
+              {#if showAllInfoFields || infoSchema.volume || formVolume.trim()}
+                <div>
+                  <label for="ins-vol" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.volume?.label ?? 'Volume'}</label>
+                  <input id="ins-vol" type="text" bind:value={formVolume} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.issue || formIssue.trim()}
+                <div>
+                  <label for="ins-iss" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.issue?.label ?? 'Issue'}</label>
+                  <input id="ins-iss" type="text" bind:value={formIssue} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.pages || formPages.trim()}
+                <div>
+                  <label for="ins-pages" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.pages?.label ?? 'Pages'}</label>
+                  <input id="ins-pages" type="text" bind:value={formPages} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
-            <div>
-              <label for="ins-iss" class="mb-1 block font-medium text-[var(--text-secondary)]">Issue</label>
-              <input id="ins-iss" type="text" bind:value={formIssue} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
-            <div>
-              <label for="ins-pages" class="mb-1 block font-medium text-[var(--text-secondary)]">Pages</label>
-              <input id="ins-pages" type="text" bind:value={formPages} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
-          </div>
+          {/if}
 
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label for="ins-doi" class="mb-1 block font-medium text-[var(--text-secondary)]">DOI</label>
-              <input id="ins-doi" type="text" bind:value={formDoi} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+              <input id="ins-doi" type="text" bind:value={formDoi} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
             </div>
             <div>
               <label for="ins-key" class="mb-1 block font-medium text-[var(--text-secondary)]">Citation key</label>
               <div class="flex gap-1">
-                <input id="ins-key" type="text" bind:value={formKey} class="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                <input id="ins-key" type="text" bind:value={formKey} class="box-border h-[34px] min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
                 <button
                   type="button"
                   title="Regenerate citation key from template"
                   aria-label="Regenerate citation key from template"
-                  class="flex shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
+                  class="box-border flex h-[34px] shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)]"
                   onclick={() => {
                     const parsedYear = formYear.trim() ? Number(formYear) : null;
                     formKey = generateCitationKeyFromTemplate(app.citationKeyTemplate, {
@@ -1040,26 +1055,48 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label for="ins-publisher" class="mb-1 block font-medium text-[var(--text-secondary)]">Publisher</label>
-              <input id="ins-publisher" type="text" bind:value={formPublisher} placeholder="IEEE, ACM, Springer…" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {#if showAllInfoFields || infoSchema.publisher || infoSchema.issn || formPublisher.trim() || formIssn.trim()}
+            <div class="grid grid-cols-2 gap-2">
+              {#if showAllInfoFields || infoSchema.publisher || formPublisher.trim()}
+                <div>
+                  <label for="ins-publisher" class="mb-1 block font-medium text-[var(--text-secondary)]">{infoSchema.publisher?.label ?? 'Publisher'}</label>
+                  <input id="ins-publisher" type="text" bind:value={formPublisher} placeholder="IEEE, ACM, Springer…" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.issn || formIssn.trim()}
+                <div>
+                  <label for="ins-issn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISSN</label>
+                  <input id="ins-issn" type="text" bind:value={formIssn} placeholder="1234-5678" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
-            <div>
-              <label for="ins-issn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISSN</label>
-              <input id="ins-issn" type="text" bind:value={formIssn} placeholder="1234-5678" class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
-          </div>
+          {/if}
 
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label for="ins-arxiv" class="mb-1 block font-medium text-[var(--text-secondary)]">arXiv ID</label>
-              <input id="ins-arxiv" type="text" bind:value={formArxiv} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+          {#if showAllInfoFields || infoSchema.arxiv_id || infoSchema.isbn || formArxiv.trim() || formIsbn.trim()}
+            <div class="grid grid-cols-2 gap-2">
+              {#if showAllInfoFields || infoSchema.arxiv_id || formArxiv.trim()}
+                <div>
+                  <label for="ins-arxiv" class="mb-1 block font-medium text-[var(--text-secondary)]">arXiv ID</label>
+                  <input id="ins-arxiv" type="text" bind:value={formArxiv} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
+              {#if showAllInfoFields || infoSchema.isbn || formIsbn.trim()}
+                <div>
+                  <label for="ins-isbn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISBN</label>
+                  <input id="ins-isbn" type="text" bind:value={formIsbn} class="box-border h-[34px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
+                </div>
+              {/if}
             </div>
-            <div>
-              <label for="ins-isbn" class="mb-1 block font-medium text-[var(--text-secondary)]">ISBN</label>
-              <input id="ins-isbn" type="text" bind:value={formIsbn} class="w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none" />
-            </div>
+          {/if}
+
+          <div class="flex justify-end">
+            <button
+              type="button"
+              onclick={() => (showAllInfoFields = !showAllInfoFields)}
+              class="text-[11px] font-medium text-[var(--accent)] hover:underline"
+            >
+              {showAllInfoFields ? 'Hide extra fields for this type' : 'Show all fields'}
+            </button>
           </div>
 
           <div>

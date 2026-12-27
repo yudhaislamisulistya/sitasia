@@ -516,3 +516,125 @@ export function analyzeCitationCompleteness(
     missingRecommended
   };
 }
+
+export type ItemTypeFieldKey =
+  | 'venue'
+  | 'volume'
+  | 'issue'
+  | 'pages'
+  | 'publisher'
+  | 'doi'
+  | 'issn'
+  | 'isbn'
+  | 'arxiv_id'
+  | 'date_issued'
+  | 'url';
+
+export interface ItemTypeFieldSchema {
+  fields: Partial<Record<ItemTypeFieldKey, { label: string; placeholder: string }>>;
+}
+
+export function getItemTypeFieldSchema(type: ItemType): ItemTypeFieldSchema {
+  switch (type) {
+    case 'article-journal':
+      return {
+        fields: {
+          venue: { label: 'Journal name', placeholder: 'Nature, IEEE Access…' },
+          volume: { label: 'Volume', placeholder: '12' },
+          issue: { label: 'Issue', placeholder: '3' },
+          pages: { label: 'Pages', placeholder: '101-118' },
+          doi: { label: 'DOI', placeholder: '10.1038/...' },
+          issn: { label: 'ISSN', placeholder: '0028-0836' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'paper-conference':
+      return {
+        fields: {
+          venue: { label: 'Conference / Proceedings', placeholder: 'IEEE ICC, NeurIPS…' },
+          publisher: { label: 'Publisher', placeholder: 'IEEE, ACM, Springer…' },
+          pages: { label: 'Pages', placeholder: '45-52' },
+          doi: { label: 'DOI', placeholder: '10.1145/...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'book':
+      return {
+        fields: {
+          publisher: { label: 'Publisher', placeholder: 'MIT Press, Erlangga…' },
+          isbn: { label: 'ISBN', placeholder: '978-0-262-03561-3' },
+          pages: { label: 'Total pages', placeholder: '420' },
+          doi: { label: 'DOI', placeholder: '10.1007/...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'chapter':
+      return {
+        fields: {
+          venue: { label: 'Book title', placeholder: 'Handbook of AI…' },
+          publisher: { label: 'Publisher', placeholder: 'Springer…' },
+          pages: { label: 'Pages', placeholder: '210-238' },
+          isbn: { label: 'ISBN', placeholder: '978-...' },
+          doi: { label: 'DOI', placeholder: '10.1007/...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'thesis':
+      return {
+        fields: {
+          publisher: { label: 'University / Institution', placeholder: 'Institut Teknologi Bandung…' },
+          venue: { label: 'Department / Degree', placeholder: 'Doctoral dissertation, Informatics' },
+          pages: { label: 'Total pages', placeholder: '165' },
+          doi: { label: 'DOI', placeholder: '10.xxxx/...' },
+          url: { label: 'Repository URL', placeholder: 'https://...' }
+        }
+      };
+    case 'report':
+      return {
+        fields: {
+          publisher: { label: 'Institution / Organization', placeholder: 'NIST, WHO…' },
+          issue: { label: 'Report number', placeholder: 'TR-2025-01' },
+          pages: { label: 'Pages', placeholder: '64' },
+          doi: { label: 'DOI', placeholder: '10.xxxx/...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'article':
+      return {
+        fields: {
+          venue: { label: 'Preprint server / Repository', placeholder: 'arXiv, bioRxiv…' },
+          arxiv_id: { label: 'arXiv ID', placeholder: '2401.12345' },
+          doi: { label: 'DOI', placeholder: '10.48550/arXiv...' },
+          url: { label: 'URL', placeholder: 'https://arxiv.org/abs/...' }
+        }
+      };
+    case 'webpage':
+      return {
+        fields: {
+          venue: { label: 'Website name', placeholder: 'MDN, Rust Book…' },
+          date_issued: { label: 'Published / Accessed date', placeholder: '2026-12-27' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    case 'dataset':
+    case 'software':
+      return {
+        fields: {
+          publisher: { label: 'Repository / Publisher', placeholder: 'Zenodo, GitHub…' },
+          issue: { label: 'Version', placeholder: 'v1.2.0' },
+          doi: { label: 'DOI', placeholder: '10.5281/zenodo...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+    default:
+      return {
+        fields: {
+          venue: { label: 'Source / Venue', placeholder: 'Journal, archive, or source' },
+          publisher: { label: 'Publisher', placeholder: 'Publisher or institution' },
+          pages: { label: 'Pages', placeholder: '1-10' },
+          doi: { label: 'DOI', placeholder: '10.xxxx/...' },
+          url: { label: 'URL', placeholder: 'https://...' }
+        }
+      };
+  }
+}
