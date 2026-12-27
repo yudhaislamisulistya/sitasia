@@ -894,7 +894,7 @@ async fn delete_group_workspace_cascades_and_protects_personal() {
         .expect("items empty");
     assert!(group_items.is_empty());
     let hits = db
-        .search(
+        .search_items(
             group.id,
             SearchParams {
                 q: "Ephemeral".to_string(),
