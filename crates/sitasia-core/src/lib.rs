@@ -11,6 +11,7 @@ pub mod lookup;
 pub mod models;
 pub mod parsers;
 pub mod pdf;
+pub mod plugins;
 
 pub use error::{CoreError, CoreResult};
 pub use models::{

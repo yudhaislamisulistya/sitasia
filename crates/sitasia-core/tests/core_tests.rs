@@ -1213,3 +1213,96 @@ fn indonesian_csl_presets_format_dkk_and_numeric() {
     assert_eq!(id_num.in_text[1], "[2]");
     assert!(id_num.bibliography[0].contains("[1]"));
 }
+
+#[test]
+fn plugins_word_manifest_and_libreoffice_oxt_zip_archive() {
+    use sitasia_core::plugins::{
+        build_libreoffice_oxt_bytes, crc32_ieee, google_docs_bundle, render_word_manifest_xml,
+        sanitize_plugin_origin, GOOGLE_DOCS_APPSSCRIPT_JSON, GOOGLE_DOCS_CODE_GS,
+        GOOGLE_DOCS_SIDEBAR_HTML, LIBREOFFICE_ADDONS_XCU, LIBREOFFICE_DESCRIPTION_XML,
+        LIBREOFFICE_MANIFEST_XML, LIBREOFFICE_WRITER_PY, WORD_ADDIN_CSS, WORD_ADDIN_HTML,
+        WORD_ADDIN_JS,
+    };
+
+    assert_eq!(
+        sanitize_plugin_origin("http://127.0.0.1:23119").unwrap(),
+        "http://127.0.0.1:23119"
+    );
+    assert_eq!(
+        sanitize_plugin_origin("https://sitasia.example.com/").unwrap(),
+        "https://sitasia.example.com"
+    );
+    assert!(sanitize_plugin_origin("javascript:alert(1)").is_err());
+    assert!(sanitize_plugin_origin("https://evil.example/<script>").is_err());
+
+    let manifest = render_word_manifest_xml(
+        "https://sitasia.example.com/word-addin/index.html?a=1&b=2",
+        "0.2.0",
+    );
+    assert!(manifest.contains("<Version>0.2.0.0</Version>"));
+    assert!(manifest.contains(
+        r#"<SourceLocation DefaultValue="https://sitasia.example.com/word-addin/index.html?a=1&amp;b=2" />"#
+    ));
+
+    // Standard IEEE CRC-32 check vector ("123456789" -> 0xCBF43926).
+    assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+
+    let oxt = build_libreoffice_oxt_bytes();
+    assert!(oxt.starts_with(b"PK\x03\x04"));
+    assert!(oxt.len() > 100);
+    let eocd_pos = oxt.len() - 22;
+    assert_eq!(&oxt[eocd_pos..eocd_pos + 4], b"PK\x05\x06");
+    let total_entries = u16::from_le_bytes([oxt[eocd_pos + 10], oxt[eocd_pos + 11]]);
+    assert_eq!(total_entries, 4);
+    let oxt_lossy = String::from_utf8_lossy(&oxt);
+    for entry in [
+        "META-INF/manifest.xml",
+        "description.xml",
+        "Addons.xcu",
+        "python/sitasia_writer.py",
+    ] {
+        assert!(oxt_lossy.contains(entry), "missing entry {entry} in .oxt");
+    }
+
+    let bundle = google_docs_bundle();
+    assert!(bundle.appsscript_json.contains("\"V8\""));
+    assert!(bundle.code_gs.contains("function onOpen("));
+    assert!(bundle.sidebar_html.contains("google.script.run"));
+
+    // Guard against drift between embedded assets in sitasia-core and extensions/ when present.
+    let ext_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+    if ext_root.exists() {
+        let pairs: &[(&str, &str)] = &[
+            ("word-addin/index.html", WORD_ADDIN_HTML),
+            ("word-addin/taskpane.css", WORD_ADDIN_CSS),
+            ("word-addin/taskpane.js", WORD_ADDIN_JS),
+            (
+                "libreoffice-writer/META-INF/manifest.xml",
+                LIBREOFFICE_MANIFEST_XML,
+            ),
+            (
+                "libreoffice-writer/description.xml",
+                LIBREOFFICE_DESCRIPTION_XML,
+            ),
+            ("libreoffice-writer/Addons.xcu", LIBREOFFICE_ADDONS_XCU),
+            (
+                "libreoffice-writer/python/sitasia_writer.py",
+                LIBREOFFICE_WRITER_PY,
+            ),
+            (
+                "google-docs-addon/appsscript.json",
+                GOOGLE_DOCS_APPSSCRIPT_JSON,
+            ),
+            ("google-docs-addon/Code.gs", GOOGLE_DOCS_CODE_GS),
+            ("google-docs-addon/Sidebar.html", GOOGLE_DOCS_SIDEBAR_HTML),
+        ];
+        for (rel, embedded) in pairs {
+            let disk = std::fs::read_to_string(ext_root.join(rel))
+                .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+            assert_eq!(
+                embedded, disk,
+                "embedded plugin asset {rel} drifted from extensions/{rel}"
+            );
+        }
+    }
+}

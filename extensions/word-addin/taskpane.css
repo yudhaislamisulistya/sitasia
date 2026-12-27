@@ -102,6 +102,12 @@ body {
   color: var(--muted);
 }
 
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .row,
 .search-row {
   display: flex;
@@ -110,6 +116,7 @@ body {
 
 input[type='search'],
 input[type='url'],
+input[type='password'],
 select {
   width: 100%;
   padding: 7px 9px;

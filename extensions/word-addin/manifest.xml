@@ -8,12 +8,12 @@
   <ProviderName>Sitasia</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Sitasia Cite" />
-  <Description DefaultValue="Insert scientific citations and bibliographies from Sitasia Desktop via Local Bridge (127.0.0.1:23119)." />
+  <Description DefaultValue="Insert scientific citations and bibliographies from Sitasia Desktop (127.0.0.1:23119) or Sitasia Self-Hosted Server." />
   <Hosts>
     <Host Name="Document" />
   </Hosts>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://localhost:3000/index.html" />
+    <SourceLocation DefaultValue="http://127.0.0.1:23119/word-addin/index.html" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
 </OfficeApp>

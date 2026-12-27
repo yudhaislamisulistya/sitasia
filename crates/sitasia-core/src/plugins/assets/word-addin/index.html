@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sitasia Cite — Microsoft Word</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <link rel="stylesheet" href="./taskpane.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div>
+          <h1>Sitasia Cite</h1>
+          <p id="bridge-status" class="status status-checking">Connecting…</p>
+        </div>
+      </div>
+      <button id="toggle-settings" type="button" class="icon-btn" title="Connection settings">
+        Settings
+      </button>
+    </header>
+
+    <section id="settings-panel" class="panel hidden" aria-label="Connection settings">
+      <div class="stack">
+        <div class="field">
+          <label class="label" for="mode-select">Connection Mode</label>
+          <select id="mode-select">
+            <option value="desktop">Sitasia Desktop (Local Bridge)</option>
+            <option value="server">Sitasia Self-Hosted Server</option>
+          </select>
+        </div>
+
+        <div id="desktop-settings" class="field">
+          <label class="label" for="bridge-url-input">Sitasia Desktop Bridge URL</label>
+          <input id="bridge-url-input" type="url" value="http://127.0.0.1:23119" />
+        </div>
+
+        <div id="server-settings" class="stack hidden">
+          <div class="field">
+            <label class="label" for="server-url-input">Sitasia Server URL</label>
+            <input id="server-url-input" type="url" placeholder="https://sitasia.example.com" />
+          </div>
+          <div class="field">
+            <label class="label" for="server-api-key-input">API Key (Settings → API Keys)</label>
+            <input
+              id="server-api-key-input"
+              type="password"
+              autocomplete="off"
+              placeholder="sit_..."
+            />
+          </div>
+          <div class="field">
+            <label class="label" for="workspace-select">Workspace</label>
+            <select id="workspace-select">
+              <option value="">Connect to load workspaces…</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="save-bridge-url" type="button" class="btn btn-secondary btn-block">
+          Save &amp; Reconnect
+        </button>
+      </div>
+    </section>
+
+    <main class="main">
+      <div class="field">
+        <label class="label" for="style-select">Citation Style</label>
+        <select id="style-select">
+          <option value="apa">APA 7th Edition</option>
+          <option value="ieee">IEEE</option>
+          <option value="vancouver">Vancouver (NLM)</option>
+          <option value="chicago">Chicago Author-Date</option>
+          <option value="harvard">Harvard</option>
+          <option value="mla">MLA</option>
+          <option value="indonesia-author-date">Indonesia Author-Date (dkk.)</option>
+          <option value="indonesia-ieee">Indonesia IEEE (Numeric)</option>
+        </select>
+      </div>
+
+      <form id="search-form" class="search-row">
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Search title, author, DOI…"
+          autocomplete="off"
+        />
+        <button type="submit" class="btn btn-primary">Search</button>
+      </form>
+
+      <div id="feedback" class="feedback hidden" role="status"></div>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Library Matches</h2>
+          <button id="refresh-btn" type="button" class="link-btn">Reconnect</button>
+        </div>
+        <ul id="results-list" class="list">
+          <li class="empty">Type a query or press Search to browse your Sitasia library.</li>
+        </ul>
+      </section>
+
+      <div class="actions">
+        <button id="insert-citation-btn" type="button" class="btn btn-primary btn-block" disabled>
+          Insert Citation
+        </button>
+      </div>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Cited in Document (<span id="cited-count">0</span>)</h2>
+          <button id="clear-cited-btn" type="button" class="link-btn">Clear</button>
+        </div>
+        <ul id="cited-list" class="list list-compact">
+          <li class="empty">No citations inserted yet.</li>
+        </ul>
+        <button id="insert-bib-btn" type="button" class="btn btn-secondary btn-block" disabled>
+          Insert / Update Bibliography
+        </button>
+      </section>
+    </main>
+
+    <script type="module" src="./taskpane.js"></script>
+  </body>
+</html>
