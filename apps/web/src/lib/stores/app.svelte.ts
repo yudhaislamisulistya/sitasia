@@ -107,6 +107,7 @@ export class SitasiaStore {
   // Scoped cache for the currently selected item
   selectedItemId = $state<string | null>(null);
   selectedIds = $state<string[]>([]);
+  checkedIds = $state<string[]>([]);
   selectedAttachments = $state<Attachment[]>([]);
   selectedNotes = $state<Note[]>([]);
   workspaceNotes = $state<Note[]>([]);
@@ -481,6 +482,7 @@ export class SitasiaStore {
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.checkedIds = [];
   }
 
   async loadWorkspaces(preferredId?: string): Promise<void> {
@@ -645,6 +647,7 @@ export class SitasiaStore {
     this.activeTabId = 'library';
     this.selectedItemId = null;
     this.selectedIds = [];
+    this.checkedIds = [];
     this.loadSmartCollections(wid);
     await this.refreshWorkspaceData();
   }
@@ -762,6 +765,33 @@ export class SitasiaStore {
         this.semanticSearching = false;
       }
     }, this.semanticSearchEnabled ? 350 : 180);
+  }
+
+  toggleChecked(itemId: string): void {
+    if (this.checkedIds.includes(itemId)) {
+      this.checkedIds = this.checkedIds.filter((id) => id !== itemId);
+    } else {
+      this.checkedIds = [...this.checkedIds, itemId];
+    }
+  }
+
+  setCheckedIds(ids: string[]): void {
+    this.checkedIds = Array.from(new Set(ids));
+  }
+
+  toggleCheckAll(visibleIds: string[]): void {
+    if (visibleIds.length === 0) return;
+    const allChecked = visibleIds.every((id) => this.checkedIds.includes(id));
+    if (allChecked) {
+      const drop = new Set(visibleIds);
+      this.checkedIds = this.checkedIds.filter((id) => !drop.has(id));
+    } else {
+      this.checkedIds = Array.from(new Set([...this.checkedIds, ...visibleIds]));
+    }
+  }
+
+  clearChecked(): void {
+    this.checkedIds = [];
   }
 
   async selectItem(itemId: string | null, opts: { multi?: boolean; openDrawer?: boolean } = {}): Promise<void> {
@@ -972,11 +1002,13 @@ export class SitasiaStore {
   async quickCopyCitation(itemIds?: string[]): Promise<void> {
     const ids = itemIds && itemIds.length > 0
       ? itemIds
-      : this.selectedIds.length > 0
-        ? this.selectedIds
-        : this.selectedItemId
-          ? [this.selectedItemId]
-          : [];
+      : this.checkedIds.length > 0
+        ? this.checkedIds
+        : this.selectedIds.length > 0
+          ? this.selectedIds
+          : this.selectedItemId
+            ? [this.selectedItemId]
+            : [];
     if (ids.length === 0) {
       this.notify('Select a reference first to copy a citation', 'info');
       return;

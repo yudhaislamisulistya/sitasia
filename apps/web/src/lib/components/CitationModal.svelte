@@ -16,11 +16,13 @@
   let customXml = $state('');
 
   const targetIds = $derived(
-    app.selectedIds.length > 0
-      ? app.selectedIds
-      : app.selectedItemId
-        ? [app.selectedItemId]
-        : []
+    app.checkedIds.length > 0
+      ? app.checkedIds
+      : app.selectedIds.length > 0
+        ? app.selectedIds
+        : app.selectedItemId
+          ? [app.selectedItemId]
+          : []
   );
 
   $effect(() => {

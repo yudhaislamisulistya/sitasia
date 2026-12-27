@@ -71,6 +71,14 @@
       )
   );
 
+  const checkedSet = $derived(new Set(app.checkedIds));
+  const allVisibleChecked = $derived(
+    items.length > 0 && items.every((item) => checkedSet.has(item.id))
+  );
+  const someVisibleChecked = $derived(
+    items.some((item) => checkedSet.has(item.id))
+  );
+
   function rowIsSelected(id: string): boolean {
     return app.selectedItemId === id || app.selectedIds.includes(id);
   }
@@ -164,7 +172,7 @@
 
       <button
         type="button"
-        disabled={app.selectedIds.length === 0 && !app.selectedItemId}
+        disabled={app.checkedIds.length === 0 && app.selectedIds.length === 0 && !app.selectedItemId}
         class="flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45"
         onclick={() => (app.citationModalOpen = true)}
       >
@@ -321,6 +329,33 @@
       {/if}
     </div>
   {:else}
+    <div class="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-canvas)]/40 px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+      <div class="flex items-center gap-2.5">
+        <label class="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={allVisibleChecked}
+            indeterminate={someVisibleChecked && !allVisibleChecked}
+            onchange={() => app.toggleCheckAll(items.map((i) => i.id))}
+            class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
+          />
+          <span>Select all ({items.length})</span>
+        </label>
+        {#if app.checkedIds.length > 0}
+          <span class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 tabular-nums text-[10px] font-medium text-[var(--accent-text)]">
+            {app.checkedIds.length} checked
+          </span>
+          <button
+            type="button"
+            class="text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline"
+            onclick={() => app.clearChecked()}
+          >
+            Clear
+          </button>
+        {/if}
+      </div>
+    </div>
+
     <div bind:this={scrollEl} class="min-h-0 flex-1 overflow-y-auto">
       <div
         class="relative w-full"
@@ -329,72 +364,98 @@
         {#each $virtualizer.getVirtualItems() as virtualRow (items[virtualRow.index]?.id ?? virtualRow.index)}
           {#if items[virtualRow.index]}
             <div
-              class="absolute left-0 top-0 w-full border-b border-[var(--border)]"
-              style={`height: ${virtualRow.size}px; transform: translateY(${virtualRow.start}px);`}
-            >
-              <button
-                type="button"
-                class="flex h-full w-full flex-col justify-center px-4 py-2 text-left transition-colors {rowIsSelected(items[virtualRow.index].id)
+              class="absolute left-0 top-0 w-full border-b border-[var(--border)] transition-colors {checkedSet.has(items[virtualRow.index].id)
+                ? 'bg-[var(--accent-soft)]/55 ring-1 ring-inset ring-[var(--accent)]/25'
+                : rowIsSelected(items[virtualRow.index].id)
                   ? 'bg-[var(--bg-selected)]'
                   : 'hover:bg-[var(--bg-hover)]'}"
-                onclick={(e) => app.selectItem(items[virtualRow.index].id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
-              >
-                <div class="flex items-start justify-between gap-2">
-                  <div class="flex min-w-0 items-center gap-2">
-                    {#if !items[virtualRow.index].is_read}
-                      <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
-                    {/if}
-                    <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
-                      {items[virtualRow.index].title}
-                    </span>
+              style={`height: ${virtualRow.size}px; transform: translateY(${virtualRow.start}px);`}
+            >
+              <div class="flex h-full w-full items-center gap-2 px-3 py-1.5">
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${items[virtualRow.index].title}`}
+                    checked={checkedSet.has(items[virtualRow.index].id)}
+                    onchange={() => app.toggleChecked(items[virtualRow.index].id)}
+                    class="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)]"
+                  />
+                  <button
+                    type="button"
+                    aria-label={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    title={items[virtualRow.index].is_favorite ? 'Remove from favorites' : 'Add to favorites'}
+                    class="flex h-6 w-6 items-center justify-center rounded transition-colors hover:bg-[var(--bg-hover)] {items[virtualRow.index].is_favorite
+                      ? 'text-amber-500'
+                      : 'text-[var(--text-muted)] hover:text-amber-500'}"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      const current = items[virtualRow.index];
+                      void app.updateItem(current.id, { is_favorite: !current.is_favorite });
+                    }}
+                  >
+                    <Star class="h-3.5 w-3.5 {items[virtualRow.index].is_favorite ? 'fill-amber-400 text-amber-400' : ''}" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  class="flex min-w-0 flex-1 flex-col justify-center py-0.5 text-left"
+                  onclick={(e) => app.selectItem(items[virtualRow.index].id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="flex min-w-0 items-center gap-2">
+                      {#if !items[virtualRow.index].is_read}
+                        <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
+                      {/if}
+                      <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
+                        {items[virtualRow.index].title}
+                      </span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1.5">
+                      {#if items[virtualRow.index].year}
+                        <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
+                          {items[virtualRow.index].year}
+                        </span>
+                      {/if}
+                    </div>
                   </div>
-                  <div class="flex shrink-0 items-center gap-1.5">
-                    {#if items[virtualRow.index].is_favorite}
-                      <Star class="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-label="Favorite" />
+
+                  <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    <span class="truncate">{formatAuthorsShort(items[virtualRow.index].authors)}</span>
+                    {#if items[virtualRow.index].venue}
+                      <span class="text-[var(--border-strong)]" aria-hidden="true">|</span>
+                      <span class="truncate italic text-[var(--text-muted)]">{items[virtualRow.index].venue}</span>
                     {/if}
-                    {#if items[virtualRow.index].year}
-                      <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
-                        {items[virtualRow.index].year}
+                  </div>
+
+                  <div class="mt-1 flex items-center gap-1.5 text-[11px]">
+                    <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                      {formatItemType(items[virtualRow.index].item_type)}
+                    </span>
+                    {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
+                      <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        {getItemSlr(items[virtualRow.index]).sinta_quartile}
                       </span>
                     {/if}
+                    {#if items[virtualRow.index].extra_json?.retracted === true}
+                      <span
+                        class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
+                        title="This publication has been flagged as retracted"
+                      >
+                        Retracted
+                      </span>
+                    {/if}
+                    <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                      {items[virtualRow.index].citation_key}
+                    </span>
+                    {#each rowMatchedSources(items[virtualRow.index].id) as source (source)}
+                      <span class="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                        match: {source}
+                      </span>
+                    {/each}
                   </div>
-                </div>
-
-                <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <span class="truncate">{formatAuthorsShort(items[virtualRow.index].authors)}</span>
-                  {#if items[virtualRow.index].venue}
-                    <span class="text-[var(--border-strong)]" aria-hidden="true">|</span>
-                    <span class="truncate italic text-[var(--text-muted)]">{items[virtualRow.index].venue}</span>
-                  {/if}
-                </div>
-
-                <div class="mt-1 flex items-center gap-1.5 text-[11px]">
-                  <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                    {formatItemType(items[virtualRow.index].item_type)}
-                  </span>
-                  {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
-                    <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                      {getItemSlr(items[virtualRow.index]).sinta_quartile}
-                    </span>
-                  {/if}
-                  {#if items[virtualRow.index].extra_json?.retracted === true}
-                    <span
-                      class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
-                      title="This publication has been flagged as retracted"
-                    >
-                      Retracted
-                    </span>
-                  {/if}
-                  <span class="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                    {items[virtualRow.index].citation_key}
-                  </span>
-                  {#each rowMatchedSources(items[virtualRow.index].id) as source (source)}
-                    <span class="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                      match: {source}
-                    </span>
-                  {/each}
-                </div>
-              </button>
+                </button>
+              </div>
             </div>
           {/if}
         {/each}
