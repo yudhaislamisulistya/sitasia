@@ -1997,3 +1997,70 @@ fn bibtex_mendeley_empty_and_missing_keys_import_cleanly() {
         assert!(!key.starts_with("__sitasia_empty_key_"));
     }
 }
+
+#[test]
+fn parse_bibtex_recovers_from_unclosed_brace_and_eof() {
+    let raw = r#"
+@article{first2023,
+  title = {Healthy First Paper},
+  author = {Alice Smith},
+  journal = {Journal A},
+  year = {2023}
+}
+@article{broken2024,
+  title = {Mendeley Paper With Unclosed Brace},
+  author = {Bob Jones and Carol Lee},
+  abstract = {Formula {x = \frac{1}{2} without closing brace in abstract},
+  journal = {Journal B},
+  year = {2024},
+  doi = {10.1000/broken2024}
+}
+@inproceedings{truncated2025,
+  title = {Paper Truncated At EOF},
+  author = {Dan Tan},
+  booktitle = {Conf C},
+  year = {2025}
+"#;
+    let parsed = parse_bibtex(raw).expect("must recover from unclosed brace and EOF truncation");
+    assert_eq!(parsed.len(), 3, "all 3 entries should be recovered");
+    assert_eq!(parsed[0].title, "Healthy First Paper");
+    assert_eq!(parsed[1].doi.as_deref(), Some("10.1000/broken2024"));
+    assert_eq!(parsed[2].title, "Paper Truncated At EOF");
+}
+
+#[test]
+fn parse_bibtex_handles_large_mendeley_batch_with_corrupted_entries() {
+    let mut raw = String::new();
+    for i in 0..250 {
+        if i == 42 {
+            raw.push_str(&format!(
+                "@article{{key{i},\n  title = {{Paper {i} With Stray {{ Brace}},\n  author = {{Author, Test}},\n  year = {{2024}},\n  abstract = {{Unclosed {{brace here}}\n}}\n"
+            ));
+        } else if i == 150 {
+            raw.push_str(&format!(
+                "@article{{,\n  title = {{Empty Key Paper {i}}},\n  author = {{Author, Test}},\n  year = {{2023}}\n}}\n"
+            ));
+        } else if i == 249 {
+            raw.push_str(&format!(
+                "@inproceedings{{dup_key,\n  title = {{Final Truncated Paper {i}}},\n  author = {{Author, Test}},\n  booktitle = {{Conf X}},\n  year = {{2025}}\n"
+            ));
+        } else {
+            let key = if i % 25 == 0 {
+                "dup_key".to_string()
+            } else {
+                format!("key{i}")
+            };
+            raw.push_str(&format!(
+                "@article{{{key},\n  title = {{Valid Paper {i}}},\n  author = {{Doe, Jane}},\n  journal = {{Journal Test}},\n  year = {{{}}}\n}}\n",
+                2000 + (i % 25)
+            ));
+        }
+    }
+    let parsed = parse_bibtex(&raw).expect("250-entry corrupted Mendeley batch must parse");
+    assert_eq!(parsed.len(), 250, "expected all 250 entries to be recovered");
+    let keys: std::collections::HashSet<String> = parsed
+        .iter()
+        .map(|d| d.citation_key.clone().expect("citation key"))
+        .collect();
+    assert_eq!(keys.len(), 250, "all 250 citation keys must be unique");
+}

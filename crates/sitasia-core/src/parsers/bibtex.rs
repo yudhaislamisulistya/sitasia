@@ -262,7 +262,747 @@ pub fn deduplicate_bibtex_keys(input: &str) -> String {
     out
 }
 
+const KNOWN_BIBTEX_TYPES: &[&str] = &[
+    "article",
+    "book",
+    "booklet",
+    "conference",
+    "inbook",
+    "incollection",
+    "inproceedings",
+    "manual",
+    "mastersthesis",
+    "misc",
+    "phdthesis",
+    "proceedings",
+    "techreport",
+    "unpublished",
+    "online",
+    "electronic",
+    "www",
+    "thesis",
+    "report",
+    "dataset",
+    "software",
+    "patent",
+    "periodical",
+    "collection",
+    "reference",
+    "mvbook",
+    "mvcollection",
+    "bookinbook",
+    "suppbook",
+    "suppcollection",
+    "suppperiodical",
+    "artwork",
+    "audio",
+    "bibnote",
+    "commentary",
+    "image",
+    "jurisdiction",
+    "legislation",
+    "legal",
+    "letter",
+    "movie",
+    "music",
+    "performance",
+    "review",
+    "standard",
+    "video",
+];
+
+fn detect_line_entry_header(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start().trim_start_matches('\u{feff}');
+    let rest = trimmed.strip_prefix('@')?;
+    let mut end = 0usize;
+    for (idx, ch) in rest.char_indices() {
+        if ch.is_ascii_alphabetic() || ch == '_' || ch == '-' {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return None;
+    }
+    let entry_type = &rest[..end];
+    let after = rest[end..].trim_start();
+    if !(after.starts_with('{') || after.starts_with('(')) {
+        return None;
+    }
+    let lower = entry_type.to_ascii_lowercase();
+    if matches!(lower.as_str(), "string" | "preamble" | "comment")
+        || KNOWN_BIBTEX_TYPES.contains(&lower.as_str())
+    {
+        return Some(entry_type);
+    }
+    None
+}
+
+/// Split raw BibTeX text into `(strings_preamble, entry_chunks)` by matching line-start
+/// `@<known_type>{` / `@<known_type>(` headers so a single unclosed brace cannot swallow
+/// the rest of a large Mendeley export.
+fn split_bibtex_entries(input: &str) -> (String, Vec<String>) {
+    let mut preamble = String::new();
+    let mut entries: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_special = false;
+
+    for line in input.split_inclusive('\n') {
+        if let Some(entry_type) = detect_line_entry_header(line) {
+            let trimmed_prev = current.trim();
+            if !trimmed_prev.is_empty() {
+                if in_special {
+                    preamble.push_str(&current);
+                    preamble.push('\n');
+                } else {
+                    entries.push(current);
+                }
+            }
+            current = String::from(line);
+            let lower = entry_type.to_ascii_lowercase();
+            in_special = matches!(lower.as_str(), "string" | "preamble" | "comment");
+        } else {
+            current.push_str(line);
+        }
+    }
+
+    if !current.trim().is_empty() {
+        if in_special {
+            preamble.push_str(&current);
+            preamble.push('\n');
+        } else {
+            entries.push(current);
+        }
+    }
+
+    (preamble, entries)
+}
+
+/// Balance unescaped `{` and `}` within a single entry chunk and normalize empty/duplicate keys.
+fn balance_bibtex_chunk(
+    raw_chunk: &str,
+    used_lower: &mut HashSet<String>,
+    empty_counter: &mut usize,
+) -> String {
+    let mut chunk = raw_chunk.trim().to_string();
+    let bytes = chunk.as_bytes();
+
+    // Ensure the entry key header is valid & unique before balancing braces
+    if let Some(open_pos) = chunk.find(['{', '(']) {
+        let open = bytes[open_pos];
+        let close = if open == b'{' { b'}' } else { b')' };
+        let key_start = open_pos + 1;
+        let mut p = key_start;
+        while p < bytes.len() && bytes[p] != b',' && bytes[p] != b'=' && bytes[p] != close {
+            p += 1;
+        }
+        if p < bytes.len() && bytes[p] == b',' {
+            let trimmed_key = chunk[key_start..p].trim();
+            let unique_key = if trimmed_key.is_empty() {
+                *empty_counter += 1;
+                let synth = format!("{EMPTY_KEY_SENTINEL_PREFIX}{empty_counter}");
+                disambiguate_citation_key(&synth, used_lower)
+            } else {
+                disambiguate_citation_key(trimmed_key, used_lower)
+            };
+            chunk = format!(
+                "{}{unique_key},{}",
+                &chunk[..key_start],
+                &chunk[p + 1..]
+            );
+        } else if p < bytes.len() && bytes[p] == b'=' {
+            *empty_counter += 1;
+            let synth = format!("{EMPTY_KEY_SENTINEL_PREFIX}{empty_counter}");
+            let unique_key = disambiguate_citation_key(&synth, used_lower);
+            chunk = format!(
+                "{}{unique_key},{}",
+                &chunk[..key_start],
+                &chunk[key_start..]
+            );
+        }
+    }
+
+    // Balance unescaped curly braces
+    let mut depth: i64 = 0;
+    let mut min_depth_seen = false;
+    let cb = chunk.as_bytes();
+    let mut i = 0usize;
+    let mut cleaned = String::with_capacity(chunk.len() + 8);
+    while i < cb.len() {
+        if cb[i] == b'\\' && i + 1 < cb.len() {
+            let ch_len = chunk[i + 1..].chars().next().map_or(1, char::len_utf8);
+            cleaned.push_str(&chunk[i..i + 1 + ch_len]);
+            i += 1 + ch_len;
+            continue;
+        }
+        if cb[i] == b'{' {
+            depth += 1;
+            cleaned.push('{');
+        } else if cb[i] == b'}' {
+            if depth > 0 {
+                depth -= 1;
+                cleaned.push('}');
+            } else {
+                // Drop stray unmatched closing braces outside root entry
+                min_depth_seen = true;
+            }
+        } else {
+            let ch = chunk[i..].chars().next().unwrap_or('\0');
+            cleaned.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        i += 1;
+    }
+    let _ = min_depth_seen;
+
+    while depth > 0 {
+        cleaned.push('}');
+        depth -= 1;
+    }
+
+    cleaned
+}
+
+fn map_raw_type_str_to_item_type(raw_type: &str) -> ItemType {
+    match raw_type.to_ascii_lowercase().as_str() {
+        "article" => ItemType::ArticleJournal,
+        "inproceedings" | "proceedings" | "conference" => ItemType::PaperConference,
+        "book" | "mvbook" | "collection" | "mvcollection" => ItemType::Book,
+        "inbook" | "incollection" | "bookinbook" => ItemType::Chapter,
+        "thesis" | "phdthesis" | "mastersthesis" => ItemType::Thesis,
+        "techreport" | "report" | "manual" => ItemType::Report,
+        "online" | "www" | "electronic" => ItemType::Webpage,
+        "dataset" => ItemType::Dataset,
+        "software" => ItemType::Software,
+        "unpublished" => ItemType::Manuscript,
+        _ => ItemType::Misc,
+    }
+}
+
+fn split_authors_lenient(raw: &str) -> Vec<Author> {
+    raw.split(" and ")
+        .map(|s| s.trim().trim_matches(|c| c == '{' || c == '}').trim())
+        .filter(|s| !s.is_empty())
+        .map(|person| {
+            if let Some((last, first)) = person.split_once(',') {
+                let family = last.trim();
+                let given = first.trim();
+                Author {
+                    family: (!family.is_empty()).then(|| family.to_string()),
+                    given: (!given.is_empty()).then(|| given.to_string()),
+                    literal: None,
+                    orcid: None,
+                }
+            } else {
+                let parts: Vec<&str> = person.split_whitespace().collect();
+                if parts.len() == 1 {
+                    Author {
+                        family: Some(parts[0].to_string()),
+                        given: None,
+                        literal: None,
+                        orcid: None,
+                    }
+                } else {
+                    let family = parts[parts.len() - 1].to_string();
+                    let given = parts[..parts.len() - 1].join(" ");
+                    Author {
+                        family: Some(family),
+                        given: (!given.is_empty()).then_some(given),
+                        literal: None,
+                        orcid: None,
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
+fn parse_single_bibtex_entry_lenient(
+    chunk: &str,
+    batch_used_keys: &mut HashSet<String>,
+) -> Option<ItemDraft> {
+    let trimmed = chunk.trim();
+    let after_at = trimmed.strip_prefix('@')?;
+    let open_pos = after_at.find(['{', '('])?;
+    let raw_type = after_at[..open_pos].trim();
+    if raw_type.is_empty() {
+        return None;
+    }
+
+    let mut body = &after_at[open_pos + 1..];
+    if body.ends_with('}') || body.ends_with(')') {
+        body = &body[..body.len() - 1];
+    }
+
+    // Read citation key up to first comma (if it precedes '=')
+    let first_comma = body.find(',');
+    let first_eq = body.find('=');
+    let (raw_key, fields_src) = match (first_comma, first_eq) {
+        (Some(c), Some(e)) if c < e => (body[..c].trim(), &body[c + 1..]),
+        (Some(c), None) => (body[..c].trim(), &body[c + 1..]),
+        _ => ("", body),
+    };
+
+    let mut fields = std::collections::HashMap::<String, String>::new();
+    let bytes = fields_src.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
+        {
+            i += 1;
+        }
+        let name = fields_src[name_start..i].trim().to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if name.is_empty() || i >= bytes.len() || bytes[i] != b'=' {
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b',' {
+                i += 1;
+            }
+            continue;
+        }
+        i += 1; // skip '='
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+
+        let value = if bytes[i] == b'{' {
+            i += 1;
+            let start = i;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'{' {
+                    depth += 1;
+                } else if bytes[i] == b'}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                // Guard against Mendeley unclosed brace inside abstract/title swallowing next field line
+                if bytes[i] == b'\n' && depth > 0 {
+                    let rest = &fields_src[i + 1..];
+                    if looks_like_bibtex_field_line(rest) && !braces_close_before_next_field(rest, depth) {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let val = fields_src[start..i].trim().trim_end_matches(',').trim().to_string();
+            if i < bytes.len() && bytes[i] == b'}' {
+                i += 1;
+            }
+            val
+        } else if bytes[i] == b'"' {
+            i += 1;
+            let start = i;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    break;
+                }
+                i += 1;
+            }
+            let val = fields_src[start..i].trim().to_string();
+            if i < bytes.len() {
+                i += 1;
+            }
+            val
+        } else {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b',' && bytes[i] != b'\n' && bytes[i] != b'}' {
+                i += 1;
+            }
+            fields_src[start..i].trim().to_string()
+        };
+
+        if !value.is_empty() {
+            fields.entry(name).or_insert(value);
+        }
+    }
+
+    let get = |k: &str| fields.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let title = get("title").unwrap_or_default();
+    let authors = get("author")
+        .map(|a| split_authors_lenient(&a))
+        .unwrap_or_default();
+    let doi = get("doi").map(|d| normalize_doi(&d)).filter(|d| !d.is_empty());
+    let url = get("url");
+
+    if title.is_empty() && authors.is_empty() && doi.is_none() && url.is_none() {
+        return None;
+    }
+
+    let year = get("year").or_else(|| get("date")).and_then(|s| {
+        s.chars()
+            .collect::<String>()
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|tok| tok.len() == 4)
+            .and_then(|y| y.parse::<i32>().ok())
+    });
+    let date_issued = year.map(|y| format!("{y:04}"));
+    let item_type = map_raw_type_str_to_item_type(raw_type);
+    let venue = match item_type {
+        ItemType::PaperConference | ItemType::Chapter => {
+            get("booktitle").or_else(|| get("journal"))
+        }
+        _ => get("journal").or_else(|| get("booktitle")),
+    };
+
+    let mut extra_map = serde_json::Map::new();
+    if let Some(kw_str) = get("keywords") {
+        let keywords: Vec<serde_json::Value> = kw_str
+            .split([',', ';'])
+            .map(|k| serde_json::Value::String(k.trim().to_string()))
+            .filter(|v| !v.as_str().unwrap_or_default().is_empty())
+            .collect();
+        if !keywords.is_empty() {
+            extra_map.insert("keywords".to_string(), serde_json::Value::Array(keywords));
+        }
+    }
+    if let Some(note_str) = get("note") {
+        extra_map.insert("note".to_string(), serde_json::Value::String(note_str));
+    }
+
+    let citation_key = if raw_key.is_empty() || raw_key.starts_with(EMPTY_KEY_SENTINEL_PREFIX) {
+        let base = generate_citation_key(&authors, year, &title);
+        Some(disambiguate_citation_key(&base, batch_used_keys))
+    } else {
+        Some(disambiguate_citation_key(raw_key, batch_used_keys))
+    };
+
+    Some(ItemDraft {
+        item_type,
+        citation_key,
+        title,
+        abstract_text: get("abstract"),
+        authors,
+        year,
+        date_issued,
+        venue,
+        volume: get("volume"),
+        issue: get("number").or_else(|| get("issue")),
+        pages: get("pages"),
+        publisher: get("publisher").or_else(|| get("school")),
+        doi,
+        isbn: get("isbn"),
+        issn: get("issn"),
+        arxiv_id: get("eprint").and_then(|e| {
+            crate::pdf::extract_arxiv_from_text(&e).or_else(|| {
+                let is_arxiv = get("eprinttype")
+                    .map(|t| t.eq_ignore_ascii_case("arxiv"))
+                    .unwrap_or(false);
+                is_arxiv.then(|| e.trim().to_string())
+            })
+        }),
+        pmid: None,
+        url,
+        language: get("langid").or_else(|| get("language")),
+        extra_json: serde_json::Value::Object(extra_map),
+    })
+}
+
+fn entry_to_draft(entry: &Entry, batch_used_keys: &mut HashSet<String>) -> ItemDraft {
+    let item_type = map_biblatex_entry_type(&entry.entry_type);
+    let title = entry
+        .title()
+        .ok()
+        .and_then(clean_chunks)
+        .unwrap_or_default();
+
+    let authors = entry
+        .author()
+        .ok()
+        .map(|people| people.iter().map(convert_person).collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    let (year, date_issued) = extract_date(entry);
+
+    let venue = match item_type {
+        ItemType::PaperConference | ItemType::Chapter => entry
+            .book_title()
+            .ok()
+            .and_then(clean_chunks)
+            .or_else(|| entry.journal().ok().and_then(clean_chunks)),
+        _ => entry
+            .journal()
+            .ok()
+            .and_then(clean_chunks)
+            .or_else(|| entry.book_title().ok().and_then(clean_chunks)),
+    };
+
+    let volume = match entry.volume() {
+        Ok(PermissiveType::Typed(v)) => Some(v.to_string()),
+        Ok(PermissiveType::Chunks(chunks)) => clean_chunks(&chunks),
+        Err(_) => None,
+    };
+
+    let issue = entry
+        .number()
+        .ok()
+        .and_then(clean_chunks)
+        .or_else(|| entry.issue().ok().and_then(clean_chunks));
+
+    let pages = extract_pages(entry);
+
+    let publisher = entry
+        .publisher()
+        .ok()
+        .map(|pubs| {
+            pubs.iter()
+                .filter_map(|p| clean_chunks(p))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|s| !s.is_empty())
+        .or_else(|| entry.school().ok().and_then(clean_chunks));
+
+    let doi = entry
+        .doi()
+        .ok()
+        .map(|d| normalize_doi(&d))
+        .filter(|d| !d.is_empty());
+
+    let isbn = entry.isbn().ok().and_then(clean_chunks);
+    let issn = entry.issn().ok().and_then(clean_chunks);
+    let arxiv_id = extract_arxiv_id(entry);
+    let url = entry
+        .url()
+        .ok()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+    let abstract_text = entry.abstract_().ok().and_then(clean_chunks);
+    let language = entry.langid().ok().map(|l| match l {
+        PermissiveType::Typed(lang) => format!("{lang:?}").to_ascii_lowercase(),
+        PermissiveType::Chunks(chunks) => chunks.format_verbatim(),
+    });
+
+    let mut extra_map = serde_json::Map::new();
+    if let Ok(kw) = entry.keywords() {
+        if let Some(kw_str) = clean_chunks(kw) {
+            let keywords: Vec<serde_json::Value> = kw_str
+                .split([',', ';'])
+                .map(|k| serde_json::Value::String(k.trim().to_string()))
+                .filter(|v| !v.as_str().unwrap_or_default().is_empty())
+                .collect();
+            if !keywords.is_empty() {
+                extra_map.insert("keywords".to_string(), serde_json::Value::Array(keywords));
+            }
+        }
+    }
+    if let Ok(note) = entry.note() {
+        if let Some(note_str) = clean_chunks(note) {
+            extra_map.insert("note".to_string(), serde_json::Value::String(note_str));
+        }
+    }
+
+    let trimmed_key = entry.key.trim();
+    let citation_key = if trimmed_key.is_empty() || trimmed_key.starts_with(EMPTY_KEY_SENTINEL_PREFIX) {
+        let base = generate_citation_key(&authors, year, &title);
+        Some(disambiguate_citation_key(&base, batch_used_keys))
+    } else {
+        Some(disambiguate_citation_key(trimmed_key, batch_used_keys))
+    };
+
+    ItemDraft {
+        item_type,
+        citation_key,
+        title,
+        abstract_text,
+        authors,
+        year,
+        date_issued,
+        venue,
+        volume,
+        issue,
+        pages,
+        publisher,
+        doi,
+        isbn,
+        issn,
+        arxiv_id,
+        pmid: None,
+        url,
+        language,
+        extra_json: serde_json::Value::Object(extra_map),
+    }
+}
+
+fn looks_like_bibtex_field_line(rest: &str) -> bool {
+    let line = rest.lines().next().unwrap_or("").trim_start();
+    let mut end = 0usize;
+    for (idx, ch) in line.char_indices() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return false;
+    }
+    let name = line[..end].to_ascii_lowercase();
+    let after = line[end..].trim_start();
+    let is_known_field = matches!(
+        name.as_str(),
+        "title"
+            | "author"
+            | "editor"
+            | "year"
+            | "date"
+            | "month"
+            | "journal"
+            | "journaltitle"
+            | "booktitle"
+            | "volume"
+            | "number"
+            | "issue"
+            | "pages"
+            | "publisher"
+            | "school"
+            | "institution"
+            | "doi"
+            | "isbn"
+            | "issn"
+            | "url"
+            | "abstract"
+            | "keywords"
+            | "note"
+            | "file"
+            | "eprint"
+            | "eprinttype"
+            | "language"
+            | "langid"
+            | "pmid"
+            | "arxiv"
+    );
+    is_known_field && after.starts_with('=')
+}
+
+fn braces_close_before_next_field(rest: &str, start_depth: usize) -> bool {
+    let mut depth = start_depth;
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            depth += 1;
+        } else if bytes[i] == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return true;
+            }
+        } else if bytes[i] == b'\n' && looks_like_bibtex_field_line(&rest[i + 1..]) {
+            return false;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn backfill_missing_fields_from_lenient(draft: &mut ItemDraft, raw_chunk: &str) {
+    let mut dummy_keys = HashSet::new();
+    let Some(lenient) = parse_single_bibtex_entry_lenient(raw_chunk, &mut dummy_keys) else {
+        return;
+    };
+    if draft.title.trim().is_empty() && !lenient.title.trim().is_empty() {
+        draft.title = lenient.title;
+    }
+    if draft.authors.is_empty() && !lenient.authors.is_empty() {
+        draft.authors = lenient.authors;
+    }
+    if draft.year.is_none() {
+        draft.year = lenient.year;
+        draft.date_issued = lenient.date_issued;
+    }
+    if draft.venue.is_none() {
+        draft.venue = lenient.venue;
+    }
+    if draft.volume.is_none() {
+        draft.volume = lenient.volume;
+    }
+    if draft.issue.is_none() {
+        draft.issue = lenient.issue;
+    }
+    if draft.pages.is_none() {
+        draft.pages = lenient.pages;
+    }
+    if draft.doi.is_none() {
+        draft.doi = lenient.doi;
+    }
+    if draft.url.is_none() {
+        draft.url = lenient.url;
+    }
+    if draft.isbn.is_none() {
+        draft.isbn = lenient.isbn;
+    }
+    if draft.issn.is_none() {
+        draft.issn = lenient.issn;
+    }
+    if draft.publisher.is_none() {
+        draft.publisher = lenient.publisher;
+    }
+}
+
+fn parse_bibtex_resilient(input: &str, first_err: String) -> CoreResult<Vec<ItemDraft>> {
+    let (preamble, raw_entries) = split_bibtex_entries(input);
+    let mut drafts = Vec::with_capacity(raw_entries.len());
+    let mut used_lower: HashSet<String> = HashSet::new();
+    let mut batch_used_keys: HashSet<String> = HashSet::new();
+    let mut empty_counter = 0usize;
+
+    for raw in raw_entries {
+        let balanced = balance_bibtex_chunk(&raw, &mut used_lower, &mut empty_counter);
+        let candidate = if preamble.trim().is_empty() {
+            balanced.clone()
+        } else {
+            format!("{preamble}\n{balanced}")
+        };
+        if let Ok(bib) = Bibliography::parse(&candidate) {
+            if !bib.is_empty() {
+                for entry in bib.iter() {
+                    let mut draft = entry_to_draft(entry, &mut batch_used_keys);
+                    backfill_missing_fields_from_lenient(&mut draft, &raw);
+                    drafts.push(draft);
+                }
+                continue;
+            }
+        }
+        if let Some(lenient) = parse_single_bibtex_entry_lenient(&raw, &mut batch_used_keys) {
+            drafts.push(lenient);
+        }
+    }
+
+    if drafts.is_empty() {
+        Err(CoreError::BibTeXParse(first_err))
+    } else {
+        Ok(drafts)
+    }
+}
+
 /// Parse a BibTeX/BibLaTeX document string into `ItemDraft` records.
+/// Uses strict whole-file parsing first, then falls back to fault-tolerant per-entry
+/// recovery for large Mendeley exports containing unmatched braces or truncated EOF entries.
 pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
     let cleaned_input = input.trim_start_matches('\u{feff}');
     if cleaned_input.trim().is_empty() {
@@ -270,138 +1010,17 @@ pub fn parse_bibtex(input: &str) -> CoreResult<Vec<ItemDraft>> {
     }
 
     let normalized_input = deduplicate_bibtex_keys(cleaned_input);
-    let bibliography = Bibliography::parse(&normalized_input)
-        .map_err(|e| CoreError::BibTeXParse(e.to_string()))?;
-
-    let mut drafts = Vec::with_capacity(bibliography.len());
-    let mut batch_used_keys: HashSet<String> = HashSet::new();
-    for entry in bibliography.iter() {
-        let item_type = map_biblatex_entry_type(&entry.entry_type);
-        let title = entry
-            .title()
-            .ok()
-            .and_then(clean_chunks)
-            .unwrap_or_default();
-
-        let authors = entry
-            .author()
-            .ok()
-            .map(|people| people.iter().map(convert_person).collect::<Vec<_>>())
-            .unwrap_or_default();
-
-        let (year, date_issued) = extract_date(entry);
-
-        let venue = match item_type {
-            ItemType::PaperConference | ItemType::Chapter => entry
-                .book_title()
-                .ok()
-                .and_then(clean_chunks)
-                .or_else(|| entry.journal().ok().and_then(clean_chunks)),
-            _ => entry
-                .journal()
-                .ok()
-                .and_then(clean_chunks)
-                .or_else(|| entry.book_title().ok().and_then(clean_chunks)),
-        };
-
-        let volume = match entry.volume() {
-            Ok(PermissiveType::Typed(v)) => Some(v.to_string()),
-            Ok(PermissiveType::Chunks(chunks)) => clean_chunks(&chunks),
-            Err(_) => None,
-        };
-
-        let issue = entry
-            .number()
-            .ok()
-            .and_then(clean_chunks)
-            .or_else(|| entry.issue().ok().and_then(clean_chunks));
-
-        let pages = extract_pages(entry);
-
-        let publisher = entry
-            .publisher()
-            .ok()
-            .map(|pubs| {
-                pubs.iter()
-                    .filter_map(|p| clean_chunks(p))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })
-            .filter(|s| !s.is_empty())
-            .or_else(|| entry.school().ok().and_then(clean_chunks));
-
-        let doi = entry
-            .doi()
-            .ok()
-            .map(|d| normalize_doi(&d))
-            .filter(|d| !d.is_empty());
-
-        let isbn = entry.isbn().ok().and_then(clean_chunks);
-        let issn = entry.issn().ok().and_then(clean_chunks);
-        let arxiv_id = extract_arxiv_id(entry);
-        let url = entry
-            .url()
-            .ok()
-            .map(|u| u.trim().to_string())
-            .filter(|u| !u.is_empty());
-        let abstract_text = entry.abstract_().ok().and_then(clean_chunks);
-        let language = entry.langid().ok().map(|l| match l {
-            PermissiveType::Typed(lang) => format!("{lang:?}").to_ascii_lowercase(),
-            PermissiveType::Chunks(chunks) => chunks.format_verbatim(),
-        });
-
-        let mut extra_map = serde_json::Map::new();
-        if let Ok(kw) = entry.keywords() {
-            if let Some(kw_str) = clean_chunks(kw) {
-                let keywords: Vec<serde_json::Value> = kw_str
-                    .split([',', ';'])
-                    .map(|k| serde_json::Value::String(k.trim().to_string()))
-                    .filter(|v| !v.as_str().unwrap_or_default().is_empty())
-                    .collect();
-                if !keywords.is_empty() {
-                    extra_map.insert("keywords".to_string(), serde_json::Value::Array(keywords));
-                }
+    match Bibliography::parse(&normalized_input) {
+        Ok(bibliography) => {
+            let mut drafts = Vec::with_capacity(bibliography.len());
+            let mut batch_used_keys: HashSet<String> = HashSet::new();
+            for entry in bibliography.iter() {
+                drafts.push(entry_to_draft(entry, &mut batch_used_keys));
             }
+            Ok(drafts)
         }
-        if let Ok(note) = entry.note() {
-            if let Some(note_str) = clean_chunks(note) {
-                extra_map.insert("note".to_string(), serde_json::Value::String(note_str));
-            }
-        }
-
-        let trimmed_key = entry.key.trim();
-        let citation_key = if trimmed_key.is_empty() || trimmed_key.starts_with(EMPTY_KEY_SENTINEL_PREFIX) {
-            let base = generate_citation_key(&authors, year, &title);
-            Some(disambiguate_citation_key(&base, &mut batch_used_keys))
-        } else {
-            Some(disambiguate_citation_key(trimmed_key, &mut batch_used_keys))
-        };
-
-        drafts.push(ItemDraft {
-            item_type,
-            citation_key,
-            title,
-            abstract_text,
-            authors,
-            year,
-            date_issued,
-            venue,
-            volume,
-            issue,
-            pages,
-            publisher,
-            doi,
-            isbn,
-            issn,
-            arxiv_id,
-            pmid: None,
-            url,
-            language,
-            extra_json: serde_json::Value::Object(extra_map),
-        });
+        Err(err) => parse_bibtex_resilient(cleaned_input, err.to_string()),
     }
-
-    Ok(drafts)
 }
 
 fn escape_bibtex_value(value: &str) -> String {
