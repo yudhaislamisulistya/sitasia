@@ -965,22 +965,13 @@
                   class="flex min-w-0 flex-1 flex-col justify-center py-0.5 text-left"
                   onclick={(e) => app.selectItem(item.id, { multi: e.metaKey || e.ctrlKey, openDrawer: true })}
                 >
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="flex min-w-0 items-center gap-2">
-                      {#if !item.is_read}
-                        <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
-                      {/if}
-                      <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
-                        {item.title}
-                      </span>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-1.5">
-                      {#if item.year}
-                        <span class="tabular-nums text-[11px] font-medium text-[var(--text-secondary)]">
-                          {item.year}
-                        </span>
-                      {/if}
-                    </div>
+                  <div class="flex min-w-0 items-center gap-2">
+                    {#if !item.is_read}
+                      <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" title="Unread" aria-label="Unread"></span>
+                    {/if}
+                    <span class="line-clamp-1 font-serif text-[14px] font-medium text-[var(--text-primary)]">
+                      {item.title}
+                    </span>
                   </div>
 
                   <div class="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -1023,26 +1014,36 @@
                   </div>
                 </button>
 
-                {#if hasPdf}
-                  <button
-                    type="button"
-                    disabled={app.openingPdfItemId === item.id}
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      void app.openPrimaryPdfForItem(item.id);
-                    }}
-                    title="Read attached PDF"
-                    aria-label={`Read PDF for ${item.title}`}
-                    class="box-border flex h-[30px] shrink-0 items-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                <div class="flex shrink-0 items-center gap-2 pl-1">
+                  <span
+                    class="w-11 text-right tabular-nums text-[11.5px] font-medium text-[var(--text-secondary)]"
+                    title={item.year ? `Published ${item.year}` : 'No year'}
                   >
-                    {#if app.openingPdfItemId === item.id}
-                      <Loader2 class="h-3 w-3 animate-spin" />
-                    {:else}
-                      <BookOpen class="h-3 w-3" />
+                    {item.year ?? '—'}
+                  </span>
+                  <div class="flex w-[68px] shrink-0 justify-end">
+                    {#if hasPdf}
+                      <button
+                        type="button"
+                        disabled={app.openingPdfItemId === item.id}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          void app.openPrimaryPdfForItem(item.id);
+                        }}
+                        title="Read attached PDF"
+                        aria-label={`Read PDF for ${item.title}`}
+                        class="box-border flex h-[30px] w-full items-center justify-center gap-1 rounded-md border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white disabled:opacity-60"
+                      >
+                        {#if app.openingPdfItemId === item.id}
+                          <Loader2 class="h-3 w-3 animate-spin" />
+                        {:else}
+                          <BookOpen class="h-3 w-3" />
+                        {/if}
+                        <span>Read</span>
+                      </button>
                     {/if}
-                    <span>Read</span>
-                  </button>
-                {/if}
+                  </div>
+                </div>
               </div>
             </div>
         {/each}
