@@ -84,9 +84,9 @@
 
 <aside
   aria-label="Library navigation"
-  class="fixed inset-y-0 left-0 z-40 flex w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:transform-none {app.mobileSidebarOpen
+  class="fixed inset-y-0 left-0 z-40 flex w-[256px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-canvas)] transition-transform duration-150 lg:static lg:z-auto lg:translate-none lg:transform-none {app.mobileSidebarOpen
     ? 'translate-x-0 shadow-xl'
-    : '-translate-x-full'}"
+    : 'max-lg:-translate-x-full'}"
 >
   <div class="flex h-11 items-center justify-between border-b border-[var(--border)] px-3 lg:hidden">
     <span class="text-sm font-medium text-[var(--text-primary)]">Library</span>
