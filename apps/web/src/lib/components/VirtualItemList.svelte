@@ -156,6 +156,31 @@
     return app.selectedItemId === id || selectedSet.has(id);
   }
 
+  const visibleVirtualRows = $derived.by(() => {
+    const rows = $virtualizer.getVirtualItems();
+    const out: {
+      virtualRow: (typeof rows)[number];
+      item: Item;
+      meta: RowDisplayMeta;
+      isChecked: boolean;
+      isSelected: boolean;
+      hasPdf: boolean;
+    }[] = [];
+    for (const virtualRow of rows) {
+      const item = items[virtualRow.index];
+      if (!item) continue;
+      out.push({
+        virtualRow,
+        item,
+        meta: getRowMeta(item),
+        isChecked: checkedSet.has(item.id),
+        isSelected: rowIsSelected(item.id),
+        hasPdf: app.pdfItemIds.has(item.id)
+      });
+    }
+    return out;
+  });
+
   function rowMatchedSources(id: string): string[] {
     return app.searchSourcesById[id] ?? [];
   }
@@ -799,13 +824,7 @@
         class="relative w-full"
         style={`height: ${$virtualizer.getTotalSize()}px;`}
       >
-        {#each $virtualizer.getVirtualItems() as virtualRow (items[virtualRow.index]?.id ?? virtualRow.index)}
-          {@const item = items[virtualRow.index]}
-          {#if item}
-            {@const meta = getRowMeta(item)}
-            {@const isChecked = checkedSet.has(item.id)}
-            {@const isSelected = rowIsSelected(item.id)}
-            {@const hasPdf = app.pdfItemIds.has(item.id)}
+        {#each visibleVirtualRows as { virtualRow, item, meta, isChecked, isSelected, hasPdf } (item.id)}
             <div
               class="absolute left-0 top-0 w-full border-b border-[var(--border)] {isChecked
                 ? 'bg-[var(--accent-soft)]/55 ring-1 ring-inset ring-[var(--accent)]/25'
@@ -930,7 +949,6 @@
                 {/if}
               </div>
             </div>
-          {/if}
         {/each}
       </div>
     </div>
