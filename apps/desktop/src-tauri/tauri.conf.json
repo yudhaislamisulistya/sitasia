@@ -35,6 +35,10 @@
       "icons/icon.ico"
     ],
     "shortDescription": "Open-source, fast, offline-first scientific reference and citation manager",
-    "category": "Education"
+    "category": "Education",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    }
   }
 }

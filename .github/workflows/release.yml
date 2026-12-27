@@ -102,6 +102,9 @@ jobs:
             libgtk-3-dev \
             libxdo-dev \
             libssl-dev
+      - name: Set macOS deployment target
+        if: matrix.os == 'macos-latest'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - name: Build and publish release bundle (${{ matrix.primary_target }})
         if: startsWith(github.ref, 'refs/tags/v')
