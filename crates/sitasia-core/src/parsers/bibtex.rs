@@ -380,11 +380,12 @@ fn split_bibtex_entries(input: &str) -> (String, Vec<String>) {
 }
 
 /// Balance unescaped `{` and `}` within a single entry chunk and normalize empty/duplicate keys.
+/// Returns `(balanced_chunk, had_brace_fix)`.
 fn balance_bibtex_chunk(
     raw_chunk: &str,
     used_lower: &mut HashSet<String>,
     empty_counter: &mut usize,
-) -> String {
+) -> (String, bool) {
     let mut chunk = raw_chunk.trim().to_string();
     let bytes = chunk.as_bytes();
 
@@ -425,7 +426,7 @@ fn balance_bibtex_chunk(
 
     // Balance unescaped curly braces
     let mut depth: i64 = 0;
-    let mut min_depth_seen = false;
+    let mut had_brace_fix = false;
     let cb = chunk.as_bytes();
     let mut i = 0usize;
     let mut cleaned = String::with_capacity(chunk.len() + 8);
@@ -444,8 +445,7 @@ fn balance_bibtex_chunk(
                 depth -= 1;
                 cleaned.push('}');
             } else {
-                // Drop stray unmatched closing braces outside root entry
-                min_depth_seen = true;
+                had_brace_fix = true;
             }
         } else {
             let ch = chunk[i..].chars().next().unwrap_or('\0');
@@ -455,14 +455,14 @@ fn balance_bibtex_chunk(
         }
         i += 1;
     }
-    let _ = min_depth_seen;
 
     while depth > 0 {
         cleaned.push('}');
         depth -= 1;
+        had_brace_fix = true;
     }
 
-    cleaned
+    (cleaned, had_brace_fix)
 }
 
 fn map_raw_type_str_to_item_type(raw_type: &str) -> ItemType {
@@ -971,25 +971,68 @@ fn parse_bibtex_resilient(input: &str, first_err: String) -> CoreResult<Vec<Item
     let mut batch_used_keys: HashSet<String> = HashSet::new();
     let mut empty_counter = 0usize;
 
+    let mut prepared: Vec<(String, String, bool)> = Vec::with_capacity(raw_entries.len());
     for raw in raw_entries {
-        let balanced = balance_bibtex_chunk(&raw, &mut used_lower, &mut empty_counter);
-        let candidate = if preamble.trim().is_empty() {
-            balanced.clone()
-        } else {
-            format!("{preamble}\n{balanced}")
-        };
-        if let Ok(bib) = Bibliography::parse(&candidate) {
-            if !bib.is_empty() {
-                for entry in bib.iter() {
+        let (balanced, had_fix) = balance_bibtex_chunk(&raw, &mut used_lower, &mut empty_counter);
+        prepared.push((raw, balanced, had_fix));
+    }
+
+    let has_preamble = !preamble.trim().is_empty();
+    const BATCH_SIZE: usize = 200;
+    for batch in prepared.chunks(BATCH_SIZE) {
+        let mut combined = String::new();
+        if has_preamble {
+            combined.push_str(&preamble);
+            combined.push('\n');
+        }
+        for (_, balanced, _) in batch {
+            combined.push_str(balanced);
+            combined.push('\n');
+        }
+
+        if let Ok(bib) = Bibliography::parse(&combined) {
+            if bib.len() == batch.len() {
+                for (entry, (raw, _, had_fix)) in bib.iter().zip(batch.iter()) {
                     let mut draft = entry_to_draft(entry, &mut batch_used_keys);
-                    backfill_missing_fields_from_lenient(&mut draft, &raw);
+                    if *had_fix
+                        || draft.doi.is_none()
+                        || draft.year.is_none()
+                        || draft.venue.is_none()
+                    {
+                        backfill_missing_fields_from_lenient(&mut draft, raw);
+                    }
                     drafts.push(draft);
                 }
                 continue;
             }
         }
-        if let Some(lenient) = parse_single_bibtex_entry_lenient(&raw, &mut batch_used_keys) {
-            drafts.push(lenient);
+
+        // Batch failed or entry count mismatched -> isolate per entry
+        for (raw, balanced, had_fix) in batch {
+            let candidate = if has_preamble {
+                format!("{preamble}\n{balanced}")
+            } else {
+                balanced.clone()
+            };
+            if let Ok(bib) = Bibliography::parse(&candidate) {
+                if !bib.is_empty() {
+                    for entry in bib.iter() {
+                        let mut draft = entry_to_draft(entry, &mut batch_used_keys);
+                        if *had_fix
+                            || draft.doi.is_none()
+                            || draft.year.is_none()
+                            || draft.venue.is_none()
+                        {
+                            backfill_missing_fields_from_lenient(&mut draft, raw);
+                        }
+                        drafts.push(draft);
+                    }
+                    continue;
+                }
+            }
+            if let Some(lenient) = parse_single_bibtex_entry_lenient(raw, &mut batch_used_keys) {
+                drafts.push(lenient);
+            }
         }
     }
 

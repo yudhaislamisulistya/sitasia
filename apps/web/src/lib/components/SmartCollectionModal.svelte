@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { Filter, X } from 'lucide-svelte';
+  import { Check, Filter, Sparkles, X } from 'lucide-svelte';
   import SearchableSelect from './SearchableSelect.svelte';
   import type { ItemType, SmartCollection } from '$lib/api/types';
   import { app } from '$lib/stores/app.svelte';
-  import { hasExplicitSmartCriteria } from '$lib/utils/smart-collections';
+  import {
+    generateSmartCollectionSuggestions,
+    hasExplicitSmartCriteria
+  } from '$lib/utils/smart-collections';
 
   let name = $state('');
   let query = $state('');
@@ -18,6 +21,14 @@
   let unreadOnly = $state(false);
   let hasDoi = $state(false);
   let hasPdf = $state(false);
+  let selectedSuggestionKeys = $state<string[]>([]);
+  let creatingSuggestions = $state(false);
+
+  const suggestions = $derived(
+    app.smartCollectionModalOpen && !app.editingSmartCollection
+      ? generateSmartCollectionSuggestions(app.items, app.smartCollections, app.pdfItemIds, 20)
+      : []
+  );
 
   $effect(() => {
     if (app.smartCollectionModalOpen) {
@@ -35,8 +46,35 @@
       unreadOnly = Boolean(existing?.unread_only);
       hasDoi = Boolean(existing?.has_doi);
       hasPdf = Boolean(existing?.has_pdf);
+      selectedSuggestionKeys = [];
     }
   });
+
+  function toggleSuggestion(key: string) {
+    if (selectedSuggestionKeys.includes(key)) {
+      selectedSuggestionKeys = selectedSuggestionKeys.filter((k) => k !== key);
+    } else {
+      selectedSuggestionKeys = [...selectedSuggestionKeys, key];
+    }
+  }
+
+  async function createSelectedSuggestions() {
+    const picked = suggestions.filter((s) => selectedSuggestionKeys.includes(s.key));
+    if (picked.length === 0 || creatingSuggestions) return;
+    creatingSuggestions = true;
+    try {
+      for (const s of picked) {
+        await app.saveSmartCollection(s.rule);
+      }
+      app.notify(
+        `Created ${picked.length} smart collection${picked.length === 1 ? '' : 's'}`,
+        'success'
+      );
+      close();
+    } finally {
+      creatingSuggestions = false;
+    }
+  }
 
   const draftRule = $derived<Omit<SmartCollection, 'id'>>({
     name: name.trim(),
@@ -97,6 +135,84 @@
       </div>
 
       <form onsubmit={handleSubmit} class="space-y-3 overflow-y-auto pr-0.5 text-xs">
+        {#if !app.editingSmartCollection && suggestions.length > 0}
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-3">
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <Sparkles class="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Recommended from your library ({suggestions.length})</span>
+              </div>
+              <div class="flex items-center gap-2 text-[10.5px]">
+                <button
+                  type="button"
+                  onclick={() => (selectedSuggestionKeys = suggestions.map((s) => s.key))}
+                  class="font-medium text-[var(--accent)] hover:underline"
+                >
+                  Select all
+                </button>
+                {#if selectedSuggestionKeys.length > 0}
+                  <button
+                    type="button"
+                    onclick={() => (selectedSuggestionKeys = [])}
+                    class="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Clear
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+              {#each suggestions as s (s.key)}
+                <button
+                  type="button"
+                  onclick={() => toggleSuggestion(s.key)}
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors {selectedSuggestionKeys.includes(s.key)
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                    : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--text-primary)]'}"
+                >
+                  {#if selectedSuggestionKeys.includes(s.key)}
+                    <Check class="h-3 w-3 text-[var(--accent)]" />
+                  {:else}
+                    <span
+                      class="h-1.5 w-1.5 rounded-full {s.category === 'quick'
+                        ? 'bg-emerald-500'
+                        : s.category === 'venue'
+                          ? 'bg-sky-500'
+                          : 'bg-amber-500'}"
+                    ></span>
+                  {/if}
+                  <span class="max-w-[180px] truncate">{s.rule.name}</span>
+                  <span class="rounded bg-black/5 px-1 text-[9.5px] text-[var(--text-muted)] tabular-nums dark:bg-white/10">
+                    {s.matchCount}
+                  </span>
+                </button>
+              {/each}
+            </div>
+            {#if selectedSuggestionKeys.length > 0}
+              <div class="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-2">
+                <span class="text-[10.5px] text-[var(--text-muted)]">
+                  {selectedSuggestionKeys.length} chip{selectedSuggestionKeys.length === 1 ? '' : 's'} selected
+                </span>
+                <button
+                  type="button"
+                  disabled={creatingSuggestions}
+                  onclick={() => void createSelectedSuggestions()}
+                  class="rounded-md bg-[var(--accent)] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                >
+                  {creatingSuggestions
+                    ? 'Creating…'
+                    : `Create ${selectedSuggestionKeys.length} selected`}
+                </button>
+              </div>
+            {/if}
+          </div>
+          <div class="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+            <span class="h-px flex-1 bg-[var(--border)]"></span>
+            <span>or create custom rule</span>
+            <span class="h-px flex-1 bg-[var(--border)]"></span>
+          </div>
+        {/if}
+
         <div>
           <label for="sc-name" class="mb-1 block font-medium text-[var(--text-secondary)]">Name</label>
           <input

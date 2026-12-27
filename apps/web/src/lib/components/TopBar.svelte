@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     BookOpen,
+    Check,
+    ChevronDown,
     Command,
     Compass,
     ExternalLink,
@@ -68,7 +70,7 @@
     <div class="relative shrink-0">
       <button
         type="button"
-        class="flex items-center gap-2 rounded-md px-2 py-1 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        class="flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         onclick={() => (workspaceMenuOpen = !workspaceMenuOpen)}
         aria-expanded={workspaceMenuOpen}
         aria-label="Switch workspace"
@@ -79,6 +81,12 @@
           class="h-6 w-6 shrink-0 object-contain"
         />
         <span class="max-w-[140px] truncate">{app.activeWorkspace?.name ?? 'Sitasia'}</span>
+        {#if app.activeWorkspace?.type === 'group'}
+          <span class="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase text-[var(--accent-text)]">
+            Group
+          </span>
+        {/if}
+        <ChevronDown class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
       </button>
 
       {#if workspaceMenuOpen}
@@ -107,7 +115,7 @@
           {#each filteredPersonalWorkspaces as ws (ws.id)}
             <button
               type="button"
-              class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
+              class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
                 ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
               onclick={async () => {
@@ -117,7 +125,11 @@
               }}
             >
               <span class="truncate">{ws.name}</span>
-              <span class="text-[10px] text-[var(--text-muted)]">personal</span>
+              {#if ws.id === app.activeWorkspaceId}
+                <Check class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              {:else}
+                <span class="text-[10px] text-[var(--text-muted)]">personal</span>
+              {/if}
             </button>
           {/each}
 
@@ -128,7 +140,7 @@
             {#each filteredGroupWorkspaces as ws (ws.id)}
               <button
                 type="button"
-                class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
+                class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors {ws.id === app.activeWorkspaceId
                   ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
                   : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'}"
                 onclick={async () => {
@@ -138,7 +150,11 @@
                 }}
               >
                 <span class="truncate">{ws.name}</span>
-                <span class="text-[10px] text-[var(--text-muted)]">group</span>
+                {#if ws.id === app.activeWorkspaceId}
+                  <Check class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                {:else}
+                  <span class="text-[10px] text-[var(--text-muted)]">group</span>
+                {/if}
               </button>
             {/each}
           {/if}

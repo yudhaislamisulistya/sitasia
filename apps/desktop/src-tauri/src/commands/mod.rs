@@ -7,7 +7,7 @@ use sitasia_core::ai::{
     AiAnswer, AiConfig, ContextChunk, SemanticCandidate, SemanticSearchResponse,
     StructuredPaperSummary,
 };
-use sitasia_core::dedup::DuplicateCandidate;
+use sitasia_core::dedup::{DuplicateCandidate, MergeAllResult};
 use sitasia_core::lookup::author_profile::{AuthorProfileSummary, AuthorWorksResponse};
 use sitasia_core::lookup::citation_graph::CitationGraph;
 use sitasia_core::lookup::paper_search::{PaperSearchQuery, PaperSearchResponse};
@@ -206,6 +206,19 @@ pub async fn merge_items(
     state
         .db
         .merge_items(workspace_id, primary_id, duplicate_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn merge_all_duplicates(
+    state: State<'_, DesktopState>,
+    workspace_id: Uuid,
+    threshold: Option<f64>,
+) -> Result<MergeAllResult, String> {
+    state
+        .db
+        .merge_all_duplicates(workspace_id, threshold.unwrap_or(0.88))
         .await
         .map_err(Into::into)
 }

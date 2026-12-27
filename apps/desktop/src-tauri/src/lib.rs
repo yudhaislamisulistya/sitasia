@@ -103,6 +103,7 @@ pub fn run() {
             commands::export_items,
             commands::find_duplicates,
             commands::merge_items,
+            commands::merge_all_duplicates,
             commands::lookup_identifier,
             commands::lookup_by_title,
             commands::search_papers,

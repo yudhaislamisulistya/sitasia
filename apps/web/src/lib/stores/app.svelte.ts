@@ -17,7 +17,8 @@ import type {
   UpdateInfo,
   UpdateItemInput,
   User,
-  Workspace
+  Workspace,
+  WorkspaceType
 } from '$lib/api/types';
 import {
   copyToClipboard,
@@ -208,6 +209,7 @@ export class SitasiaStore {
   items = $state<Item[]>([]);
   trashItems = $state<Item[]>([]);
   duplicateCandidates = $state<DuplicateCandidate[]>([]);
+  mergingAllDuplicates = $state(false);
   citationStyles = $state<CitationStyle[]>([
     { id: 'apa', name: 'APA 7th Edition', custom: false },
     { id: 'ieee', name: 'IEEE', custom: false },
@@ -216,7 +218,9 @@ export class SitasiaStore {
     { id: 'harvard', name: 'Harvard (Cite Them Right)', custom: false },
     { id: 'mla', name: 'MLA', custom: false },
     { id: 'indonesia-author-date', name: 'Indonesia Author-Date (Skripsi/Tesis — dkk.)', custom: false },
-    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false }
+    { id: 'indonesia-ieee', name: 'Indonesia Numerik (IEEE / Jurnal SINTA)', custom: false },
+    { id: 'latex-bibtex', name: 'LaTeX (\\cite{} + BibTeX)', custom: false },
+    { id: 'latex-bibitem', name: 'LaTeX (\\cite{} + \\bibitem)', custom: false }
   ]);
 
   // Scoped cache for the currently selected item
@@ -770,8 +774,16 @@ export class SitasiaStore {
     this.checkedIds = [];
   }
 
+  private normalizeWorkspace(raw: Workspace & { workspace_type?: WorkspaceType }): Workspace {
+    return {
+      ...raw,
+      type: raw.type ?? raw.workspace_type ?? 'personal'
+    };
+  }
+
   async loadWorkspaces(preferredId?: string): Promise<void> {
-    this.workspaces = await this.api.listWorkspaces();
+    const raw = (await this.api.listWorkspaces()) as (Workspace & { workspace_type?: WorkspaceType })[];
+    this.workspaces = raw.map((w) => this.normalizeWorkspace(w));
     if (this.workspaces.length === 0) return;
     const nextId =
       preferredId && this.workspaces.some((w) => w.id === preferredId)
@@ -786,8 +798,11 @@ export class SitasiaStore {
   }
 
   async createWorkspace(name: string): Promise<void> {
-    const ws = await this.api.createWorkspace(name, 'group');
-    this.workspaces = [...this.workspaces, ws];
+    const raw = (await this.api.createWorkspace(name, 'group')) as Workspace & {
+      workspace_type?: WorkspaceType;
+    };
+    const ws = this.normalizeWorkspace({ ...raw, type: raw.type ?? raw.workspace_type ?? 'group' });
+    this.workspaces = [...this.workspaces.filter((w) => w.id !== ws.id), ws];
     await this.selectWorkspace(ws.id);
     this.notify(`Created group "${ws.name}"`, 'success');
   }
@@ -1715,6 +1730,30 @@ export class SitasiaStore {
     this.notify(`Merged into "${merged.title}"`, 'success');
   }
 
+  async mergeAllDuplicates(threshold = 0.88): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid || this.mergingAllDuplicates) return;
+    this.mergingAllDuplicates = true;
+    const startedAt = performance.now();
+    try {
+      const res = await this.api.mergeAllDuplicates(wid, threshold);
+      const tookSec = ((performance.now() - startedAt) / 1000).toFixed(2);
+      await this.refreshWorkspaceData();
+      if (res.removed_count === 0) {
+        this.notify('No duplicates needed merging', 'info');
+      } else {
+        this.notify(
+          `Merged ${res.merged_groups} group(s), removed ${res.removed_count} duplicate(s) in ${tookSec}s`,
+          'success'
+        );
+      }
+    } catch (err) {
+      this.notify(err instanceof Error ? err.message : 'Merge all failed', 'error');
+    } finally {
+      this.mergingAllDuplicates = false;
+    }
+  }
+
   async createCollection(name: string, parentId: string | null = null): Promise<void> {
     const wid = this.activeWorkspaceId;
     if (!wid) return;
@@ -1933,6 +1972,14 @@ export class SitasiaStore {
     const tag = await this.api.createTag(wid, { name, color_hex: colorHex });
     this.tags = [...this.tags, tag];
     this.notify(`Created tag "${tag.name}"`, 'success');
+  }
+
+  async updateTag(tid: string, input: { name?: string; color_hex?: string }): Promise<void> {
+    const wid = this.activeWorkspaceId;
+    if (!wid) return;
+    const updated = await this.api.updateTag(wid, tid, input);
+    this.tags = this.tags.map((t) => (t.id === updated.id ? updated : t));
+    this.notify(`Updated tag "${updated.name}"`, 'success');
   }
 
   async openExternalUrl(rawUrl: string): Promise<void> {

@@ -140,7 +140,7 @@ export interface UpdateItemInput {
   is_trashed?: boolean;
 }
 
-export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson' | 'endnotexml';
+export type ReferenceFormat = 'bibtex' | 'ris' | 'csljson' | 'endnotexml' | 'latex';
 
 export interface ImportResult {
   imported: number;
@@ -164,6 +164,12 @@ export interface DuplicateCandidate {
   duplicate_id: string;
   confidence: number;
   reason: DuplicateReason;
+}
+
+export interface MergeAllResult {
+  merged_groups: number;
+  removed_count: number;
+  remaining_duplicates: number;
 }
 
 export interface Collection {

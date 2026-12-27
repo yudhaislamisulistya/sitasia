@@ -17,7 +17,7 @@ const { outputText } = ts.transpileModule(tsCode, {
 });
 const mod = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
 
-const { evaluateSmartCollection, hasExplicitSmartCriteria } = mod;
+const { evaluateSmartCollection, hasExplicitSmartCriteria, generateSmartCollectionSuggestions } = mod;
 
 const baseCtx = {
   pdfItemIds: new Set(['p1']),
@@ -115,4 +115,29 @@ test('collection_id, tag_id, and has_pdf filters combine accurately', () => {
   };
   assert.equal(evaluateSmartCollection(netPaper, rule, baseCtx), true);
   assert.equal(evaluateSmartCollection(aiPaper, rule, baseCtx), false);
+});
+
+test('generateSmartCollectionSuggestions returns up to 20 deduplicated chips excluding existing rules', () => {
+  const library = [];
+  for (let i = 0; i < 30; i += 1) {
+    library.push(
+      makeItem({
+        id: `lib-${i}`,
+        title: i % 2 === 0
+          ? `Transformer Architecture Optimization Study ${i}`
+          : `Graph Neural Networks Benchmark ${i}`,
+        venue: i % 3 === 0 ? 'Nature Machine Intelligence' : 'IEEE Transactions on AI',
+        year: i % 4 === 0 ? 2025 : 2022,
+        is_favorite: i === 0,
+        extra_json: { keywords: ['Deep Learning', 'Explainable AI', `Topic${i % 8}`] }
+      })
+    );
+  }
+  const existing = [{ id: 'sc-existing', name: 'Deep Learning', query: 'Deep Learning' }];
+  const suggestions = generateSmartCollectionSuggestions(library, existing, new Set(['lib-0', 'lib-1']), 20);
+  assert.ok(suggestions.length > 0 && suggestions.length <= 20, `unexpected count ${suggestions.length}`);
+  assert.ok(!suggestions.some((s) => s.rule.name.toLowerCase() === 'deep learning'));
+  const uniqueNames = new Set(suggestions.map((s) => s.rule.name.toLowerCase()));
+  assert.equal(uniqueNames.size, suggestions.length);
+  assert.ok(suggestions.every((s) => s.matchCount >= 1));
 });

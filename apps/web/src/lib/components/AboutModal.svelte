@@ -37,7 +37,7 @@
             <div class="flex items-center gap-2">
               <h3 class="text-base font-semibold text-[var(--text-primary)]">Sitasia</h3>
               <span class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-text)]">
-                v0.5.0
+                v0.5.1
               </span>
             </div>
             <p class="mt-0.5 text-[11px] text-[var(--text-muted)]">
@@ -59,10 +59,7 @@
             <ExternalLink class="h-3 w-3" />
           </a>
           <div class="pt-1 text-[11px] text-[var(--text-secondary)]">
-            License: <strong class="text-[var(--text-primary)]">AGPL-3.0 (Open Source)</strong>
-          </div>
-          <div class="text-[11px] leading-relaxed text-[var(--text-muted)]">
-            Built with Rust, Axum, Tauri v2, Svelte 5, Hayagriva CSL 1.0.2, SQLite FTS5 &amp; PostgreSQL.
+            License: <strong class="text-[var(--text-primary)]">MIT (Open Source)</strong>
           </div>
         </div>
 

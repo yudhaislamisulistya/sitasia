@@ -19,13 +19,27 @@
   import { app } from '$lib/stores/app.svelte';
   import { buildCollectionTree } from '$lib/utils/format';
 
-  const TAG_COLORS = ['#1d4ed8', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#64748b'];
+  const TAG_COLORS = [
+    '#0e5a5f',
+    '#1d4ed8',
+    '#059669',
+    '#d97706',
+    '#d94e28',
+    '#dc2626',
+    '#7c3aed',
+    '#db2777',
+    '#0891b2',
+    '#64748b'
+  ];
 
   let addingCollection = $state(false);
   let newCollectionName = $state('');
   let addingTag = $state(false);
   let newTagName = $state('');
   let newTagColor = $state(TAG_COLORS[0]);
+  let editingTagId = $state<string | null>(null);
+  let editTagName = $state('');
+  let editTagColor = $state(TAG_COLORS[0]);
   let addingGroup = $state(false);
   let newGroupName = $state('');
 
@@ -56,6 +70,32 @@
       addingTag = false;
     } catch (err) {
       app.notify(err instanceof Error ? err.message : 'Failed to create tag', 'error');
+    }
+  }
+
+  function startEditTag(tag: { id: string; name: string; color_hex: string }) {
+    if (editingTagId === tag.id) {
+      editingTagId = null;
+      return;
+    }
+    editingTagId = tag.id;
+    editTagName = tag.name;
+    editTagColor = /^#[0-9a-fA-F]{6}$/.test(tag.color_hex) ? tag.color_hex : TAG_COLORS[0];
+  }
+
+  async function handleSaveEditTag(event: SubmitEvent) {
+    event.preventDefault();
+    if (!editingTagId) return;
+    const trimmed = editTagName.trim();
+    if (!trimmed) return;
+    try {
+      await app.updateTag(editingTagId, {
+        name: trimmed,
+        color_hex: editTagColor
+      });
+      editingTagId = null;
+    } catch (err) {
+      app.notify(err instanceof Error ? err.message : 'Failed to update tag', 'error');
     }
   }
 
@@ -324,7 +364,7 @@
       </div>
 
       {#if addingTag}
-        <form onsubmit={handleAddTag} class="mb-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2">
+        <form onsubmit={handleAddTag} class="mb-2 space-y-2 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] p-2">
           <label for="new-tag-name" class="sr-only">Tag name</label>
           <input
             id="new-tag-name"
@@ -334,23 +374,35 @@
             placeholder="Tag name"
             class="w-full rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           />
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-1">
-              {#each TAG_COLORS as color (color)}
-                <button
-                  type="button"
-                  aria-label={`Select color ${color}`}
-                  class="h-4 w-4 rounded-full border-2 transition-transform {newTagColor === color
-                    ? 'scale-110 border-[var(--text-primary)]'
-                    : 'border-transparent'}"
-                  style={`background-color: ${color};`}
-                  onclick={() => (newTagColor = color)}
-                ></button>
-              {/each}
-            </div>
+          <div class="flex flex-wrap items-center gap-1">
+            {#each TAG_COLORS as color (color)}
+              <button
+                type="button"
+                aria-label={`Select color ${color}`}
+                class="h-4 w-4 rounded-full border-2 transition-transform {newTagColor.toLowerCase() === color.toLowerCase()
+                  ? 'scale-110 border-[var(--text-primary)]'
+                  : 'border-transparent hover:scale-105'}"
+                style={`background-color: ${color};`}
+                onclick={() => (newTagColor = color)}
+              ></button>
+            {/each}
+            <label
+              class="flex h-4 w-4 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-[var(--border-strong)]"
+              title="Custom tag color"
+            >
+              <input
+                type="color"
+                aria-label="Custom new tag color"
+                bind:value={newTagColor}
+                class="h-6 w-6 cursor-pointer border-0 bg-transparent p-0"
+              />
+            </label>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-[10px] text-[var(--text-muted)] uppercase">{newTagColor}</span>
             <button
               type="submit"
-              class="rounded bg-[var(--accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+              class="rounded bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
             >
               Add
             </button>
@@ -363,32 +415,107 @@
       {:else}
         <div class="space-y-0.5">
           {#each app.tags as tag (tag.id)}
-            <div
-              class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.view === 'tag' && app.activeTagId === tag.id
-                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
-            >
-              <button
-                type="button"
-                class="flex min-w-0 flex-1 items-center gap-2 text-left"
-                onclick={() => app.setView('tag', tag.id)}
+            {#if editingTagId === tag.id}
+              <form
+                onsubmit={handleSaveEditTag}
+                class="my-1 space-y-2 rounded-md border border-[var(--accent)]/50 bg-[var(--bg-surface)] p-2"
               >
-                <span
-                  class="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={`background-color: ${tag.color_hex};`}
-                  aria-hidden="true"
-                ></span>
-                <span class="truncate">{tag.name}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={`Delete tag ${tag.name}`}
-                class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] group-hover:block"
-                onclick={() => app.deleteTag(tag.id)}
+                <label for={`edit-tag-name-${tag.id}`} class="sr-only">Edit tag name</label>
+                <input
+                  id={`edit-tag-name-${tag.id}`}
+                  type="text"
+                  required
+                  bind:value={editTagName}
+                  placeholder="Tag name"
+                  class="w-full rounded border border-[var(--border)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <div class="flex flex-wrap items-center gap-1">
+                  {#each TAG_COLORS as color (color)}
+                    <button
+                      type="button"
+                      aria-label={`Change tag color to ${color}`}
+                      class="h-4 w-4 rounded-full border-2 transition-transform {editTagColor.toLowerCase() === color.toLowerCase()
+                        ? 'scale-110 border-[var(--text-primary)]'
+                        : 'border-transparent hover:scale-105'}"
+                      style={`background-color: ${color};`}
+                      onclick={() => (editTagColor = color)}
+                    ></button>
+                  {/each}
+                  <label
+                    class="flex h-4 w-4 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-[var(--border-strong)]"
+                    title="Pick custom color"
+                  >
+                    <input
+                      type="color"
+                      aria-label={`Custom color for tag ${tag.name}`}
+                      bind:value={editTagColor}
+                      class="h-6 w-6 cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[10px] text-[var(--text-muted)] uppercase">{editTagColor}</span>
+                  <div class="flex items-center gap-1">
+                    <button
+                      type="button"
+                      class="rounded px-2 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      onclick={() => (editingTagId = null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      class="rounded bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)]"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </form>
+            {:else}
+              <div
+                class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.view === 'tag' && app.activeTagId === tag.id
+                  ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
               >
-                <Trash2 class="h-3 w-3" />
-              </button>
-            </div>
+                <div class="flex min-w-0 flex-1 items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Edit color of tag ${tag.name}`}
+                    title="Edit tag color & name"
+                    class="h-3 w-3 shrink-0 rounded-full ring-1 ring-black/10 transition-transform hover:scale-125 dark:ring-white/20"
+                    style={`background-color: ${tag.color_hex};`}
+                    onclick={() => startEditTag(tag)}
+                  ></button>
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 truncate text-left"
+                    onclick={() => app.setView('tag', tag.id)}
+                  >
+                    {tag.name}
+                  </button>
+                </div>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    aria-label={`Edit tag ${tag.name}`}
+                    title="Edit tag color & name"
+                    class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] group-hover:block"
+                    onclick={() => startEditTag(tag)}
+                  >
+                    <Pencil class="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete tag ${tag.name}`}
+                    class="hidden rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] group-hover:block"
+                    onclick={() => app.deleteTag(tag.id)}
+                  >
+                    <Trash2 class="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            {/if}
           {/each}
         </div>
       {/if}
@@ -432,6 +559,21 @@
         <p class="px-2 py-1.5 text-xs text-[var(--text-muted)]">No groups yet. Create one to share papers with collaborators.</p>
       {:else}
         <div class="space-y-0.5">
+          {#each app.personalWorkspaces as ws (ws.id)}
+            <button
+              type="button"
+              class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[13px] transition-colors {app.activeWorkspaceId === ws.id
+                ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent-text)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+              onclick={() => app.selectWorkspace(ws.id)}
+            >
+              <span class="flex min-w-0 items-center gap-2">
+                <BookMarked class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span class="truncate">{ws.name}</span>
+              </span>
+              <span class="shrink-0 text-[10px] text-[var(--text-muted)]">personal</span>
+            </button>
+          {/each}
           {#each app.groupWorkspaces as group (group.id)}
             <div
               class="group flex items-center justify-between rounded-md px-2 py-1 text-[13px] transition-colors {app.activeWorkspaceId === group.id
@@ -446,7 +588,11 @@
                 <Users class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span class="truncate">{group.name}</span>
               </button>
-              {#if !app.isTauri}
+              {#if app.activeWorkspaceId === group.id}
+                <span class="shrink-0 rounded bg-[var(--accent)]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--accent-text)]">
+                  Active
+                </span>
+              {:else if !app.isTauri}
                 <button
                   type="button"
                   aria-label={`Manage members of ${group.name}`}

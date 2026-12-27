@@ -8,7 +8,10 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sitasia_core::dedup::{find_duplicates, merge_items, DedupConfig, DuplicateCandidate};
+use sitasia_core::dedup::{
+    find_duplicates, group_duplicate_clusters, merge_items, DedupConfig, DuplicateCandidate,
+    MergeAllResult,
+};
 use sitasia_core::lookup::retraction::{apply_retraction_to_extra, RetractionStatus};
 use sitasia_core::models::{
     disambiguate_citation_key, generate_citation_key, normalize_doi, Author, Item, ItemDraft,
@@ -682,9 +685,14 @@ async fn export_items(
             "application/xml; charset=utf-8",
             "sitasia-library.xml",
         ),
+        "latex" | "tex" | "thebibliography" => (
+            ReferenceFormat::Latex,
+            "application/x-tex; charset=utf-8",
+            "sitasia-library.tex",
+        ),
         other => {
             return Err(ApiError::bad_request(format!(
-                "Unsupported export format '{other}' (expected bibtex, ris, csljson, or endnotexml)"
+                "Unsupported export format '{other}' (expected bibtex, ris, csljson, endnotexml, or latex)"
             )))
         }
     };
@@ -867,6 +875,155 @@ async fn merge_duplicate_items(
     Ok(Json(merged))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MergeAllDuplicatesRequest {
+    pub threshold: Option<f64>,
+}
+
+async fn merge_all_duplicate_items(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(wid): Path<Uuid>,
+    Json(req): Json<MergeAllDuplicatesRequest>,
+) -> ApiResult<Json<MergeAllResult>> {
+    require_workspace_role(&state.pool, wid, auth.id, WorkspaceRole::Editor).await?;
+    let clamped = req.threshold.unwrap_or(0.88).clamp(0.5, 1.0);
+
+    let mut tx = state.pool.begin().await?;
+    let sql = format!(
+        "SELECT {ITEM_SELECT_COLS} FROM items i WHERE i.workspace_id = $1 AND i.deleted_at IS NULL AND i.is_trashed = FALSE FOR UPDATE"
+    );
+    let rows = sqlx::query_as::<_, ItemRow>(&sql)
+        .bind(wid)
+        .fetch_all(&mut *tx)
+        .await?;
+    let items: Vec<Item> = rows.into_iter().map(Into::into).collect();
+    let candidates = find_duplicates(
+        &items,
+        &DedupConfig {
+            title_similarity_threshold: clamped,
+        },
+    );
+    let clusters = group_duplicate_clusters(&items, &candidates);
+    if clusters.is_empty() {
+        tx.commit().await?;
+        return Ok(Json(MergeAllResult {
+            merged_groups: 0,
+            removed_count: 0,
+            remaining_duplicates: candidates.len(),
+        }));
+    }
+
+    let item_map: std::collections::HashMap<Uuid, &Item> =
+        items.iter().map(|i| (i.id, i)).collect();
+    let now = Utc::now();
+    let mut removed_count = 0usize;
+    let mut removed_ids = HashSet::new();
+
+    for (primary_id, dup_ids) in &clusters {
+        let Some(&orig_primary) = item_map.get(primary_id) else {
+            continue;
+        };
+        let mut merged = orig_primary.clone();
+        for dup_id in dup_ids {
+            let Some(&dup_item) = item_map.get(dup_id) else {
+                continue;
+            };
+            merged = merge_items(&merged, dup_item);
+
+            sqlx::query(
+                r#"
+                INSERT INTO item_collections (item_id, collection_id, added_at)
+                SELECT $1, collection_id, added_at FROM item_collections WHERE item_id = $2
+                ON CONFLICT (item_id, collection_id) DO NOTHING
+                "#,
+            )
+            .bind(primary_id)
+            .bind(dup_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM item_collections WHERE item_id = $1")
+                .bind(dup_id)
+                .execute(&mut *tx)
+                .await?;
+
+            sqlx::query(
+                r#"
+                INSERT INTO item_tags (item_id, tag_id)
+                SELECT $1, tag_id FROM item_tags WHERE item_id = $2
+                ON CONFLICT (item_id, tag_id) DO NOTHING
+                "#,
+            )
+            .bind(primary_id)
+            .bind(dup_id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM item_tags WHERE item_id = $1")
+                .bind(dup_id)
+                .execute(&mut *tx)
+                .await?;
+
+            sqlx::query("UPDATE attachments SET item_id = $1, updated_at = NOW() WHERE item_id = $2 AND workspace_id = $3")
+                .bind(primary_id)
+                .bind(dup_id)
+                .bind(wid)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE notes SET item_id = $1, updated_at = NOW() WHERE item_id = $2 AND workspace_id = $3")
+                .bind(primary_id)
+                .bind(dup_id)
+                .bind(wid)
+                .execute(&mut *tx)
+                .await?;
+
+            let dup_version = sqlx::query_scalar::<_, i32>(
+                "UPDATE items SET deleted_at = $1, updated_at = $1, version = version + 1 WHERE id = $2 RETURNING version",
+            )
+            .bind(now)
+            .bind(dup_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let rev = append_sync_log(
+                &mut tx,
+                wid,
+                "item",
+                *dup_id,
+                "delete",
+                serde_json::json!({ "id": dup_id, "deleted_at": now, "version": dup_version }),
+            )
+            .await?;
+            sqlx::query("UPDATE items SET revision = $1 WHERE id = $2")
+                .bind(rev)
+                .bind(dup_id)
+                .execute(&mut *tx)
+                .await?;
+
+            removed_ids.insert(*dup_id);
+            removed_count += 1;
+        }
+        update_item_row_tx(&mut tx, &mut merged).await?;
+    }
+
+    tx.commit().await?;
+    let remaining_items: Vec<Item> = items
+        .into_iter()
+        .filter(|i| !removed_ids.contains(&i.id))
+        .collect();
+    let remaining_duplicates = find_duplicates(
+        &remaining_items,
+        &DedupConfig {
+            title_similarity_threshold: clamped,
+        },
+    )
+    .len();
+
+    Ok(Json(MergeAllResult {
+        merged_groups: clusters.len(),
+        removed_count,
+        remaining_duplicates,
+    }))
+}
+
 #[derive(Debug, Serialize)]
 pub struct CheckRetractionResponse {
     pub item: Item,
@@ -928,6 +1085,10 @@ pub fn router() -> Router<AppState> {
         .route("/workspaces/{wid}/items/import", post(import_items))
         .route("/workspaces/{wid}/items/export", get(export_items))
         .route("/workspaces/{wid}/items/duplicates", get(get_duplicates))
+        .route(
+            "/workspaces/{wid}/items/duplicates/merge-all",
+            post(merge_all_duplicate_items),
+        )
         .route("/workspaces/{wid}/items/merge", post(merge_duplicate_items))
         .route(
             "/workspaces/{wid}/items/{id}",

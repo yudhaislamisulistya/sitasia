@@ -2151,3 +2151,174 @@ fn citation_graph_builds_inter_node_edges_and_clusters() {
     assert!(graph.edges.iter().any(|e| e.kind == "shared_topic"));
     assert!(graph.nodes.iter().all(|n| n.degree >= 2));
 }
+
+#[test]
+fn dedup_blocking_handles_2000_items_fast_and_groups_transitive_clusters() {
+    use sitasia_core::dedup::group_duplicate_clusters;
+
+    let wid = Uuid::now_v7();
+    let mut items = Vec::with_capacity(2000);
+    for i in 0..1997 {
+        let draft = ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            title: format!("Unique Quantum System Study Number {i} Alpha{i}"),
+            authors: vec![Author::person(&format!("Author{i}"), Some("A".to_string()))],
+            year: Some(2000 + (i % 25)),
+            doi: Some(format!("10.9999/unique-{i}")),
+            ..Default::default()
+        };
+        items.push(draft.into_item(wid, None));
+    }
+    // Transitive duplicate cluster A (DOI), B (DOI + title), C (same fuzzy title + author, no DOI)
+    let a = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triage".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        doi: Some("10.1234/triage2024".to_string()),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let b = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triage".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        doi: Some("10.1234/triage2024".to_string()),
+        abstract_text: Some("Rich abstract retained as primary.".to_string()),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let c = ItemDraft {
+        item_type: ItemType::ArticleJournal,
+        title: "Deep Learning Transformers for Clinical Triag".to_string(),
+        authors: vec![Author::person("Smith", Some("Alice".to_string()))],
+        year: Some(2024),
+        ..Default::default()
+    }
+    .into_item(wid, None);
+    let expected_primary = b.id;
+    items.push(a);
+    items.push(b);
+    items.push(c);
+
+    let start = std::time::Instant::now();
+    let cands = find_duplicates(&items, &DedupConfig::default());
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_secs_f64() < 2.0,
+        "2000-item blocked dedup took too long: {elapsed:?}"
+    );
+
+    let clusters = group_duplicate_clusters(&items, &cands);
+    assert_eq!(clusters.len(), 1);
+    assert_eq!(clusters[0].0, expected_primary, "richest item B must be primary");
+    assert_eq!(clusters[0].1.len(), 2, "both A and C must merge into B");
+}
+
+#[test]
+fn latex_citation_styles_and_tex_export() {
+    use sitasia_core::parsers::{escape_latex, export_latex, export_references, ReferenceFormat};
+    use sitasia_core::{format_citation_clusters, CitationClusterEntry};
+
+    let items = vec![
+        ItemDraft {
+            item_type: ItemType::ArticleJournal,
+            citation_key: Some("vaswani2017".to_string()),
+            title: "Attention & Self_Attention: 100% Neural".to_string(),
+            authors: vec![Author::person("Vaswani", Some("Ashish".to_string()))],
+            year: Some(2017),
+            venue: Some("NeurIPS".to_string()),
+            doi: Some("10.48550/arXiv.1706.03762".to_string()),
+            ..Default::default()
+        },
+        ItemDraft {
+            item_type: ItemType::PaperConference,
+            citation_key: Some("devlin2019".to_string()),
+            title: "BERT: Pre-training for $NLP$ #1".to_string(),
+            authors: vec![Author::person("Devlin", Some("Jacob".to_string()))],
+            year: Some(2019),
+            venue: Some("NAACL".to_string()),
+            ..Default::default()
+        },
+    ];
+
+    assert_eq!(escape_latex("A & B_1 % $ #"), "A \\& B\\_1 \\% \\$ \\#");
+
+    let tex = export_references(ReferenceFormat::Latex, &items).expect("export latex");
+    assert!(tex.contains("\\begin{thebibliography}{99}"));
+    assert!(tex.contains("\\bibitem{vaswani2017}"));
+    assert!(tex.contains("Attention \\& Self\\_Attention: 100\\% Neural"));
+    assert!(tex.contains("\\$NLP\\$ \\#1"));
+    assert!(tex.contains("\\end{thebibliography}"));
+
+    let styles = list_builtin_styles();
+    assert!(styles.iter().any(|(id, _)| *id == "latex-bibtex"));
+    assert!(styles.iter().any(|(id, _)| *id == "latex-bibitem"));
+
+    let bib_res = format_citation_clusters(
+        &items,
+        &[vec![
+            CitationClusterEntry {
+                index: 0,
+                ..Default::default()
+            },
+            CitationClusterEntry {
+                index: 1,
+                ..Default::default()
+            },
+        ]],
+        &StyleSource::BuiltIn("latex-bibtex".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("latex-bibtex");
+    assert_eq!(bib_res.in_text, vec!["\\cite{vaswani2017,devlin2019}"]);
+    assert_eq!(bib_res.bibliography.len(), 2);
+    assert!(bib_res.bibliography[0].contains("@article{vaswani2017"));
+
+    let item_res = format_citation_clusters(
+        &items,
+        &[vec![CitationClusterEntry {
+            index: 0,
+            locator: Some("4".to_string()),
+            ..Default::default()
+        }]],
+        &StyleSource::BuiltIn("latex-bibitem".to_string()),
+        CitationFormat::Plain,
+        None,
+    )
+    .expect("latex-bibitem");
+    assert_eq!(item_res.in_text, vec!["\\cite[p.~4]{vaswani2017}"]);
+    assert!(item_res.bibliography[0].contains("\\bibitem{vaswani2017}"));
+    assert!(!export_latex(&[]).is_empty());
+}
+
+#[test]
+fn workspace_serializes_type_field_and_accepts_legacy_alias() {
+    use sitasia_core::models::{Workspace, WorkspaceType};
+
+    let ws = Workspace {
+        id: Uuid::now_v7(),
+        name: "AI Lab".to_string(),
+        slug: "ai-lab".to_string(),
+        workspace_type: WorkspaceType::Group,
+        owner_id: Uuid::now_v7(),
+        created_at: chrono::Utc::now(),
+    };
+    let val = serde_json::to_value(&ws).expect("serialize workspace");
+    assert_eq!(val["type"], "group");
+    assert!(val.get("workspace_type").is_none());
+
+    let parsed_new: Workspace = serde_json::from_value(val.clone()).expect("parse type field");
+    assert_eq!(parsed_new.workspace_type, WorkspaceType::Group);
+
+    let mut legacy = val;
+    if let Some(obj) = legacy.as_object_mut() {
+        obj.remove("type");
+        obj.insert("workspace_type".to_string(), serde_json::json!("personal"));
+    }
+    let parsed_legacy: Workspace =
+        serde_json::from_value(legacy).expect("parse legacy workspace_type alias");
+    assert_eq!(parsed_legacy.workspace_type, WorkspaceType::Personal);
+}
