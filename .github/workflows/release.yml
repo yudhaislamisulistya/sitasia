@@ -7,6 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  prepare-release:
+    name: Prepare GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Sitasia $TAG" \
+              --generate-notes
+          fi
+
   docker:
     name: Build & Push Multi-Arch Docker Image
     runs-on: ubuntu-latest
@@ -32,6 +51,8 @@ jobs:
 
   desktop:
     name: Build Desktop (${{ matrix.target }})
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     permissions:
       contents: write
     strategy:
@@ -40,12 +61,20 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+            artifact_name: sitasia-windows-x86_64
           - os: macos-latest
             target: aarch64-apple-darwin
+            bundles: dmg
+            artifact_name: sitasia-macos-aarch64
           - os: macos-latest
             target: x86_64-apple-darwin
+            bundles: dmg
+            artifact_name: sitasia-macos-x86_64
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+            artifact_name: sitasia-linux-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -63,14 +92,35 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libgtk-3-dev \
+            libxdo-dev \
+            libssl-dev
       - run: pnpm install --frozen-lockfile
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and publish release bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: "true"
         with:
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
           releaseName: "Sitasia ${{ github.ref_name }}"
-          releaseDraft: true
-          args: --target ${{ matrix.target }}
+          releaseDraft: false
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Build bundle (workflow dispatch)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        env:
+          NO_STRIP: "true"
+        run: pnpm --filter @sitasia/desktop exec tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Upload bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: target/${{ matrix.target }}/release/bundle/**/*
+          if-no-files-found: warn

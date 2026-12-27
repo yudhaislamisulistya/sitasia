@@ -1,24 +1,24 @@
 # syntax=docker/dockerfile:1.7
 
-# Stage 1: Build shared Svelte 5 frontend (apps/web) when present
+# Stage 1: Build shared Svelte 5 frontend (apps/web)
 FROM node:20-alpine AS web-builder
 WORKDIR /web
-COPY pnpm-workspace.yaml package.json ./
+RUN corepack enable
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/desktop/package.json ./apps/desktop/package.json
+COPY extensions/browser-connector/package.json ./extensions/browser-connector/package.json
+RUN pnpm install --frozen-lockfile
 COPY apps/web ./apps/web
-RUN mkdir -p /web/dist && \
-    if [ -f apps/web/package.json ]; then \
-      corepack enable && \
-      pnpm install --frozen-lockfile || pnpm install && \
-      pnpm --filter @sitasia/web build && \
-      if [ -d apps/web/dist ]; then cp -r apps/web/dist/* /web/dist/; fi; \
-    fi
+RUN pnpm --filter @sitasia/web build
 
 # Stage 2: Build Rust server binary (release)
 FROM rust:1.85-bookworm AS rust-builder
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-COPY crates/sitasia-core ./crates/sitasia-core
+COPY crates ./crates
 COPY apps/server ./apps/server
+COPY apps/desktop/src-tauri ./apps/desktop/src-tauri
 RUN cargo build --release --bin sitasia-server
 
 # Stage 3: Minimal runtime image
@@ -33,7 +33,7 @@ RUN apt-get update && \
 
 WORKDIR /app
 COPY --from=rust-builder /build/target/release/sitasia-server /usr/local/bin/sitasia-server
-COPY --from=web-builder /web/dist /app/static
+COPY --from=web-builder /web/apps/web/dist /app/static
 
 USER sitasia
 ENV SITASIA_PORT=8080 \

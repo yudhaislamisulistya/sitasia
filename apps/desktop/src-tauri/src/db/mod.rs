@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -463,8 +462,8 @@ impl DesktopDb {
         tokio::fs::create_dir_all(&blobs_dir).await?;
         let db_path = data_dir.join("sitasia.db");
 
-        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", db_path.display()))
-            .map_err(|e| DesktopError::Internal(format!("Invalid SQLite path: {e}")))?
+        let opts = SqliteConnectOptions::new()
+            .filename(&db_path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true)
