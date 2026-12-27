@@ -410,6 +410,19 @@ export interface CitationGraph {
   journal_metrics?: JournalMetrics;
 }
 
+export type SlrDecision = 'unscreened' | 'include' | 'exclude' | 'maybe';
+
+export interface SlrRecord {
+  decision: SlrDecision;
+  exclusion_reason?: string;
+  method?: string;
+  dataset?: string;
+  metric?: string;
+  findings?: string;
+  gap?: string;
+  sinta_quartile?: string;
+}
+
 export interface SmartCollection {
   id: string;
   name: string;

@@ -1,4 +1,4 @@
-import type { Author, Collection, DuplicateReason, ItemType } from '../api/types';
+import type { Author, Collection, DuplicateReason, Item, ItemType, SlrDecision, SlrRecord } from '../api/types';
 
 export function formatAuthorsShort(authors: Author[]): string {
   if (!authors || authors.length === 0) return 'Unknown author';
@@ -241,6 +241,115 @@ export function formatPdfFilenameFromTemplate(
     .replace(/[_.-]+$/g, '');
 
   return `${cleaned || 'reference'}.pdf`;
+}
+
+export function getItemSlr(item: Item): SlrRecord {
+  const raw = item.extra_json?.slr;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { decision: 'unscreened' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const dec = obj.decision;
+  const decision: SlrDecision =
+    dec === 'include' || dec === 'exclude' || dec === 'maybe' || dec === 'unscreened'
+      ? dec
+      : 'unscreened';
+  return {
+    decision,
+    exclusion_reason: typeof obj.exclusion_reason === 'string' ? obj.exclusion_reason : '',
+    method: typeof obj.method === 'string' ? obj.method : '',
+    dataset: typeof obj.dataset === 'string' ? obj.dataset : '',
+    metric: typeof obj.metric === 'string' ? obj.metric : '',
+    findings: typeof obj.findings === 'string' ? obj.findings : '',
+    gap: typeof obj.gap === 'string' ? obj.gap : '',
+    sinta_quartile: typeof obj.sinta_quartile === 'string' ? obj.sinta_quartile : ''
+  };
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replaceAll('"', '""')}"`;
+  }
+  return str;
+}
+
+export function exportSlrMatrixCsv(items: Item[]): string {
+  const header = [
+    'Citation Key',
+    'Title',
+    'Authors',
+    'Year',
+    'Venue',
+    'DOI',
+    'Tier/SINTA',
+    'Decision',
+    'Exclusion Reason',
+    'Method',
+    'Dataset',
+    'Metric',
+    'Findings',
+    'Gap'
+  ];
+  const rows = items.map((item) => {
+    const slr = getItemSlr(item);
+    return [
+      item.citation_key,
+      item.title,
+      formatAuthorsFull(item.authors),
+      item.year ?? '',
+      item.venue ?? '',
+      item.doi ?? '',
+      slr.sinta_quartile ?? '',
+      slr.decision,
+      slr.exclusion_reason ?? '',
+      slr.method ?? '',
+      slr.dataset ?? '',
+      slr.metric ?? '',
+      slr.findings ?? '',
+      slr.gap ?? ''
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  });
+  return [header.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+}
+
+function escapeMdCell(value: unknown): string {
+  return String(value ?? '').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ').trim();
+}
+
+export function exportSlrMatrixMarkdown(items: Item[]): string {
+  const counts = { total: items.length, screened: 0, include: 0, maybe: 0, exclude: 0 };
+  for (const item of items) {
+    const d = getItemSlr(item).decision;
+    if (d !== 'unscreened') counts.screened += 1;
+    if (d === 'include') counts.include += 1;
+    else if (d === 'maybe') counts.maybe += 1;
+    else if (d === 'exclude') counts.exclude += 1;
+  }
+
+  const lines = [
+    '# Systematic Literature Review (SLR) Matrix',
+    '',
+    `- **Identified**: ${counts.total}`,
+    `- **Screened**: ${counts.screened}`,
+    `- **Included**: ${counts.include}`,
+    `- **Maybe / Eligibility**: ${counts.maybe}`,
+    `- **Excluded**: ${counts.exclude}`,
+    '',
+    '| Paper | Year | Tier | Decision | Method | Dataset | Metric | Gap |',
+    '| :--- | :---: | :---: | :---: | :--- | :--- | :--- | :--- |'
+  ];
+
+  for (const item of items) {
+    const slr = getItemSlr(item);
+    lines.push(
+      `| ${escapeMdCell(item.title)} (${escapeMdCell(item.citation_key)}) | ${item.year ?? 'n.d.'} | ${escapeMdCell(slr.sinta_quartile || '—')} | ${slr.decision} | ${escapeMdCell(slr.method || '—')} | ${escapeMdCell(slr.dataset || '—')} | ${escapeMdCell(slr.metric || '—')} | ${escapeMdCell(slr.gap || '—')} |`
+    );
+  }
+
+  return lines.join('\n') + '\n';
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {

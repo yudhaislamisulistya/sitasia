@@ -10,6 +10,7 @@
     RefreshCw,
     Settings,
     Sun,
+    Table2,
     X
   } from 'lucide-svelte';
   import { app } from '$lib/stores/app.svelte';
@@ -144,6 +145,17 @@
       >
         <BookOpen class="h-3.5 w-3.5" />
         Library
+      </button>
+
+      <button
+        type="button"
+        class="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors {app.activeTabId === 'slr'
+          ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'}"
+        onclick={() => (app.activeTabId = 'slr')}
+      >
+        <Table2 class="h-3.5 w-3.5" />
+        SLR Matrix
       </button>
 
       {#each app.openTabs as tab (tab.id)}

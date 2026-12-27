@@ -14,7 +14,7 @@
     X
   } from 'lucide-svelte';
   import { app, type SortField } from '$lib/stores/app.svelte';
-  import { formatAuthorsShort, formatDuplicateReason, formatItemType } from '$lib/utils/format';
+  import { formatAuthorsShort, formatDuplicateReason, formatItemType, getItemSlr } from '$lib/utils/format';
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let dragDepth = $state(0);
@@ -360,6 +360,11 @@
                   <span class="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                     {formatItemType(items[virtualRow.index].item_type)}
                   </span>
+                  {#if getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      {getItemSlr(items[virtualRow.index]).sinta_quartile}
+                    </span>
+                  {/if}
                   {#if items[virtualRow.index].extra_json?.retracted === true}
                     <span
                       class="rounded border border-red-500/35 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300"
