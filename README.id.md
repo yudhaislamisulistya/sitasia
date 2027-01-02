@@ -120,7 +120,7 @@ Buka **graf sitasi** sebuah paper untuk melihat apa yang dikutipnya, siapa yang 
 
 ![Jaringan sitasi interaktif di sekitar satu paper](docs/images/features/graph.webp)
 
-**My Publications** mengimpor karya Anda sendiri dari **OpenAlex**, **ORCID**, atau **SINTA**.
+**My Publications** mengimpor karya Anda sendiri dari **OpenAlex**, **ORCID**, atau ekspor `.bib` Google Scholar. ID penulis SINTA bisa disimpan di profil yang sama, tetapi paper tidak diimpor dari SINTA.
 
 ### Systematic literature review
 

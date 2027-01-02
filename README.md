@@ -120,7 +120,7 @@ Open the **citation graph** of any paper to see what it cites, what cites it, an
 
 ![Interactive citation network around one paper](docs/images/features/graph.webp)
 
-**My Publications** imports your own work from **OpenAlex**, **ORCID** or **SINTA**.
+**My Publications** imports your own work from **OpenAlex**, **ORCID** or a Google Scholar `.bib` export. You can keep your SINTA author ID in the same profile, but papers are not imported from SINTA.
 
 ### Systematic literature reviews
 
