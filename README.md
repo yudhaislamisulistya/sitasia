@@ -5,7 +5,9 @@
     <img alt="Sitasia" src="apps/web/public/brand/horizontal-light.svg" width="320" />
   </picture>
 
-  <p><strong>Open-source, ultra-fast, offline-first scientific reference &amp; citation manager</strong></p>
+  <p><strong>Open-source, fast, offline-first reference and citation manager</strong></p>
+
+  <p><strong>English</strong> · <a href="README.id.md">Bahasa Indonesia</a></p>
 
   <p>
     <a href="https://github.com/yudhaislamisulistya/sitasia/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/yudhaislamisulistya/sitasia?label=release&color=0E5A5F" /></a>
@@ -14,234 +16,329 @@
   </p>
 
   <p>
-    <a href="#panduan-instalasi--penggunaan-per-platform">Instalasi per Platform</a> ·
-    <a href="#macos-apple-silicon--intel">macOS (Gatekeeper / Terminal)</a> ·
+    <a href="#feature-tour">Feature Tour</a> ·
+    <a href="#macos-apple-silicon--intel">macOS</a> ·
     <a href="#windows-10--11-x64">Windows</a> ·
     <a href="#linux-x86_64">Linux</a> ·
-    <a href="#self-hosted-deployment-docker-compose">Docker Self-Host</a> ·
-    <a href="#plugin-menulis--browser-connector">Word / LibreOffice / GDocs</a>
+    <a href="#self-hosted-server-docker-compose">Docker</a> ·
+    <a href="#writing-plugins--browser-connector">Word / LibreOffice / Google Docs</a>
   </p>
 </div>
 
----
+![Sitasia library with collections, tags, smart collections and the details panel](docs/images/features/library.webp)
 
-**Sitasia** is an open-source, fast, offline-first alternative to Mendeley and Zotero built with a **Rust core (`sitasia-core`)**, **Axum + PostgreSQL self-hosted server**, **Tauri v2 + SQLite FTS5 desktop app**, **Svelte 5** frontend, **Office / Google Docs writing plugins**, and a **Manifest V3 browser connector**.
+**Sitasia** is an open-source alternative to Mendeley and Zotero. It stores your references, PDFs, highlights and notes on your own computer, works without an internet connection, and can also run as a self-hosted server for a lab or campus.
+
+It is built with a Rust core (`sitasia-core`), a Tauri v2 + SQLite FTS5 desktop app, an Axum + PostgreSQL server, a shared Svelte 5 frontend, plugins for Word, LibreOffice and Google Docs, and a Manifest V3 browser connector.
 
 ## Table of Contents
 
-- [Key Features (v0.5.0)](#key-features-v050)
-- [Panduan Instalasi & Penggunaan per Platform](#panduan-instalasi--penggunaan-per-platform)
-  - [Quick Download Table](#quick-download-table)
+- [Feature Tour](#feature-tour)
+  - [Organize your library](#organize-your-library)
+  - [Add and import references](#add-and-import-references)
+  - [Read, highlight and take notes](#read-highlight-and-take-notes)
+  - [Cite in any style](#cite-in-any-style)
+  - [Discover papers and map citations](#discover-papers-and-map-citations)
+  - [Systematic literature reviews](#systematic-literature-reviews)
+  - [Themes, language and AI](#themes-language-and-ai)
+- [Installation](#installation)
+  - [Downloads](#downloads)
   - [macOS (Apple Silicon & Intel)](#macos-apple-silicon--intel)
   - [Windows (10 / 11 x64)](#windows-10--11-x64)
   - [Linux (x86_64)](#linux-x86_64)
-  - [Self-Hosted Deployment (Docker Compose)](#self-hosted-deployment-docker-compose)
-- [Plugin Menulis & Browser Connector](#plugin-menulis--browser-connector)
-  - [Microsoft Word (`Sitasia Cite`)](#microsoft-word-sitasia-cite)
+  - [Self-Hosted Server (Docker Compose)](#self-hosted-server-docker-compose)
+- [Writing Plugins & Browser Connector](#writing-plugins--browser-connector)
+  - [Microsoft Word](#microsoft-word)
   - [LibreOffice Writer](#libreoffice-writer)
   - [Google Docs](#google-docs)
   - [Browser Connector (Chrome, Edge, Firefox)](#browser-connector-chrome-edge-firefox)
-- [AI Assistant & Desktop ↔ Server Sync](#ai-assistant--desktop--server-sync)
+- [AI Assistant & Desktop Sync](#ai-assistant--desktop-sync)
 - [Monorepo Structure](#monorepo-structure)
-- [Build from Source (Tauri v2)](#build-from-source-tauri-v2)
-- [Verification & 10,000-Item Benchmarks](#verification--10000-item-benchmarks)
-- [Additional Guides](#additional-guides)
+- [Build from Source](#build-from-source)
+- [Checks & Benchmarks](#checks--benchmarks)
+- [More Guides](#more-guides)
+- [License & Image Credits](#license--image-credits)
 
 ---
 
-## Key Features (v0.5.0)
+## Feature Tour
 
-### Reference Management & Fault-Tolerant Import/Export
-- **Magic Wand Lookup**: Add references instantly by **DOI**, **arXiv ID**, **ISBN**, or **PMID** (Crossref, arXiv, OpenLibrary, PubMed).
-- **Fault-Tolerant BibTeX, RIS, CSL-JSON & EndNote XML**: Imports large **2,000+ entry Mendeley / Zotero exports** seamlessly—auto-disambiguates duplicate keys, generates keys for `@article{,`, and recovers entries with unmatched `{}` braces or truncated EOF lines.
-- **Drag-and-Drop PDF Auto-Metadata**: Extracts full text, SHA-256 hash, XMP metadata, link-annotation DOIs, and first-page heuristics directly on drop.
-- **Resilient Open Access PDF Downloader**: Resolves legal OA PDFs via arXiv, OpenAlex, and Unpaywall—handles incomplete campus **OJS (`*.ac.id`)** TLS chains and `citation_pdf_url` HTML landing pages cleanly, verifies `%PDF-` magic bytes, and provides **Save PDF** to Downloads with desktop notifications.
-- **Library Organization & Quality Checks**: Unlimited nested collections, smart collections (saved rule filters), colored tags, favorites, read/unread status, Trash (restore / delete forever / empty trash), **Personal & Group Workspaces**, duplicate detector & merger, citation completeness advisor, and Crossref/OpenAlex **retraction alerts**.
+### Organize your library
 
-### Built-in Multi-Tab PDF Reader, Notebook & Ask AI
-- **Multi-Tab PDF Reader (`pdfjs-dist`)**: 5-color highlights, pinned sticky notes, area snapshots, Markdown annotation export, and toolbar **Save PDF** button.
-- **3-Tab Side Panel**:
-  - **Marks**: Jump-to-page highlight list, color filters, and inline comments.
-  - **Notebook**: Paper-linked and standalone Markdown + **KaTeX** notes with Edit/Preview toggle and clickable `[[Page N]]` page jumps.
-  - **Ask AI**: Grounded document Q&A with clickable cited page chips (`p. N`), *Save to Notebook*, and one-click *Structured Summary* (activated when an AI provider is configured in Settings; cloud providers are guarded offline while local Ollama stays usable).
+- Unlimited nested **collections**, colored **tags** you can rename and recolor in place, favorites, and read/unread status.
+- **Smart collections**: saved filters that update themselves, with suggestions based on what is already in your library.
+- **Personal and group workspaces**, with a quick switcher.
+- **Duplicate detection** with one-click **Merge All**, a citation completeness check, and **retraction alerts** from Crossref and OpenAlex.
+- **Trash** with restore, delete forever and empty trash.
+- A virtualized list tuned for 10,000+ references. The details panel can be hidden when you need the space.
 
-### Research Discovery & Analytics
-- **Paper Discovery**: Paginated multi-source search (OpenAlex, Semantic Scholar, arXiv, Crossref) with per-page local caching and Semantic Scholar HTTP 429 cooldown handling.
-- **My Publications**: Claim and import author profiles via **OpenAlex**, **ORCID**, or **SINTA**.
-- **VOSviewer-Inspired Citation Graph**: Interactive OpenAlex citation network with inter-node `cites`, `co_cited`, `shared_author`, and `shared_topic` links, deterministic force-directed layout, pan/zoom/node drag, **Clusters / Year Overlay / Relation** color modes, hover spotlight, node search, journal metrics, and *Expand from this paper*.
-- **SLR Matrix & PRISMA 2020**: Screening table (`include` / `exclude` / `maybe`), QA criteria scoring, custom columns, AI field extraction, charts, and **PRISMA 2020 SVG** export.
+Press `Cmd/Ctrl + K` to reach every action from the keyboard:
 
-### Citations, Themes & Performance
-- **83+ Built-in CSL 1.0.2 Styles (`hayagriva`)**: Includes APA 7th, IEEE, Vancouver, Chicago, Harvard, MLA, Indonesian presets (`dkk.` Author-Date & SINTA IEEE), plus custom `.csl` uploads.
-- **Quick Copy & Exports**: `Cmd/Ctrl + Shift + C` Quick Copy, atomic **Auto-Export `.bib`** for LaTeX/Overleaf, and **Obsidian Vault** Markdown export.
-- **Fast & Accessible UI**: Svelte 5 (Runes) + Tailwind CSS v4 + `@tanstack/svelte-virtual` tuned for 10,000+ references, Light/Dark mode + **6 Sitasia V4 color themes**, **Bahasa Indonesia & English** UI, live **Online/Offline** indicator, and real-time GitHub Releases **Check for Updates** (external links open directly in your OS browser).
+![Command palette listing actions and references](docs/images/features/palette.webp)
+
+### Add and import references
+
+Paste a **DOI**, **arXiv ID**, **ISBN** or **PMID** and Sitasia fills in the metadata from Crossref, arXiv, OpenLibrary or PubMed.
+
+![Looking up a paper by DOI](docs/images/features/magic-wand.webp)
+
+Moving from another tool? Import **BibTeX, RIS, CSL-JSON or EndNote XML**. Large exports (2,000+ entries) show progress with an ETA. The importer separates duplicate keys, generates missing ones, and recovers entries with unbalanced braces or a truncated ending.
+
+![Import and export dialog](docs/images/features/import-export.webp)
+
+- **Drop a PDF** onto the list to extract its text and detect its DOI, XMP metadata and first-page details.
+- **Find open-access PDFs** through arXiv, OpenAlex and Unpaywall, including campus OJS sites (`*.ac.id`) with incomplete TLS chains.
+
+### Read, highlight and take notes
+
+Open several PDFs in tabs. Highlight in five colors, pin sticky notes, capture areas of a page, and export everything as Markdown.
+
+![PDF reader with colored highlights, a sticky note and the marks list](docs/images/features/pdf-reader.webp)
+
+The **Notebook** tab keeps Markdown and **KaTeX** notes next to the paper. Write `[[Page 4]]` to create a link that jumps to that page.
+
+![Notebook tab with a rendered equation and page links](docs/images/features/notebook.webp)
+
+### Cite in any style
+
+Select papers and get in-text citations and a bibliography straight away.
+
+![Citation formatter with APA in-text citations and bibliography](docs/images/features/cite.webp)
+
+- **87 built-in styles**, including APA 7th, IEEE, Vancouver, Chicago, Harvard, MLA, two Indonesian presets (author-date with `dkk.`, and numeric for SINTA journals) and two LaTeX outputs. You can also upload your own `.csl` file.
+- **Quick Copy** with `Cmd/Ctrl + Shift + C`.
+- **LaTeX**: copy `\cite{}`, `\parencite{}` or `\textcite{}`, export `.bib` and `.tex`, or let the desktop app keep a `.bib` file up to date for you.
+- **Obsidian / Logseq**: export the library as a Markdown vault.
+
+### Discover papers and map citations
+
+Search **OpenAlex, Semantic Scholar, Crossref and arXiv** together, then add results to your library. Results are cached locally.
+
+![Paper discovery results with citation counts and open-access badges](docs/images/features/discover.webp)
+
+Open the **citation graph** of any paper to see what it cites, what cites it, and which topics cluster around it. Color it by cluster, year or relation, search for a node, or expand from another paper.
+
+![Interactive citation network around one paper](docs/images/features/graph.webp)
+
+**My Publications** imports your own work from **OpenAlex**, **ORCID** or **SINTA**.
+
+### Systematic literature reviews
+
+The **SLR Matrix** tracks the screening stage, decision, quality score, method, dataset, metric and gap for every paper. Add your own columns, and export to CSV, LaTeX or Markdown.
+
+![SLR matrix with screening decisions and quality scores](docs/images/features/slr.webp)
+
+The **PRISMA 2020** flow diagram is drawn from your decisions and downloads as SVG.
+
+![PRISMA flow diagram above the SLR matrix](docs/images/features/prisma.webp)
+
+### Themes, language and AI
+
+Choose light or dark mode, one of six color themes, and an **English or Bahasa Indonesia** interface.
+
+| Settings | Dark mode |
+| :---: | :---: |
+| ![General settings with color themes](docs/images/features/settings.webp) | ![Library in dark mode](docs/images/features/library-dark.webp) |
+
+**Ask AI** answers questions about a paper and cites the pages it used. It is optional, and can run entirely offline with Ollama. See [AI Assistant](#ai-assistant).
+
+Sitasia also shows whether you are online, and **Check for Updates** tells you when a new release is out.
 
 ---
 
-## Panduan Instalasi & Penggunaan per Platform
+## Installation
 
-### Quick Download Table
+### Downloads
 
-Unduh installer terbaru di **[GitHub Releases (Latest)](https://github.com/yudhaislamisulistya/sitasia/releases/latest)**:
+Get the newest installers from **[GitHub Releases](https://github.com/yudhaislamisulistya/sitasia/releases/latest)**. This guide uses v0.5.2. For a newer release, replace the version number in the file names.
 
-| Platform | Arsitektur | File Installer | Catatan |
+| Platform | Architecture | File | Notes |
 | :--- | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (M1–M4) | `Sitasia_0.5.0_aarch64.dmg` | Jalankan `xattr -cr` / *Open Anyway* saat buka pertama |
-| **macOS** | Intel (x86_64) | `Sitasia_0.5.0_x64.dmg` | Jalankan `xattr -cr` / *Open Anyway* saat buka pertama |
-| **Windows** | Windows 10 / 11 (x64) | `Sitasia_0.5.0_x64-setup.exe` | **Direkomendasikan** (NSIS installer) |
-| **Windows** | Windows 10 / 11 (x64) | `Sitasia_0.5.0_x64_en-US.msi` | Alternatif MSI untuk deployment kampus/kantor |
-| **Linux** | Debian / Ubuntu (x86_64) | `Sitasia_0.5.0_amd64.deb` | Integrasi menu aplikasi otomatis |
-| **Linux** | Distro lain (x86_64) | `Sitasia_0.5.0_amd64.AppImage` | Portable, cukup `chmod +x` |
-| **Word Add-in** | Windows / macOS / Web | `sitasia-word-manifest.xml` | Opsional (juga tersedia 1-Click di dalam aplikasi) |
-| **LibreOffice** | Cross-platform | `sitasia-writer.oxt` | Opsional (juga tersedia 1-Click di dalam aplikasi) |
+| **macOS** | Apple Silicon (M-series) | `Sitasia_0.5.2_aarch64.dmg` | Needs one extra step on first launch |
+| **macOS** | Intel (x86_64) | `Sitasia_0.5.2_x64.dmg` | Needs one extra step on first launch |
+| **Windows** | Windows 10 / 11 (x64) | `Sitasia_0.5.2_x64-setup.exe` | **Recommended** |
+| **Windows** | Windows 10 / 11 (x64) | `Sitasia_0.5.2_x64_en-US.msi` | MSI for managed deployments |
+| **Linux** | Debian / Ubuntu (x86_64) | `Sitasia_0.5.2_amd64.deb` | Adds a menu entry |
+| **Linux** | Other distributions (x86_64) | `Sitasia_0.5.2_amd64.AppImage` | Portable |
+| **Word add-in** | Windows / macOS / Web | `sitasia-word-manifest.xml` | Optional, also available inside the app |
+| **LibreOffice** | All platforms | `sitasia-writer.oxt` | Optional, also available inside the app |
 
-> **Catatan keamanan open-source:** Installer desktop Sitasia saat ini dirilis secara *open-source* tanpa sertifikat berbayar Apple Developer ID / Microsoft Authenticode. Karena itu, **macOS Gatekeeper** dan **Windows SmartScreen** akan menampilkan peringatan saat aplikasi pertama kali dijalankan. Ikuti langkah aman di bawah ini untuk membukanya.
+> [!NOTE]
+> The desktop installers are not signed with a paid Apple Developer ID or Microsoft Authenticode certificate. macOS Gatekeeper and Windows SmartScreen therefore show a warning the first time. Download only from the official releases page, then follow the steps below.
 
 ---
 
 ### macOS (Apple Silicon & Intel)
 
-1. **Pilih file `.dmg` yang sesuai dengan Mac Anda** (cek di menu Apple → **About This Mac / Mengenai Mac Ini**):
-   - Chip **Apple M1 / M2 / M3 / M4** → unduh **`Sitasia_0.5.0_aarch64.dmg`**.
-   - Prosesor **Intel** → unduh **`Sitasia_0.5.0_x64.dmg`**.
-2. Buka file `.dmg`, lalu **seret (drag) `Sitasia.app` ke folder `Applications`**.
-3. **Eject** disk image `.dmg` setelah selesai menyalin.
+Requires macOS 11 or newer.
 
-#### Mengapa macOS Menolak Membuka Sitasia Pertama Kali?
-Karena Sitasia belum di-*notarize* dengan akun Apple Developer berbayar, macOS akan memberi tanda karantina (`com.apple.quarantine`) pada file unduhan. Gejalanya bisa berupa:
-- Pesan *"Sitasia is damaged and can't be opened. You should move it to the Trash."* / *"Sitasia rusak dan tidak dapat dibuka."*
-- Pesan *"Apple could not verify Sitasia is free of malware."*
-- Aplikasi sempat terbuka sekejap lalu langsung tertutup sendiri.
+**1. Download the right `.dmg`.** Open the Apple menu → **About This Mac**:
 
-Gunakan **salah satu** dari dua cara resmi di bawah ini (cukup dilakukan **sekali** setelah instalasi):
+- Apple M-series chip: `Sitasia_0.5.2_aarch64.dmg`
+- Intel processor: `Sitasia_0.5.2_x64.dmg`
 
-#### Cara 1 — Terminal (Paling Cepat & Direkomendasikan)
-Buka **Terminal** (`Cmd + Space` → ketik `Terminal` → Enter), lalu jalankan:
+**2. Open the `.dmg` and drag Sitasia onto the Applications folder.** Eject the disk image when the copy finishes.
+
+![Illustration: drag Sitasia onto the Applications folder](docs/images/install/macos-drag.webp)
+
+**3. Allow the first launch.** Because the app is not notarized, macOS quarantines it. You may see *"Sitasia is damaged and can't be opened"* or *"Apple could not verify…"*, or the app may close immediately. Use **one** of these methods, once per installation.
+
+#### Option A: Terminal (fastest)
+
+Open **Terminal** (`Cmd + Space`, type `Terminal`, press Enter) and run:
 
 ```bash
 xattr -cr /Applications/Sitasia.app
 ```
 
-Setelah perintah selesai tanpa error, buka **Sitasia** dari Launchpad atau `/Applications/Sitasia.app`.
+If the command prints nothing, it worked. Open Sitasia from Launchpad or the Applications folder.
 
-Jika pada **macOS Sonoma / Sequoia** aplikasi masih diblokir atau langsung tertutup setelah `xattr -cr`, lakukan *ad-hoc re-sign* lokal:
+If macOS still blocks the app, or it closes right away, re-sign it locally and open it again:
 
 ```bash
 codesign --force --deep --sign - /Applications/Sitasia.app
 ```
 
-Lalu jalankan kembali **Sitasia**.
+#### Option B: System Settings
 
-#### Cara 2 — Melalui Pengaturan Sistem (Privacy & Security / Privasi & Keamanan)
-Jika Anda lebih nyaman tanpa Terminal:
-1. Coba buka **Sitasia** sekali dari folder **Applications** (muncul peringatan keamanan → klik **Done** atau **OK**, **jangan** klik *Move to Trash*).
-2. Buka **System Settings** (**Pengaturan Sistem**).
-3. Masuk ke menu **Privacy & Security** (**Privasi & Keamanan**).
-4. Gulir ke bagian **Security** (**Keamanan**) — Anda akan melihat keterangan bahwa *"Sitasia was blocked to protect your Mac"*.
-5. Klik tombol **Open Anyway** (**Tetap Buka**).
-6. Masukkan password Mac atau gunakan Touch ID untuk mengonfirmasi, lalu klik **Open** (**Buka**).
+1. Open **Sitasia** from **Applications**. When the warning appears, click **Done**. Do **not** click *Move to Trash*.
+2. Open **System Settings → Privacy & Security** and scroll to **Security**.
+3. Next to the message about Sitasia, click **Open Anyway**.
+4. Confirm with your password or Touch ID, then click **Open**.
 
-#### Tips & Lokasi Data macOS
-- **Cek log jika aplikasi gagal terbuka**:
+![Illustration: click Done, then Open Anyway in Privacy and Security](docs/images/install/macos-open-anyway.webp)
+
+#### Troubleshooting on macOS
+
+- **See why the app does not open:**
   ```bash
   /Applications/Sitasia.app/Contents/MacOS/sitasia-desktop
   ```
-- **Lokasi database SQLite & file PDF lokal**:
-  `~/Library/Application Support/org.sitasia.desktop`
-- **Menggunakan link eksternal** (misalnya tombol *Download* update, DOI, atau OpenAlex): otomatis terbuka di browser default macOS.
+- **Your data** (SQLite database and PDFs): `~/Library/Application Support/org.sitasia.desktop`
 
 ---
 
 ### Windows (10 / 11 x64)
 
-1. Unduh **`Sitasia_0.5.0_x64-setup.exe`** (direkomendasikan) atau **`Sitasia_0.5.0_x64_en-US.msi`**.
-2. Jalankan file installer.
-3. **Jika muncul peringatan Windows Defender SmartScreen** (*"Windows protected your PC"* / *"Microsoft Defender SmartScreen prevented an unrecognized app from starting"*):
-   - Klik tautan **More info** (**Info selengkapnya**).
-   - Klik tombol **Run anyway** (**Tetap jalankan**).
-4. Ikuti wizard instalasi sampai selesai, lalu buka **Sitasia** dari Start Menu atau shortcut Desktop.
+**1. Download and run `Sitasia_0.5.2_x64-setup.exe`.**
 
-#### Catatan Penting Windows
-- **Microsoft Edge WebView2 Runtime**: Sudah terpasang bawaan di Windows 11 dan Windows 10 terbaru. Jika muncul pesan WebView2 tidak ditemukan pada Windows 10 lama, unduh *Evergreen Bootstrapper* dari situs resmi Microsoft WebView2.
-- **Tautan eksternal**: Klik link DOI, OpenAlex, atau tombol *Download* di *Check for Updates* akan langsung membuka browser default Windows.
-- **Lokasi database SQLite & file PDF lokal**:
-  `%APPDATA%\org.sitasia.desktop`
+**2. If SmartScreen appears**, click **More info**, then **Run anyway**.
+
+![Illustration: click More info, then Run anyway](docs/images/install/windows-smartscreen.webp)
+
+**3. Follow the setup wizard.** Click **Next**, keep or change the folder, wait for the installation, then click **Finish**. Leave **Run Sitasia** checked to start the app right away.
+
+![The four pages of the Sitasia setup wizard](docs/images/install/windows-wizard.webp)
+
+<sub>Captured from the official v0.5.2 installer running under Wine. Window borders look different on Windows.</sub>
+
+**4. Open Sitasia** from the Start Menu or the desktop shortcut.
+
+#### Troubleshooting on Windows
+
+- **"Failed to install WebView2"**: Sitasia needs the Microsoft Edge WebView2 Runtime. Windows 11 and up-to-date Windows 10 already include it. Otherwise the installer downloads it, so connect to the internet and run the installer again, or install the *Evergreen Bootstrapper* from Microsoft's WebView2 page first.
+- **Your data** (SQLite database and PDFs): `%APPDATA%\org.sitasia.desktop`
 
 ---
 
 ### Linux (x86_64)
 
-#### Opsi A — Debian / Ubuntu (`.deb`, Direkomendasikan)
-```bash
-sudo apt install ./Sitasia_0.5.0_amd64.deb
-```
-Jalankan dari menu aplikasi atau perintah `sitasia-desktop`.
+#### Option A: Debian / Ubuntu (`.deb`, recommended)
 
-#### Opsi B — AppImage (Portable untuk Distro Lain)
+Open a terminal in your download folder and run:
+
 ```bash
-chmod +x Sitasia_0.5.0_amd64.AppImage
-./Sitasia_0.5.0_amd64.AppImage
+sudo apt install ./Sitasia_0.5.2_amd64.deb
 ```
 
-#### Troubleshooting Linux
-- **Error FUSE pada Ubuntu 22.04 / 24.04 saat menjalankan AppImage**:
+![Installing the .deb package in a terminal](docs/images/install/linux-deb.webp)
+
+The final `N: Download is performed unsandboxed` line is a harmless notice from `apt`. Open **Sitasia** from your application menu, or run `sitasia-desktop`:
+
+![Sitasia running on Linux](docs/images/install/linux-app.webp)
+
+#### Option B: AppImage (other distributions)
+
+```bash
+chmod +x Sitasia_0.5.2_amd64.AppImage
+./Sitasia_0.5.2_amd64.AppImage
+```
+
+If your system has no FUSE, add `--appimage-extract-and-run`:
+
+![Running the AppImage without FUSE](docs/images/install/linux-appimage.webp)
+
+#### Troubleshooting on Linux
+
+- **FUSE error on Ubuntu**: install it, or use `--appimage-extract-and-run` as shown above.
   ```bash
-  sudo apt install -y libfuse2t64   # Ubuntu 24.04 (gunakan libfuse2 untuk 22.04)
+  sudo apt install -y libfuse2t64   # Ubuntu 24.04; use libfuse2 on 22.04
   ```
-  Atau jalankan tanpa FUSE:
+- **Blank or flickering window** on Wayland or NVIDIA:
   ```bash
-  ./Sitasia_0.5.0_amd64.AppImage --appimage-extract-and-run
+  WEBKIT_DISABLE_DMABUF_RENDERER=1 sitasia-desktop
   ```
-- **Layar blank/berkedip pada Wayland atau GPU NVIDIA (WebKitGTK)**:
-  ```bash
-  WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Sitasia_0.5.0_amd64.AppImage
-  ```
-- **Lokasi database SQLite & file PDF lokal**:
-  `~/.local/share/org.sitasia.desktop`
+- **Your data** (SQLite database and PDFs): `~/.local/share/org.sitasia.desktop`
 
 ---
 
-### Self-Hosted Deployment (Docker Compose)
+### Self-Hosted Server (Docker Compose)
 
-1. Salin `.env.example` ke `.env` dan isi secret produksi yang kuat:
+Run the web app and API for yourself, a lab or a campus. You need Docker with the Compose plugin.
 
-   ```bash
-   cp .env.example .env
-   ```
-
-   Konfigurasi penting di `.env`:
-   - `POSTGRES_PASSWORD`: password database unik dan kuat (samakan dengan `DATABASE_URL`).
-   - `JWT_SECRET`: random secret minimal 32 byte (contoh: `openssl rand -base64 48`).
-   - `ALLOW_REGISTRATION`: ubah ke `false` setelah seluruh akun selesai dibuat.
-   - `CORS_ALLOWED_ORIGINS`: kosongkan untuk strict same-origin, atau isi daftar origin dipisahkan koma (misalnya `https://sitasia.kampus.ac.id`).
-   - `TRUST_PROXY_HEADERS`: biarkan `false` jika diakses langsung; set `true` hanya di belakang reverse proxy tepercaya (Caddy, Nginx, Traefik) yang menimpa `X-Forwarded-For`.
-
-2. Jalankan stack:
-
-   ```bash
-   docker compose up -d
-   ```
-
-   Web app dan REST API aktif di `http://localhost:8080` (health check: `GET /api/v1/health`).
-
-3. Profile opsional Compose:
-
-   - **Object storage S3-compatible (MinIO)**: set `STORAGE_BACKEND=s3` di `.env`, lalu:
-     ```bash
-     docker compose --profile s3 up -d
-     ```
-   - **GROBID PDF header extraction** (butuh RAM tambahan): set `GROBID_URL=http://grobid:8070` di `.env`, lalu:
-     ```bash
-     docker compose --profile grobid up -d
-     ```
-
-#### Backup & Restore
+**1. Get the code and create your configuration:**
 
 ```bash
-# Backup PostgreSQL
+git clone https://github.com/yudhaislamisulistya/sitasia.git
+cd sitasia
+cp .env.example .env
+```
+
+**2. Edit `.env` and set strong secrets:**
+
+| Variable | What to set |
+| :--- | :--- |
+| `POSTGRES_PASSWORD` | A unique, strong password. Use the same one in `DATABASE_URL`. |
+| `JWT_SECRET` | At least 32 random bytes, for example from `openssl rand -base64 48`. |
+| `ALLOW_REGISTRATION` | Set to `false` once everyone has an account. |
+| `CORS_ALLOWED_ORIGINS` | Leave empty for same-origin only, or list origins separated by commas. |
+| `TRUST_PROXY_HEADERS` | Keep `false`. Set to `true` only behind a trusted reverse proxy that overwrites `X-Forwarded-For`. |
+| `SITASIA_PORT` | Port on the host, `8080` by default. Use `127.0.0.1:8080` to accept only local connections, for example behind a reverse proxy. |
+
+**3. Start the stack.** The first run builds the image, which takes several minutes.
+
+```bash
+docker compose up -d
+```
+
+![Docker Compose starting PostgreSQL and the Sitasia server](docs/images/install/docker-up.webp)
+
+**4. Open `http://localhost:8080` and create your account.** The health check is at `GET /api/v1/health`.
+
+<p align="center"><img alt="Create account form of the self-hosted web app" src="docs/images/install/docker-register.webp" width="520" /></p>
+
+Prebuilt `linux/amd64` and `linux/arm64` images are published at `ghcr.io/yudhaislamisulistya/sitasia`.
+
+#### Optional services
+
+- **S3-compatible storage (MinIO)**: set `STORAGE_BACKEND=s3` in `.env`, then run:
+  ```bash
+  docker compose --profile s3 up -d
+  ```
+- **GROBID header extraction** (needs extra memory): set `GROBID_URL=http://grobid:8070` in `.env`, then run:
+  ```bash
+  docker compose --profile grobid up -d
+  ```
+
+#### Backup & restore
+
+Volume names start with the Compose project name, which is `sitasia` when you clone into a folder of that name.
+
+```bash
+# Back up PostgreSQL
 docker compose exec -T postgres pg_dump -U sitasia sitasia > sitasia-backup.sql
 
-# Backup volume blob PDF lokal
+# Back up the local PDF volume
 docker run --rm -v sitasia_sitasia_blobs:/data:ro -v "$PWD":/backup alpine \
   tar czf /backup/sitasia-blobs.tar.gz -C /data .
 
@@ -251,64 +348,133 @@ docker compose exec -T postgres psql -U sitasia -d sitasia < sitasia-backup.sql
 
 ---
 
-## Plugin Menulis & Browser Connector
+## Writing Plugins & Browser Connector
 
-Sitasia menghost sendiri task pane Word Add-in dan file `.oxt` LibreOffice langsung dari **Sitasia Desktop** (`http://127.0.0.1:23119`) maupun **Sitasia Self-Hosted Server**—tidak perlu menjalankan web server manual.
+Open **Settings → Plugins** in Sitasia to install or download the plugins. Both the desktop app (`http://127.0.0.1:23119`) and the self-hosted server host them for you.
 
-### Microsoft Word (`Sitasia Cite`)
-1. Buka **Sitasia** → **Settings → Plugins**.
-2. Pada bagian **Microsoft Word Add-in**:
-   - **macOS (1-Click)**: klik **Install Word Add-in** — file `sitasia-word-manifest.xml` langsung disalin ke `~/Library/Containers/com.microsoft.Word/Data/Documents/wef/`. Restart Word lalu buka tab **Home / Insert → Add-ins → Sitasia Cite**.
-   - **Windows**: klik **Install Word Add-in** atau **Download `manifest.xml`**, lalu bagikan/tambahkan folder tersebut melalui **Word → Options → Trust Center → Trust Center Settings → Trusted Add-in Catalogs** (centang *Show in Menu*), atau gunakan **Word on the Web** → **Insert → Add-ins → Upload My Add-in**.
-3. Di dalam panel **Sitasia Cite**:
-   - Pilih mode **Sitasia Desktop (Local Bridge)** atau **Sitasia Self-Hosted Server** (masukkan URL HTTPS server + API key `sit_...`).
-   - Sitasi dimasukkan sebagai **kotak bidang (bounding box) berwarna teal `#0E5A5F`** yang mudah diklik: klik area sitasi di dokumen Word untuk otomatis menandai referensi terkait di panel.
-   - Mendukung **multi-paper citation** dalam satu kurung, badge **`Cited #N` / `Uncited`** otomatis, **Update References** *in-place*, **Citation Settings** (83+ gaya CSL), serta penyimpanan state tanpa batas ukuran di `Office.context.document.settings` (ikut tersimpan di dalam file `.docx`).
-   - Saat Sitasia Desktop diperbarui ke versi baru, manifest Word yang sudah terpasang akan diperbarui otomatis.
+<p align="center"><img alt="Plugins tab in the desktop app after installing the LibreOffice extension" src="docs/images/plugins/desktop-plugins.webp" width="620" /></p>
 
-Lihat detail tambahan di [`extensions/word-addin/README.md`](extensions/word-addin/README.md).
+To connect a plugin to a **self-hosted server**, first create an API key in the web app under **Settings → API Keys**. The key starts with `sit_`.
+
+<p align="center"><img alt="Creating an API key" src="docs/images/plugins/api-keys.webp" width="620" /></p>
+
+### Microsoft Word
+
+**1. Install the add-in:**
+
+- **macOS**: click **1-Click Install Word Add-in**. It copies the manifest to `~/Library/Containers/com.microsoft.Word/Data/Documents/wef/`. Restart Word, then open **Insert → Add-ins → My Add-ins → Sitasia Cite**.
+- **Windows**: download `manifest.xml` into a shared folder. Add that folder in **Word → Options → Trust Center → Trust Center Settings → Trusted Add-in Catalogs**, check **Show in Menu**, and restart Word.
+- **Word on the web**: choose **Insert → Add-ins → Upload My Add-in** and select the manifest from your HTTPS server.
+
+**2. Connect.** Click **Connection** in the *Sitasia Cite* panel. Choose **Sitasia Desktop (Local Bridge)**, or **Sitasia Self-Hosted Server** with your URL and API key.
+
+**3. Cite.** Search, select one or more papers, then click **Insert Citation**. Finish with **Insert / Update Bibliography**.
+
+![Sitasia Cite panel: connection settings on the left, library on the right](docs/images/plugins/word-task-pane.webp)
+
+<sub>The task pane, opened in a browser with a demo library.</sub>
+
+- Citations are inserted as clickable teal boxes. Click one to find its reference in the panel.
+- **Cited / Uncited** badges show what the document already uses, and **Update References** refreshes everything in place.
+- Citation data is stored inside the `.docx` file.
+- An installed manifest is refreshed automatically when Sitasia Desktop is updated.
+
+More details: [`extensions/word-addin/README.md`](extensions/word-addin/README.md)
 
 ### LibreOffice Writer
-1. Buka **Settings → Plugins → Install LibreOffice Extension** (1-click otomatis bila `unopkg` terdeteksi), **atau**
-2. Unduh `sitasia-writer.oxt` dari halaman rilis / tombol download, lalu pasang lewat **LibreOffice Writer → Tools → Extension Manager → Add…**.
-3. Restart LibreOffice Writer; toolbar **Sitasia** akan terhubung ke Local Bridge (`127.0.0.1:23119`).
+
+**1. Install the extension.** Click **1-Click Install to LibreOffice** in **Settings → Plugins**. If LibreOffice is not detected, download `sitasia-writer.oxt` and add it through **Tools → Extension Manager → Add…**.
+
+**2. Restart Writer.** A **Sitasia** menu appears. Keep Sitasia Desktop running while you write.
+
+![The Sitasia menu in LibreOffice Writer](docs/images/plugins/libreoffice-menu.webp)
+
+**3. Choose Insert Citation…**, search by title, author or DOI, then select your references.
+
+![Selecting a reference in LibreOffice Writer](docs/images/plugins/libreoffice-select.webp)
+
+**4. Choose Insert Bibliography** to add the reference list. Change the style with **Set Citation Style…**.
+
+![In-text citation and reference list in LibreOffice Writer](docs/images/plugins/libreoffice-result.webp)
+
+More details: [`extensions/libreoffice-writer/README.md`](extensions/libreoffice-writer/README.md)
 
 ### Google Docs
-1. Buka **Settings → Plugins → Google Docs**.
-2. Salin kode Apps Script (`appsscript.json`, `Code.gs`, dan `Sidebar.html`) ke **Google Docs → Extensions → Apps Script**, simpan, lalu refresh dokumen Anda.
-3. Hubungkan ke URL HTTPS **Sitasia Self-Hosted Server** beserta API key `sit_...`.
+
+The Google Docs add-on needs a **self-hosted server** that is reachable over HTTPS.
+
+**1. Copy the three files** from **Settings → Plugins → Google Docs Add-on**.
+
+<p align="center"><img alt="Plugins tab in the web app with the Google Docs copy buttons" src="docs/images/plugins/web-plugins.webp" width="620" /></p>
+
+**2. Add them to your document.** In Google Docs, open **Extensions → Apps Script**:
+
+- Replace the contents of `Code.gs`.
+- Add an HTML file named `Sidebar` and paste `Sidebar.html`.
+- Under **Project Settings**, enable *Show "appsscript.json" manifest file in editor*, then paste `appsscript.json`.
+
+**3. Save, reload the document, and open Sitasia → Open Sitasia Cite.** Enter your server URL and API key under **Server Settings**, then search and insert citations.
+
+![Google Docs sidebar: server settings on the left, search results on the right](docs/images/plugins/google-docs-sidebar.webp)
+
+<sub>The sidebar, rendered outside Google Docs with a demo library.</sub>
+
+More details: [`extensions/google-docs-addon/README.md`](extensions/google-docs-addon/README.md)
 
 ### Browser Connector (Chrome, Edge, Firefox)
-Ekstensi Manifest V3 ini mendukung ekstraksi metadata dari Highwire `citation_*`, Dublin Core `DC.*`, JSON-LD (`ScholarlyArticle`), Google Scholar, IEEE Xplore, ScienceDirect, Springer, Nature, ACM DL, arXiv, PubMed, Garuda/SINTA, dan jurnal OJS.
 
-Build ekstensi terlebih dahulu:
+Save the paper you are viewing with one click. The connector reads metadata from publisher pages (Highwire, Dublin Core, JSON-LD) and supports Google Scholar, IEEE Xplore, ScienceDirect, Springer, Nature, ACM DL, arXiv, PubMed, Garuda/SINTA and OJS journals.
+
+**1. Build the extension** (needs Node.js 20+ and `pnpm`):
 
 ```bash
 pnpm install
 pnpm build:extension
-pnpm test:extension
 ```
 
-- **Chrome / Edge**: buka `chrome://extensions` (atau `edge://extensions`), aktifkan **Developer mode**, klik **Load unpacked**, lalu pilih `extensions/browser-connector/dist/chrome`.
-- **Firefox**: buka `about:debugging#/runtime/this-firefox`, klik **Load Temporary Add-on…**, lalu pilih `extensions/browser-connector/dist/firefox/manifest.json`.
-- Klik ikon ekstensi → **Settings** untuk memilih **Desktop Bridge** (`http://127.0.0.1:23119`) atau **Self-Hosted Server** (URL + API key `sit_...`).
+**2. Load it into your browser:**
+
+- **Chrome / Edge**: open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked**, and select `extensions/browser-connector/dist/chrome`.
+- **Firefox**: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `extensions/browser-connector/dist/firefox/manifest.json`. Firefox removes it when you restart the browser.
+
+![Sitasia Connector loaded on the Chrome extensions page](docs/images/plugins/connector-load.webp)
+
+**3. Connect it.** Click the Sitasia icon, open **Settings**, and choose **Desktop Bridge**, or **Self-Hosted Server** with your URL and API key.
+
+**4. Open a paper, click the icon, check the details, then click Save to Sitasia.**
+
+![Saving an open-access article with the browser connector](docs/images/plugins/connector-popup.webp)
 
 ---
 
-## AI Assistant & Desktop ↔ Server Sync
+## AI Assistant & Desktop Sync
 
-### AI Assistant (Ask AI, Structured Summary & Semantic Search)
-Buka **Settings → AI Assistant** untuk mengaktifkan fitur **Ask AI** (baik di panel Inspector maupun tab **Ask AI** di dalam PDF Reader):
-- **Ollama Lokal (Offline-Friendly)**: contoh URL `http://127.0.0.1:11434`, model `llama3.2` / `qwen2.5`, embedding `nomic-embed-text`. Tetap berfungsi 100% saat offline.
-- **OpenAI-Compatible**: masukkan base URL HTTPS (OpenAI, Groq, OpenRouter, vLLM, dsb.), API key, dan nama model.
-- **Google Gemini**: masukkan API key Gemini dan nama model.
-- **Custom Provider**: atur nama provider, base URL, chat/embeddings path, dan custom API key header.
+### AI Assistant
 
-### Sinkronisasi Offline-First (Desktop ↔ Self-Hosted Server)
-1. Di **Sitasia Web / Server**, buka **Settings → API Keys** dan buat API key (`sit_...`).
-2. Di **Sitasia Desktop**, buka **Settings → Desktop & Sync**, masukkan URL server dan API key tersebut.
-3. Klik **Sync Now** (selanjutnya Sitasia Desktop melakukan delta sync otomatis di latar belakang setiap 5 menit).
-4. PDF menggunakan deduplikasi berbasis hash **SHA-256** sehingga file yang sudah ada di server tidak diunggah ulang.
+Open **Settings → AI Assistant** to turn on Ask AI, structured summaries, SLR field extraction and semantic search.
+
+![AI assistant settings with a local Ollama server](docs/images/features/ai-settings.webp)
+
+| Provider | What you need |
+| :--- | :--- |
+| **Ollama (local)** | `http://127.0.0.1:11434`, a model such as `llama3.2` or `qwen2.5`, and `nomic-embed-text` for embeddings. Works offline. |
+| **OpenAI-compatible** | Base URL, API key and model name (OpenAI, Groq, OpenRouter, vLLM and others). |
+| **Google Gemini** | Gemini API key and model name. |
+| **Custom** | Provider name, base URL, chat and embeddings paths, and API key header. |
+
+### Desktop automation & sync
+
+Open **Settings → Desktop & Sync** in the desktop app:
+
+<p align="center"><img alt="Desktop and Sync settings" src="docs/images/install/desktop-sync.webp" width="620" /></p>
+
+- **Watch Folder** imports new PDFs from a folder, skips duplicates by SHA-256, and rejects files over 100 MiB.
+- **Auto-Export BibTeX** keeps a `.bib` file up to date for LaTeX or Overleaf.
+- **Obsidian / Logseq Vault Export** writes one Markdown file per paper.
+- **Self-Hosted Delta Sync** connects to your server with its URL and a `sit_...` API key. After **Save sync config**, click **Sync now**. Sitasia then syncs every 5 minutes in the background. PDFs the server already has (matched by SHA-256) are not uploaded again.
+
+> [!WARNING]
+> **Known limitation in v0.5.2:** on a fresh installation, **Sync now** can fail with `403 Forbidden: You do not have access to this workspace`. The desktop library and the server library have different workspace IDs and are not linked yet. Until this is fixed, move references with **Import / Export**.
 
 ---
 
@@ -323,6 +489,7 @@ sitasia/
 ├── .env.example                    # Server environment variable template
 ├── .github/workflows/release.yml   # Cross-platform desktop + multi-arch Docker CI
 ├── docs/
+│   ├── images/                     # Screenshots and illustrations used in the README
 │   ├── MIGRATION.md                # Migrating from Mendeley & Zotero
 │   └── SECURITY.md                 # Security architecture & audit checklist
 ├── crates/
@@ -341,50 +508,48 @@ sitasia/
 
 ---
 
-## Build from Source (Tauri v2)
+## Build from Source
 
 ### Prerequisites
-- Rust `1.85+`, Node.js `20+`, `pnpm` (`corepack enable`).
+
+- Rust `1.85+`, Node.js `20+` and `pnpm` (`corepack enable`).
 - **Linux (Debian/Ubuntu)**:
   ```bash
   sudo apt-get install -y pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
   ```
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
-- **Windows**: Visual Studio C++ Build Tools and WebView2 runtime.
+- **Windows**: Visual Studio C++ Build Tools and the WebView2 runtime.
 
-### Running & Bundling
+### Run & bundle
 
 ```bash
 pnpm install
 
-# Launch desktop app in dev mode
+# Start the desktop app in development mode
 pnpm dev:desktop
 
-# Build native installer (.AppImage/.deb, .dmg, or .msi/.exe)
+# Build native installers (.AppImage/.deb, .dmg, or .msi/.exe)
 pnpm --filter @sitasia/desktop tauri build
 ```
 
-Automated release builds for Windows, macOS (Apple Silicon + Intel), Linux, and multi-arch Docker images (`linux/amd64`, `linux/arm64`) are defined in [`.github/workflows/release.yml`](.github/workflows/release.yml).
+Release builds for Windows, macOS, Linux and multi-arch Docker images are defined in [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
-### Desktop Automation Features
-- **Watch Folder**: Automatically imports PDFs dropped into a configured folder, skipping duplicates via SHA-256 hash checks and rejecting files exceeding 100 MiB.
-- **Auto-Export `.bib`**: Atomically updates a local `.bib` file whenever references change for seamless LaTeX / Overleaf compilation.
-- **Local Bridge (`127.0.0.1:23119`)**: Hosts `/word-addin/*`, `/plugins/sitasia-writer.oxt`, `/ping`, `/workspaces`, `/collections`, `/connector/save`, `/cite/search`, and `/cite/format` for the browser extension and writing plugins.
+### Local Bridge
+
+The desktop app listens on `127.0.0.1:23119` for the browser connector and writing plugins. It serves `/word-addin/*`, `/plugins/sitasia-writer.oxt`, `/ping`, `/workspaces`, `/collections`, `/connector/save`, `/cite/search` and `/cite/format`.
 
 ---
 
-## Verification & 10,000-Item Benchmarks
+## Checks & Benchmarks
 
-Measured locally on Linux x86_64 (Rust debug profile, PostgreSQL 16 Alpine container, Node.js v20.19.2):
+Measured on Linux x86_64 with 10,000 items (Rust debug profile, PostgreSQL 16 Alpine container, Node.js v20.19.2):
 
-| Workload (10,000 items) | Metric | Result | Target |
+| Workload | Metric | Result | Target |
 | :--- | :--- | :--- | :--- |
 | PostgreSQL 16 GIN search (`apps/server`) | avg / p95 latency | **7.60 ms / 22.51 ms** | `< 50 ms` |
 | SQLite FTS5 search (`apps/desktop`) | avg / p95 latency | **8.17 ms / 30.06 ms** | `< 50 ms` |
-| Sort 10,000 items (`apps/web` store logic) | `year` / `author` / `updated` / `title` | **1.06 / 2.72 / 3.40 / 7.70 ms** | `< 50 ms` |
+| Sorting (`apps/web` store logic) | `year` / `author` / `updated` / `title` | **1.06 / 2.72 / 3.40 / 7.70 ms** | `< 50 ms` |
 | Virtual list (`@tanstack/virtual-core`, 100 frames) | max rendered rows / avg frame | **27 rows / 0.025 ms** (max `0.277 ms`) | `<= 40 rows`, `< 16.6 ms` |
-
-### Running Checks & Benchmarks
 
 ```bash
 # Rust workspace checks & tests
@@ -403,7 +568,7 @@ TEST_DATABASE_URL=postgres://sitasia:sitasia@127.0.0.1:5432/sitasia \
 pnpm check:web && pnpm build:web && pnpm --filter @sitasia/web bench
 node --test apps/web/tests/*.test.mjs
 
-# Office plugin & Browser connector tests
+# Office plugin & browser connector tests
 node --test extensions/word-addin/tests/plugin.test.mjs
 pnpm check:extension && pnpm build:extension && pnpm test:extension
 
@@ -411,9 +576,16 @@ pnpm check:extension && pnpm build:extension && pnpm test:extension
 docker compose config --quiet
 ```
 
-## Additional Guides
+## More Guides
 
-- [Migration Guide (Mendeley & Zotero → Sitasia)](docs/MIGRATION.md)
-- [Security Architecture & Phase 6 Audit Checklist](docs/SECURITY.md)
-- [Microsoft Word Add-in Guide](extensions/word-addin/README.md)
-- [License (MIT)](LICENSE)
+- [Migrating from Mendeley & Zotero](docs/MIGRATION.md)
+- [Security architecture & audit checklist](docs/SECURITY.md)
+- [Microsoft Word add-in](extensions/word-addin/README.md)
+- [LibreOffice Writer extension](extensions/libreoffice-writer/README.md)
+- [Google Docs add-on](extensions/google-docs-addon/README.md)
+
+## License & Image Credits
+
+Sitasia is released under the [MIT License](LICENSE).
+
+Screenshots show Sitasia v0.5.2 with demo data. Images marked *Illustration* are drawings, not screenshots. Two screenshots include open-access articles: Wilkinson et al. (2016), [*The FAIR Guiding Principles*](https://doi.org/10.1038/sdata.2016.18), CC BY 4.0, and Sandve et al. (2013), [*Ten Simple Rules for Reproducible Computational Research*](https://doi.org/10.1371/journal.pcbi.1003285), CC BY. All trademarks belong to their owners.
