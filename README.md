@@ -193,6 +193,8 @@ xattr -cr /Applications/Sitasia.app
 
 If the command prints nothing, it worked. Open Sitasia from Launchpad or the Applications folder.
 
+![Illustration: open Terminal, run the xattr command, then open Sitasia](docs/images/install/macos-terminal.webp)
+
 If macOS still blocks the app, or it closes right away, re-sign it locally and open it again:
 
 ```bash

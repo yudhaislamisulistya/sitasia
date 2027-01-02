@@ -193,6 +193,8 @@ xattr -cr /Applications/Sitasia.app
 
 Jika perintah tidak menampilkan apa pun, artinya berhasil. Buka Sitasia dari Launchpad atau folder Applications.
 
+![Ilustrasi: buka Terminal, jalankan perintah xattr, lalu buka Sitasia](docs/images/install/macos-terminal.id.webp)
+
 Jika macOS masih memblokir aplikasi, atau aplikasi langsung tertutup, tandatangani ulang secara lokal lalu buka lagi:
 
 ```bash
