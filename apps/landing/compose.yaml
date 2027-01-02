@@ -1,0 +1,29 @@
+# The landing page on https://yis.web.id/sitasia. It joins the network of the
+# tunnel that serves that domain, and has no port of its own.
+name: sitasia-landing
+services:
+  sitasia-landing:
+    image: sitasia-landing:latest
+    build: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/var/cache/nginx, /run, /tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    networks: [tunnel]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+networks:
+  tunnel:
+    external: true
+    name: ${LANDING_NETWORK:-yis-web-id_default}

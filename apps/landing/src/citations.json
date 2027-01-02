@@ -1,0 +1,38 @@
+[
+  {
+    "id": "apa",
+    "label": "APA",
+    "cite": "(Sandve et al., 2013)",
+    "entry": "Sandve, G. K., Nekrutenko, A., Taylor, J., & Hovig, E. (2013). Ten Simple Rules for Reproducible Computational Research. <span style=\"font-style: italic;\">Plos Computational Biology</span>, <span style=\"font-style: italic;\">9</span>(10), e1003285. https://doi.org/<a href=\"https://doi.org/10.1371/journal.pcbi.1003285\">10.1371/journal.pcbi.1003285</a>"
+  },
+  {
+    "id": "indonesia-author-date",
+    "label": "Indonesia (dkk.)",
+    "cite": "(Sandve dkk., 2013)",
+    "entry": "Sandve, G. K., A. Nekrutenko, J. Taylor, dan E. Hovig. (2013). Ten Simple Rules for Reproducible Computational Research. <span style=\"font-style: italic;\">PLoS Computational Biology</span>, 9(10), hal. e1003285. https://doi.org/<a href=\"https://doi.org/10.1371/journal.pcbi.1003285\">10.1371/journal.pcbi.1003285</a>."
+  },
+  {
+    "id": "ieee",
+    "label": "IEEE",
+    "cite": "[1]",
+    "entry": "[1] G. K. Sandve, A. Nekrutenko, J. Taylor, and E. Hovig, “Ten Simple Rules for Reproducible Computational Research,” <span style=\"font-style: italic;\">PLoS Computational Biology</span>, vol. 9, no. 10, p. e1003285, Oct. 2013, doi: <a href=\"https://doi.org/10.1371/journal.pcbi.1003285\">10.1371/journal.pcbi.1003285</a>."
+  },
+  {
+    "id": "nature",
+    "label": "Nature",
+    "cite": "<span style=\"vertical-align: super;\">1</span>",
+    "entry": "1. Sandve, G. K., Nekrutenko, A., Taylor, J. & Hovig, E. Ten Simple Rules for Reproducible Computational Research. <span style=\"font-style: italic;\">PLoS Computational Biology</span> <span style=\"font-weight: bold;\">9,</span> e1003285 (2013)."
+  },
+  {
+    "id": "harvard",
+    "label": "Harvard",
+    "cite": "(Sandve <span style=\"font-style: italic;\">et al.</span>, 2013)",
+    "entry": "Sandve, G.K. <span style=\"font-style: italic;\">et al.</span> (2013) ‘Ten Simple Rules for Reproducible Computational Research’, <span style=\"font-style: italic;\">PLoS Computational Biology</span>, 9(10), p. e1003285. Available at: https://doi.org/<a href=\"https://doi.org/10.1371/journal.pcbi.1003285\">10.1371/journal.pcbi.1003285</a>."
+  },
+  {
+    "id": "latex-bibitem",
+    "label": "LaTeX",
+    "cite": "\\cite{sandve2013ten}",
+    "entry": "\\bibitem{sandve2013ten}\nSandve, G. K., Nekrutenko, A., Taylor, J., and Hovig, E. (2013). Ten Simple Rules for Reproducible Computational Research. \\textit{PLoS Computational Biology}, 9(10), pp. e1003285. doi: 10.1371/journal.pcbi.1003285."
+  }
+]
