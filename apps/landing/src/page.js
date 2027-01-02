@@ -3,6 +3,7 @@
 import { start } from './story.js'
 import { work } from './job.js'
 import { demos } from './demos.js'
+import { films } from './film.js'
 
 const agent = navigator.userAgent
 const phone = /Android|iPhone|iPad/.test(agent) || (/Mac/.test(agent) && navigator.maxTouchPoints > 1)
@@ -65,6 +66,7 @@ document.addEventListener('click', (e) => {
 const first = document.getElementById('first')
 if (system) document.getElementById(`f-${system}`).checked = true
 if (phone) first.open = false
+if (system === 'mac') document.getElementById('w-mac').checked = true
 for (const link of document.querySelectorAll('.systems [data-os] a:not(.how)')) {
   link.addEventListener('click', () => {
     document.getElementById(`f-${link.closest('li').dataset.os}`).checked = true
@@ -90,6 +92,7 @@ const sheet = document.querySelector('.sheet')
 sheet.addEventListener('change', () => sheet.style.setProperty('--wait', '.05s'), { once: true })
 
 demos()
+films()
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches && 'roundRect' in CanvasRenderingContext2D.prototype) {
   start()
   work()

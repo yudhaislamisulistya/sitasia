@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs: [/var/cache/nginx, /run, /tmp]
+    environment: { TZ: Asia/Jakarta } # the day a click is counted on
+    volumes: [clicks:/var/log/sitasia]
     cap_drop: [ALL]
     cap_add: [CHOWN, SETGID, SETUID]
     security_opt: ["no-new-privileges:true"]
@@ -23,6 +25,8 @@ services:
       options:
         max-size: "5m"
         max-file: "2"
+volumes:
+  clicks:
 networks:
   tunnel:
     external: true

@@ -1,6 +1,7 @@
 // Builds the landing page in English and Indonesian. No dependencies: node src/build.mjs
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { articles, addresses } from './articles.mjs'
 
 const SITE = 'https://yis.web.id'
 const BASE = '/sitasia'
@@ -29,7 +30,7 @@ for (const name of readdirSync(new URL('static/', root))) publish(name, readFile
 publish('style.css', readFileSync(new URL('src/style.css', root), 'utf8').replace(/url\(([\w.-]+)\)/g, (_, n) => `url(${asset(n)})`))
 for (const name of ['graph.json', 'styles.json']) publish(name, readFileSync(new URL(`src/${name}`, root)))
 // In this order, because each script imports the ones before it by their hashed names.
-for (const name of ['story.js', 'job.js', 'demos.js', 'page.js']) {
+for (const name of ['story.js', 'job.js', 'demos.js', 'film.js', 'page.js', 'article.js']) {
   publish(name, readFileSync(new URL(`src/${name}`, root), 'utf8').replace(/'\.\/(\w+\.js)'/g, (_, n) => `'${asset(n)}'`))
 }
 
@@ -50,9 +51,46 @@ const citations = data('citations.json')
 const styles = data('styles.json') // every built-in style: id, name, citation, reference
 const local = data('local.json') // one article from an Indonesian journal in three styles
 
+// Everything in <head>. `here` maps each language of the page to its address.
+const text = (html) => html.replace(/<dt>/g, ' ').replace(/<\/dt>/g, ': ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+const facts = (...things) => `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': things }).replace(/</g, '\\u003c')}</script>`
+const maker = { '@type': 'Person', '@id': `${SITE}/#person`, name: 'Yudha Islami Sulistya', url: SITE }
+const asked = (list) => ({ '@type': 'FAQPage', mainEntity: list.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: text(a) } })) })
+const clip = (lang, id, name, description, seconds) => ({ '@type': 'VideoObject', name, description, inLanguage: lang, duration: `PT${Math.round(seconds)}S`, uploadDate: '2027-01-02T20:00:00+07:00', thumbnailUrl: SITE + asset(`${id}-${lang}.webp`), contentUrl: SITE + asset(`${id}-${lang}.mp4`) })
+const head = ({ lang, title, about, here, script, type = 'website', ld, preload = '' }) => `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<meta name="description" content="${about}">
+<link rel="canonical" href="${SITE}${here[lang]}">
+${here.en && here.id ? `<link rel="alternate" hreflang="en" href="${SITE}${here.en}">
+<link rel="alternate" hreflang="id" href="${SITE}${here.id}">
+<link rel="alternate" hreflang="x-default" href="${SITE}${here.en}">
+` : ''}<meta property="og:type" content="${type}">
+<meta property="og:site_name" content="Sitasia">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${about}">
+<meta property="og:url" content="${SITE}${here[lang]}">
+<meta property="og:locale" content="${lang === 'id' ? 'id_ID' : 'en_US'}">
+<meta property="og:image" content="${SITE}${asset(`share-${lang}.jpg`)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0e5a5f">
+<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="${asset('apple-touch-icon.png')}">
+<link rel="preload" href="${asset('newsreader.woff2')}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="${asset('inter.woff2')}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="${asset('style.css')}">
+${preload}<script type="module" src="${asset(script)}"></script>
+${facts(...ld)}
+</head>
+`
+
 function page(lang) {
   const t = (en, id) => (lang === 'id' ? id : en)
-  const url = SITE + BASE + t('', '/id')
   const guide = `${REPO}/blob/main/${t('README.md', 'README.id.md')}`
   const title = t('Sitasia: reference and citation manager', 'Sitasia: pengelola referensi dan sitasi')
   const about = t(
@@ -64,9 +102,9 @@ function page(lang) {
   const words = (text) => text.split(' ').map((w, i) => `<span style="--i:${i}">${w}</span>`).join(' ')
 
   const systems = [
-    ['windows', 'Windows', t('Windows 10 and 11, 64-bit', 'Windows 10 dan 11, 64-bit'), [[t('Installer (.exe)', 'Installer (.exe)'), `Sitasia_${VERSION}_x64-setup.exe`], ['.msi', `Sitasia_${VERSION}_x64_en-US.msi`]], 'windows-10--11-x64'],
-    ['mac', 'macOS', t('macOS 11 or newer', 'macOS 11 atau lebih baru'), [['Apple Silicon (.dmg)', `Sitasia_${VERSION}_aarch64.dmg`], ['Intel (.dmg)', `Sitasia_${VERSION}_x64.dmg`]], 'macos-apple-silicon--intel'],
-    ['linux', 'Linux', t('64-bit Intel or AMD', 'Intel atau AMD 64-bit'), [['Debian, Ubuntu (.deb)', `Sitasia_${VERSION}_amd64.deb`], ['AppImage', `Sitasia_${VERSION}_amd64.AppImage`]], 'linux-x86_64'],
+    ['windows', 'Windows', t('Windows 10 and 11, 64-bit', 'Windows 10 dan 11, 64-bit'), [[t('Installer (.exe)', 'Installer (.exe)'), `Sitasia_${VERSION}_x64-setup.exe`, 'windows-exe'], ['.msi', `Sitasia_${VERSION}_x64_en-US.msi`, 'windows-msi']], 'windows-10--11-x64'],
+    ['mac', 'macOS', t('macOS 11 or newer', 'macOS 11 atau lebih baru'), [['Apple Silicon (.dmg)', `Sitasia_${VERSION}_aarch64.dmg`, 'mac-arm'], ['Intel (.dmg)', `Sitasia_${VERSION}_x64.dmg`, 'mac-intel']], 'macos-apple-silicon--intel'],
+    ['linux', 'Linux', t('64-bit Intel or AMD', 'Intel atau AMD 64-bit'), [['Debian, Ubuntu (.deb)', `Sitasia_${VERSION}_amd64.deb`, 'linux-deb'], ['AppImage', `Sitasia_${VERSION}_amd64.AppImage`, 'linux-appimage']], 'linux-x86_64'],
   ]
   const dockerGuide = `${guide}#${t('self-hosted-server-docker-compose', 'server-self-hosted-docker-compose')}`
   // The platforms that slide past at the end of the second story.
@@ -117,11 +155,51 @@ function page(lang) {
     [t('Everything from the keyboard', 'Semua dari papan ketik'), t('Press Ctrl + K, or Cmd + K on a Mac, to find a paper or run any command.', 'Tekan Ctrl + K, atau Cmd + K di Mac, untuk mencari paper atau menjalankan perintah apa pun.')],
     [t('PDFs import themselves', 'PDF masuk sendiri'), t('Choose a folder in the desktop app. Every new PDF in it is added to your library.', 'Pilih satu folder di aplikasi desktop. Setiap PDF baru di dalamnya masuk ke pustaka.')],
   ]
-  const plugins = [
-    ['Microsoft Word', t('Windows, macOS and web', 'Windows, macOS, dan web'), 'microsoft-word'],
-    ['LibreOffice Writer', t('Installs from the desktop app', 'Dipasang dari aplikasi desktop'), 'libreoffice-writer'],
-    ['Google Docs', t('Needs your own Sitasia server', 'Butuh server Sitasia sendiri'), 'google-docs'],
-    ['Chrome, Edge, Firefox', t('Saves the paper you are viewing', 'Menyimpan paper yang sedang dibuka'), 'browser-connector-chrome-edge-firefox'],
+  // The films of the writing section. films.json holds their length and the start of each step.
+  const reel = data('films.json')[lang]
+  const src = (name) => [[asset(`${name}.mp4`), 'video/mp4'], [asset(`${name}.webm`), 'video/webm']]
+  const film = (name, label, acts, note) => {
+    const tall = name === 'word' && { src: src(`word-${lang}-tall`), at: reel.tall.at }
+    const file = asset(`${name}-${lang}.mp4`)
+    return `<div class="film${tall ? ' both' : ''}">
+      <ol class="acts">${acts.map(([a, b], i) => `<li><a href="${file}#t=${reel[name].at[i]}" data-at="${i}"><b>${a}</b><span>${b}</span></a></li>`).join('')}</ol>
+      <figure><div class="screen"><picture>${tall ? `<source media="(max-width: 759px)" srcset="${asset(`word-${lang}-tall.webp`)}" width="720" height="810">` : ''}<img src="${asset(`${name}-${lang}.webp`)}" alt="${label}" width="1280" height="800" loading="lazy" decoding="async"></picture>
+        <video muted loop playsinline preload="none" hidden aria-label="${label}" data-files='${JSON.stringify({ wide: { src: src(`${name}-${lang}`), at: reel[name].at }, tall: tall || undefined })}'></video></div>
+        <figcaption><span>${note}</span><button type="button" class="toggle" hidden data-play="${t('Play', 'Putar')}" data-pause="${t('Pause', 'Jeda')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p1" d="M6 3.5v17L20.5 12z"/><path class="p2" d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg><span></span></button><button type="button" class="full" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg><span>${t('Full screen', 'Layar penuh')}</span></button></figcaption></figure>
+    </div>`
+  }
+  const wordFilm = film('word', t('The Sitasia panel beside a document: searching, inserting a citation, building the reference list and changing the style', 'Panel Sitasia di samping dokumen: mencari, menyisipkan sitasi, menyusun daftar pustaka, dan mengganti gaya'), [
+    [t('Search without leaving the page', 'Cari tanpa pindah jendela'), t('Type a title, author or DOI in the panel.', 'Ketik judul, penulis, atau DOI di panel.')],
+    [t('Tick it and insert', 'Centang, lalu sisipkan'), t('One paper, or several in one citation.', 'Satu paper, atau beberapa dalam satu sitasi.')],
+    [t('Reference list in one click', 'Daftar pustaka sekali klik'), t('It holds the papers you cited.', 'Isinya paper yang Anda kutip.')],
+    [t('New style, whole document', 'Ganti gaya, semua ikut'), t('From APA to IEEE: every citation is rewritten.', 'Dari APA ke gaya dkk.: semua sitasi ditulis ulang.')],
+  ], t(`The real add-in panel of Sitasia ${VERSION}, filmed beside a sample document instead of inside Word. Loading times are cut.`, `Panel add-in asli Sitasia ${VERSION}, direkam di samping contoh dokumen, bukan di dalam jendela Word. Waktu memuat dipotong.`))
+  const writerFilm = film('writer', t('LibreOffice Writer with the Sitasia menu: inserting a citation and a reference list', 'LibreOffice Writer dengan menu Sitasia: menyisipkan sitasi dan daftar pustaka'), [
+    [t('Search from the Sitasia menu', 'Atur gaya, lalu cari'), t('Choose Insert Citation and pick the paper.', 'Semuanya ada di menu Sitasia.')],
+    [t('The citation lands at your cursor', 'Sitasi masuk di kursor'), t('It is plain text, so choose the style first.', 'Bentuknya teks biasa, jadi pilih gayanya dulu.')],
+    [t('The same menu adds the list', 'Daftar pustaka dari menu yang sama'), t('Put the cursor at the end and choose Insert Bibliography.', 'Taruh kursor di akhir, pilih Insert Bibliography.')],
+  ], t(`Recorded in LibreOffice 24.2 with Sitasia ${VERSION}. Loading times are cut.`, `Direkam di LibreOffice 24.2 dengan Sitasia ${VERSION}. Waktu memuat dipotong.`))
+  // Menus in the order to click them.
+  const keys = (...path) => `<span class="keys">${path.map((x) => `<b>${x}</b>`).join('<i> › </i>')}</span>`
+  const manifest = `<a class="second" href="${FILES}/sitasia-word-manifest.xml" data-count="word-manifest">${t('Download the Word manifest', 'Unduh manifest Word')}</a>`
+  const setup = [
+    ['windows', 'Windows', [
+      t(`In Sitasia, open ${keys('Settings', 'Plugins')} and click <b>Download manifest.xml</b>. Save it in a folder you have shared (right-click, ${keys('Properties', 'Sharing')}).`, `Di Sitasia, buka ${keys('Settings', 'Plugins')} dan klik <b>Download manifest.xml</b>. Simpan di folder yang sudah dibagikan (klik kanan, ${keys('Properties', 'Sharing')}).`),
+      t(`In Word, open ${keys('File', 'Options', 'Trust Center', 'Trust Center Settings', 'Trusted Add-in Catalogs')}. Add the network path of that folder, tick <b>Show in Menu</b> and restart Word.`, `Di Word, buka ${keys('File', 'Options', 'Trust Center', 'Trust Center Settings', 'Trusted Add-in Catalogs')}. Tambahkan alamat jaringan folder itu, centang <b>Show in Menu</b>, lalu buka ulang Word.`),
+      t(`Open ${keys('Home', 'Add-ins')}, look under <b>Shared Folder</b> and choose <b>Sitasia Cite</b>.`, `Buka ${keys('Home', 'Add-ins')}, cari di bagian <b>Shared Folder</b>, lalu pilih <b>Sitasia Cite</b>.`)]],
+    ['mac', 'macOS', [
+      t(`In Sitasia, open ${keys('Settings', 'Plugins')} and click <b>1-Click Install Word Add-in</b>.`, `Di Sitasia, buka ${keys('Settings', 'Plugins')} dan klik <b>1-Click Install Word Add-in</b>.`),
+      t('Quit Word and open it again.', 'Tutup Word, lalu buka lagi.'),
+      t(`Open ${keys('Home', 'Add-ins')} and choose <b>Sitasia Cite</b>. In older versions it is under ${keys('Insert', 'Add-ins', 'My Add-ins')}.`, `Buka ${keys('Home', 'Add-ins')}, lalu pilih <b>Sitasia Cite</b>. Di versi lama letaknya di ${keys('Insert', 'Add-ins', 'My Add-ins')}.`)]],
+    ['web', t('Word on the web', 'Word di web'), [
+      t('This one needs your own Sitasia server with an https address. Download the manifest from its Plugins settings.', 'Cara ini butuh server Sitasia milik sendiri dengan alamat https. Unduh manifest dari pengaturan Plugins di server itu.'),
+      t(`In Word, open ${keys('Home', 'Add-ins', 'More Settings', 'Upload My Add-in')} and choose the file.`, `Di Word, buka ${keys('Home', 'Add-ins', 'More Settings', 'Upload My Add-in')}, lalu pilih berkasnya.`),
+      t('In the panel, click <b>Connection</b>, choose <b>Sitasia Self-Hosted Server</b> and enter its address and your API key.', 'Di panel, klik <b>Connection</b>, pilih <b>Sitasia Self-Hosted Server</b>, lalu isi alamat server dan API key Anda.')]],
+  ]
+  const panels = [
+    ['panel-many.webp', t('Two papers selected for one citation, with a page number', 'Dua paper dipilih untuk satu sitasi, dengan nomor halaman'), t('Several papers, one citation', 'Beberapa paper, satu sitasi'), t('Add a page number where you need one.', 'Tambahkan nomor halaman kalau perlu.')],
+    ['panel-cited.webp', t('The list of papers cited in the document', 'Daftar paper yang dikutip di dokumen'), t('See what you have cited', 'Lihat yang sudah dikutip'), t('The panel keeps the list for this document.', 'Panel menyimpan daftarnya untuk dokumen ini.')],
+    ['panel-styles.webp', t('The list of citation styles in the panel', 'Daftar gaya sitasi di panel'), t(`All ${styles.length} styles`, `Semua ${styles.length} gaya`), t('Your own CSL files appear here as well.', 'Berkas CSL milik Anda juga muncul di sini.')],
   ]
 
   const paths = [
@@ -212,47 +290,23 @@ function page(lang) {
       ${foot(t('Decide, and the PRISMA counts follow.', 'Putuskan, dan angka PRISMA-nya ikut berubah.'), `<button type="button" class="again">${t('Start over', 'Ulangi')}</button>`)}</div>`,
   ]
 
-  return `<!doctype html>
-<html lang="${lang}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
-<meta name="description" content="${about}">
-<link rel="canonical" href="${url}">
-<link rel="alternate" hreflang="en" href="${SITE}${BASE}">
-<link rel="alternate" hreflang="id" href="${SITE}${BASE}/id">
-<link rel="alternate" hreflang="x-default" href="${SITE}${BASE}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Sitasia">
-<meta property="og:title" content="${title}">
-<meta property="og:description" content="${about}">
-<meta property="og:url" content="${url}">
-<meta property="og:locale" content="${t('en_US', 'id_ID')}">
-<meta property="og:image" content="${SITE}${asset(`share-${lang}.jpg`)}">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0e5a5f">
-<link rel="icon" href="${asset('favicon.svg')}" type="image/svg+xml">
-<link rel="apple-touch-icon" href="${asset('apple-touch-icon.png')}">
-<link rel="preload" href="${asset('newsreader.woff2')}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${asset('inter.woff2')}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="${asset('style.css')}">
-<link rel="modulepreload" href="${asset('story.js')}">
-<script type="module" src="${asset('page.js')}"></script>
-</head>
-<body>
+  const html = `${head({ lang, title, about, here: { en: BASE, id: `${BASE}/id` }, script: 'page.js', preload: `<link rel="modulepreload" href="${asset('story.js')}">\n`, ld: [
+    { '@type': 'SoftwareApplication', '@id': `${SITE}${BASE}#app`, name: 'Sitasia', url: `${SITE}${BASE}${t('', '/id')}`, description: about, applicationCategory: 'EducationalApplication', applicationSubCategory: 'Reference manager', operatingSystem: 'Windows 10, Windows 11, macOS 11+, Linux', softwareVersion: VERSION, dateModified: '2026-12-27', inLanguage: ['en', 'id'], isAccessibleForFree: true, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/tag/v${VERSION}`, screenshot: SITE + asset(`library-${lang}.webp`), image: `${SITE}${asset(`share-${lang}.jpg`)}`, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, author: maker, sameAs: [REPO], featureList: [t('Cite in Microsoft Word, LibreOffice and Google Docs', 'Sitasi di Microsoft Word, LibreOffice, dan Google Docs'), t(`${styles.length} citation styles`, `${styles.length} gaya sitasi`), t('PDF reader with highlights and notes', 'Pembaca PDF dengan sorotan dan catatan'), t('Citation network', 'Jaringan sitasi'), t('Screening table and PRISMA 2020 diagram', 'Tabel seleksi dan diagram PRISMA 2020')] },
+    clip(lang, 'word', t('Cite in Word with Sitasia', 'Sitasi di Word dengan Sitasia'), t('Search your library beside the document, insert citations, build the reference list and change the style.', 'Cari pustaka di samping dokumen, sisipkan sitasi, susun daftar pustaka, dan ganti gayanya.'), reel.word.len),
+    clip(lang, 'demo', t('Sitasia in 44 seconds', 'Sitasia dalam 44 detik'), t('From a DOI to a reference list in the Sitasia app.', 'Dari DOI sampai daftar pustaka di aplikasi Sitasia.'), LENGTH[lang]),
+    asked(faq),
+  ] })}<body>
 ${sprite}
 <a class="skip" href="#main">${t('Skip to content', 'Langsung ke isi')}</a>
 <div class="bar"><div>
   <a class="logo" href="#top"><img src="${asset('symbol.svg')}" alt="" width="30" height="30">Sitasia</a>
-  <nav aria-label="${t('Sections', 'Bagian halaman')}"><a href="#features">${t('Features', 'Fitur')}</a><a href="#styles">${t('Styles', 'Gaya sitasi')}</a><a href="#move">${t('Switch', 'Pindah')}</a><a href="#compare">${t('Compare', 'Perbandingan')}</a><a href="#faq">${t('Questions', 'Tanya jawab')}</a></nav>
+  <nav aria-label="${t('Sections', 'Bagian halaman')}"><a href="#write">${t('Cite in Word', 'Sitasi di Word')}</a><a href="#features">${t('Features', 'Fitur')}</a><a href="#styles">${t('Styles', 'Gaya sitasi')}</a><a href="#move">${t('Switch', 'Pindah')}</a><a href="#compare">${t('Compare', 'Perbandingan')}</a><a href="#faq">${t('Questions', 'Tanya jawab')}</a></nav>
   <a class="button" href="#download">${t('Download', 'Unduh')}</a></div></div>
 <div class="hero band" id="top">
   <header>
     <a class="logo" href="${BASE}${t('', '/id')}"><img src="${asset('symbol.svg')}" alt="" width="36" height="36">Sitasia</a>
     <nav aria-label="${t('Main', 'Utama')}">
+      <a class="wide" href="#write">${t('Cite in Word', 'Sitasi di Word')}</a>
       <a class="wide" href="#features">${t('Features', 'Fitur')}</a>
       <a class="wide" href="#styles">${t('Styles', 'Gaya sitasi')}</a>
       <a class="wide" href="#move">${t('Switch', 'Pindah')}</a>
@@ -264,7 +318,7 @@ ${sprite}
   <div class="open" id="main">
     <div class="lead">
       <h1>${words(t('Keep your papers. Cite them in any style.', 'Simpan paper Anda. Sitasi dengan gaya apa pun.'))}</h1>
-      <p>${t('Sitasia is a free, open-source reference manager. Your library stays on your own computer and works without the internet.', 'Sitasia adalah pengelola referensi gratis dan sumber terbuka. Pustaka tersimpan di komputer Anda sendiri dan tetap bekerja tanpa internet.')}</p>
+      <p>${t('Sitasia is a free, open-source reference manager that cites right inside Word. Your library stays on your own computer and works without the internet.', 'Sitasia adalah pengelola referensi gratis dan sumber terbuka yang bisa menyitasi langsung di Word. Pustaka tersimpan di komputer Anda dan tetap bekerja tanpa internet.')}</p>
       <p class="go"><a class="button" id="get" href="#download" data-for="${t('Download for', 'Unduh untuk')}">${t('Download Sitasia', 'Unduh Sitasia')}</a><a class="plain" id="watch" href="${asset(`demo-${lang}.mp4`)}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5v17L20.5 12z"/></svg>${t('Watch the demo', 'Tonton demo')}<span class="long">${LENGTH[lang]} ${t('seconds', 'detik')}</span></a></p>
       <ul class="runs" aria-label="${t('Runs on', 'Berjalan di')}">${platforms.map(([id, name]) => `<li>${live(id)}${name}</li>`).join('')}</ul>
     </div>
@@ -285,7 +339,7 @@ ${sprite}
 <section class="story">
   <div class="stage">
     <canvas aria-hidden="true"></canvas>
-    <a class="pass" href="#who">${t('Skip the story', 'Lewati cerita')}</a>
+    <a class="pass" href="#write">${t('Skip the story', 'Lewati cerita')}</a>
     <div class="cap scatter"><h2>${t('Papers end up everywhere', 'Paper tercecer di mana-mana')}</h2>
     <p>${t('In folders, browser tabs, old drafts and group chats.', 'Di folder, tab peramban, draf lama, dan grup obrolan.')}</p></div>
     <div class="cap linked"><h2>${t('Sitasia shows how they connect', 'Sitasia menunjukkan hubungannya')}</h2>
@@ -301,6 +355,38 @@ ${sprite}
       </div>
     </div>
   </div>
+</section>
+
+<section class="band write" id="write">
+  <div class="split"><h2 data-r>${t('Cite right inside <mark>Microsoft Word</mark>', 'Sitasi langsung di <mark>Microsoft Word</mark>')}</h2>
+  <p data-r>${t('The Sitasia panel opens next to your document. Find the paper, insert the citation, and keep writing.', 'Panel Sitasia terbuka di samping dokumen. Cari papernya, sisipkan sitasinya, lalu lanjut menulis.')}</p></div>
+  <fieldset class="apps"><legend class="sr">${t('Your word processor', 'Pengolah kata Anda')}</legend>
+    <input type="radio" name="app" id="a-word" checked><label for="a-word">Word</label><input type="radio" name="app" id="a-writer"><label for="a-writer">LibreOffice</label><input type="radio" name="app" id="a-docs"><label for="a-docs">Google Docs</label>
+    <div class="app word">
+      ${wordFilm}
+      <ul class="panels">${panels.map(([img, alt, a, b], i) => `<li data-r style="--i:${i}">${shot(img, alt, 900, 611)}<h3>${a}</h3><p>${b}</p></li>`).join('')}</ul>
+      <div class="setup">
+        <div><h3 class="big">${t('Connect Word in three steps', 'Hubungkan Word dalam tiga langkah')}</h3>
+          <fieldset><legend class="sr">${t('Where you use Word', 'Tempat Anda memakai Word')}</legend>
+          ${setup.map(([id, name], i) => `<input type="radio" name="word" id="w-${id}"${i ? '' : ' checked'}><label for="w-${id}">${id === 'web' ? '' : icon(id)}${name}</label>`).join('')}
+          ${setup.map(([id, , steps]) => `<ol class="on-${id}">${steps.map((x) => `<li>${x}</li>`).join('')}</ol>`).join('\n          ')}</fieldset>
+          <p class="links">${manifest}<a href="${BASE}/${t('cite-in-word', 'id/sitasi-di-word')}">${t('The full Word guide', 'Panduan lengkap untuk Word')}</a></p></div>
+        <div class="proof"><figure data-r><img src="${asset('setup-plugins.webp')}" alt="${t('The Plugins settings in Sitasia with the button to install the Word add-in', 'Pengaturan Plugins di Sitasia dengan tombol pemasangan add-in Word')}" width="1336" height="680" loading="lazy" decoding="async"><figcaption>${t('The install button in Sitasia', 'Tombol pasang di Sitasia')}</figcaption></figure>
+          <figure data-r style="--i:1"><img src="${asset('panel-start.webp')}" alt="${t('The panel with a green dot and the words Desktop v0.5.2', 'Panel dengan titik hijau dan tulisan Desktop v0.5.2')}" width="900" height="549" loading="lazy" decoding="async"><figcaption>${t('A green dot means you are connected', 'Titik hijau berarti sudah tersambung')}</figcaption></figure></div>
+      </div>
+    </div>
+    <div class="app writer">
+      ${writerFilm}
+      <p class="links">${t(`To install it, open ${keys('Settings', 'Plugins')} in Sitasia and click <b>1-Click Install to LibreOffice</b>. Sitasia must be open while you cite.`, `Cara pasang: buka ${keys('Settings', 'Plugins')} di Sitasia, lalu klik <b>1-Click Install to LibreOffice</b>. Sitasia harus terbuka saat Anda menyitasi.`)} <a href="${guide}#libreoffice-writer">${t('LibreOffice guide', 'Panduan LibreOffice')}</a></p>
+    </div>
+    <div class="app docs">
+      <div><h3 class="big">${t('Google Docs works through your own server', 'Google Docs berjalan lewat server sendiri')}</h3>
+        <p>${t('Google Docs runs in the cloud and cannot reach an app on your computer. With a Sitasia server on an https address, the same panel opens beside your document.', 'Google Docs berjalan di cloud dan tidak bisa menjangkau aplikasi di komputer Anda. Dengan server Sitasia beralamat https, panel yang sama terbuka di samping dokumen.')}</p>
+        <p class="links"><a class="second" href="${guide}#google-docs">${t('Set it up', 'Cara memasang')}</a><a href="${dockerGuide}">${t('About the server', 'Tentang servernya')}</a></p></div>
+      <figure><img src="${asset('panel-docs.webp')}" alt="${t('The Sitasia panel for Google Docs with a paper selected', 'Panel Sitasia untuk Google Docs dengan satu paper terpilih')}" width="900" height="1530" loading="lazy" decoding="async"><figcaption>${t('The Google Docs panel, opened in a browser', 'Panel Google Docs, dibuka di peramban')}</figcaption></figure>
+    </div>
+  </fieldset>
+  <p class="links also">${t('Reading in Chrome, Edge or Firefox? The browser connector saves the paper you are viewing.', 'Sedang membaca di Chrome, Edge, atau Firefox? Konektor peramban menyimpan paper yang sedang dibuka.')} <a href="${guide}#browser-connector-chrome-edge-firefox">${t('Get the connector', 'Pasang konektornya')}</a></p>
 </section>
 
 <section class="band who" id="who">
@@ -324,7 +410,8 @@ ${sprite}
   <div class="rules">
     <div>
       <h2 data-r>${t('Ready for papers <mark>written in Indonesia</mark>', 'Siap untuk aturan penulisan <mark>di Indonesia</mark>')}</h2>
-      <ul>${rules.map(([a, b], i) => `<li data-r style="--i:${i}"><b>${a}</b><p>${b}</p></li>`).join('')}</ul>
+      <ul>${rules.map(([a, b], i) => `<li data-r style="--i:${i}"><b>${a}</b><p>${b}</p></li>`).join('')}</ul>${lang === 'id' ? `
+      <p class="links"><a href="${BASE}/id/cara-sitasi-dkk">Cara menulis sitasi dengan dkk.</a></p>` : ''}
     </div>
     <fieldset class="duo" data-r><legend>${t('One article in three styles', 'Satu artikel dalam tiga gaya')}</legend>
       <input type="radio" name="duo" id="d0"><label for="d0">APA</label><input type="radio" name="duo" id="d1" checked><label for="d1">Indonesia (dkk.)</label><input type="radio" name="duo" id="d2"><label for="d2">${t('Indonesia, numbered', 'Indonesia, bernomor')}</label>
@@ -346,17 +433,6 @@ ${sprite}
     <div class="sample" aria-live="polite">${[styles.find((s) => s[0] === t('apa', 'indonesia-author-date'))].map(([, name, cite, entry]) => `<p class="tab which">${name}</p>
       <p class="text">${t('Sharing code and data lets other people check your results', 'Membagikan kode dan data membuat orang lain bisa memeriksa hasil Anda')}<span class="gap"> </span><mark>${cite}</mark>.</p>
       <p class="refs">${t('References', 'Daftar pustaka')}</p><p class="entry">${entry}</p>`).join('')}</div>
-  </div>
-</section>
-
-<section class="band write" id="write">
-  <div class="writing">
-    <div>
-      <h2 data-r>${t('Cite without <mark>leaving your document</mark>', 'Sitasi tanpa <mark>meninggalkan dokumen</mark>')}</h2>
-      <p>${t('Search your library from the document, insert the citation, and let Sitasia build the reference list.', 'Cari pustaka langsung dari dokumen, sisipkan sitasinya, dan biarkan Sitasia menyusun daftar pustakanya.')}</p>
-      <ul>${plugins.map(([a, b, c], i) => `<li data-r style="--i:${i}"><a href="${guide}#${c}"><b>${a}</b><span>${b}</span></a></li>`).join('')}</ul>
-    </div>
-    ${shot(`writer-${lang}.webp`, t('A chapter in LibreOffice Writer with citations and a reference list from Sitasia', 'Satu bab di LibreOffice Writer dengan sitasi dan daftar pustaka dari Sitasia'), 1560, 890)}
   </div>
 </section>
 
@@ -393,7 +469,7 @@ ${sprite}
     <fieldset class="old"><legend>${t('I use', 'Saya memakai')}</legend>
       ${Object.keys(moves).map((name, i) => `<input type="radio" name="old" id="o${i}"${i ? '' : ' checked'}><label for="o${i}">${name}</label>`).join('')}
       ${Object.values(moves).map((steps) => `<ol>${steps.map(([a, b]) => `<li><b>${a}</b><p>${b}</p></li>`).join('')}</ol>`).join('\n      ')}
-      <p class="small">${t('Notes written inside the old app may not be part of the export. Keep the old library until you have checked the new one.', 'Catatan di aplikasi lama belum tentu ikut terekspor. Simpan pustaka lama sampai Anda selesai memeriksa yang baru.')} <a href="${REPO}/blob/main/docs/MIGRATION.md">${t('Full guide', 'Panduan lengkap (bahasa Inggris)')}</a></p>
+      <p class="small">${t('Notes written inside the old app may not be part of the export. Keep the old library until you have checked the new one.', 'Catatan di aplikasi lama belum tentu ikut terekspor. Simpan pustaka lama sampai Anda selesai memeriksa yang baru.')} <a href="${BASE}/${t('mendeley-alternative', 'id/alternatif-mendeley')}">${t('Moving from Mendeley, in detail', 'Selengkapnya tentang pindah dari Mendeley')}</a></p>
     </fieldset>
     <div class="haul" aria-hidden="true">
       <div class="from"><p>${t('Old library', 'Pustaka lama')}</p><ul>${'<li></li>'.repeat(5)}</ul></div>
@@ -436,7 +512,7 @@ ${sprite}
   <div class="split" data-r><h2>${t('Download Sitasia', 'Unduh Sitasia')}</h2><p>${t(`Version ${VERSION}. Free, under the MIT licence.`, `Versi ${VERSION}. Gratis, berlisensi MIT.`)}</p></div>
   <p class="phone" hidden data-send="${t('Send the link to my computer', 'Kirim tautan ke komputer')}" data-short="${t('Send link', 'Kirim tautan')}" data-copied="${t('Link copied', 'Tautan disalin')}"><span>${t('Sitasia runs on computers. Open this page there to install it.', 'Sitasia dipasang di komputer. Buka halaman ini di sana untuk memasangnya.')}</span><button class="button" type="button"></button></p>
   <ul class="systems">${systems.map(([id, name, need, files, anchor], n) => `
-    <li data-os="${id}" data-r style="--i:${n}"><h3>${live(id)}<span>${name}</span></h3><p>${need}</p>${files.map(([label, file], i) => `<a class="${i ? 'second' : 'button'}" href="${FILES}/${file}">${label}</a>`).join('')}<a class="how" href="${guide}#${anchor}">${t(`How to install on ${name}`, `Cara memasang di ${name}`)}</a></li>`).join('')}
+    <li data-os="${id}" data-r style="--i:${n}"><h3>${live(id)}<span>${name}</span></h3><p>${need}</p>${files.map(([label, file, count], i) => `<a class="${i ? 'second' : 'button'}" href="${FILES}/${file}" data-count="${count}">${label}</a>`).join('')}<a class="how" href="${guide}#${anchor}">${t(`How to install on ${name}`, `Cara memasang di ${name}`)}</a></li>`).join('')}
   </ul>
   <details class="first" id="first" open data-r><summary>${t('The first time you open it', 'Saat pertama kali dibuka')}</summary>
     <fieldset><legend class="sr">${t('Your system', 'Sistem Anda')}</legend>
@@ -446,12 +522,14 @@ ${sprite}
       <p class="tiny">${t('Drawings, not screenshots. The wording can differ between versions of Windows and macOS.', 'Gambar ilustrasi, bukan tangkapan layar. Tulisannya bisa berbeda di tiap versi Windows dan macOS.')}</p>
     </fieldset>
   </details>
+  <p class="counted">${t('This page counts how often each file is clicked per day. It does not store who clicked.', 'Halaman ini menghitung berapa kali tiap berkas diklik per hari. Siapa yang mengeklik tidak disimpan.')}</p>
   <div class="server"><div><h3>${live('server')}${t('For a lab or campus', 'Untuk lab atau kampus')}</h3><p>${t('Run Sitasia as a web app on your own server, with accounts and shared group libraries.', 'Jalankan Sitasia sebagai aplikasi web di server sendiri, lengkap dengan akun dan pustaka grup.')}</p></div><a class="second" href="${dockerGuide}">${t('Set up with Docker', 'Pasang dengan Docker')}</a></div>
 </section>
 
 <footer class="band">
   <p class="logo"><img src="${asset('symbol.svg')}" alt="" width="36" height="36">Sitasia</p>
   <p>${t('Made by', 'Dibuat oleh')} <a href="${SITE}">Yudha Islami Sulistya</a>. ${t('The code is open on', 'Kodenya terbuka di')} <a href="${REPO}">GitHub</a>. ${t('Found a problem?', 'Menemukan masalah?')} <a href="${REPO}/issues">${t('Report it', 'Laporkan')}</a>.</p>
+  <p>${t('Guides:', 'Panduan:')} <a href="${BASE}/${t('cite-in-word', 'id/sitasi-di-word')}">${t('Cite in Word', 'Sitasi di Word')}</a>, <a href="${BASE}/${t('mendeley-alternative', 'id/alternatif-mendeley')}">${t('Mendeley alternative', 'Alternatif Mendeley')}</a>${lang === 'id' ? `, <a href="${BASE}/id/cara-sitasi-dkk">Cara sitasi dengan dkk.</a>` : ''}</p>
   <p class="small">${t('Screenshots show demo data. They include', 'Tangkapan layar memakai data contoh, termasuk artikel')} <a href="https://doi.org/10.1038/sdata.2016.18">Wilkinson ${t('et al.', 'dkk.')} (2016)</a>, CC BY 4.0. ${t('The citation examples also use', 'Contoh sitasi juga memakai')} <a href="https://doi.org/10.1371/journal.pcbi.1003285">Sandve ${t('et al.', 'dkk.')} (2013)</a> ${t('and', 'dan')} <a href="https://doi.org/10.33096/ilkom.v15i1.1532.124-131">Itsnaini ${t('et al.', 'dkk.')} (2023)</a>. ${t('The citation network comes from', 'Jaringan sitasi berasal dari')} <a href="https://openalex.org">OpenAlex</a>.</p>
 </footer>
 <dialog class="cinema" aria-label="${t('Demo video', 'Video demo')}"><button type="button">${t('Close', 'Tutup')}</button>
@@ -462,7 +540,20 @@ ${sprite}
 </body>
 </html>
 `
+  return [html, { t, lang, film, setup, keys, guide, compare, moves, sprite, icon, asset, asked, clip, head, reel, BASE, SITE, REPO, VERSION, manifest, maker, sources }]
 }
 
-writeFileSync(new URL('en.html', out), page('en'))
-writeFileSync(new URL('id.html', out), page('id'))
+mkdirSync(new URL('id/', out))
+const today = new Date().toISOString().slice(0, 10)
+const map = [[{ en: BASE, id: `${BASE}/id` }]]
+for (const lang of ['en', 'id']) {
+  const [html, parts] = page(lang)
+  writeFileSync(new URL(`${lang}.html`, out), html)
+  for (const { here, html } of articles(parts)) writeFileSync(new URL(`${here[lang].slice(BASE.length + 1)}.html`, out), html)
+}
+for (const here of Object.values(addresses(BASE))) map.push([here])
+writeFileSync(new URL('sitemap.xml', out), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${map.flatMap(([here]) => Object.values(here).map((path) => `<url><loc>${SITE}${path}</loc><lastmod>${today}</lastmod>${here.en && here.id ? Object.entries(here).map(([l, p]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${SITE}${p}"/>`).join('') : ''}</url>`)).join('\n')}
+</urlset>
+`)
