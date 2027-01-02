@@ -2,10 +2,11 @@
 // ground rises, the papers stand on it, and the platforms slide past.
 // Like the first story it is driven by one number, `s`, so it also plays backwards.
 // Without this file, or with reduced motion, the section is a normal page section.
-import { clamp, ease, mix } from './story.js'
+import { BAR, clamp, ease, mix } from './story.js'
 
 const section = document.querySelector('.job')
 const set = section.querySelector('.set')
+const pass = set.querySelector('.pass')
 const $ = (q) => set.querySelector(q)
 const says = [...set.querySelectorAll('.say')]
 const [giant, ground, strip, card, rest, page, doc, chip, slot, list, pin, doi, add] =
@@ -16,7 +17,8 @@ const plats = [...set.querySelectorAll('.plat')]
 const number = doi.textContent
 
 const WORK = 4.7 // screens for the job itself
-const REST = 0.35 // screens of stillness at the end
+const PACE = 1.6 // screens of work that one screen of scroll plays
+const REST = 0.15 // screens of stillness at the end
 const SAY = [[-0.45, -0.1, 0.72, 0.9], [1.02, 1.25, 1.85, 2.05], [2.2, 2.45, 3.02, 3.2], [3.42, 3.68, 4.2, 4.42]]
 let W = 0, H = 0, narrow = false, slide = 1, size = {}, box = {}, room = {}
 
@@ -47,12 +49,13 @@ function measure() {
   const fit = (h) => { const k = Math.min(1, (H - free - 22) / h); return [k, (free + (h * k) / 2) / H] }
   room = { top: free / H, card: fit(size.field + size.rest)[0], page: fit(size.page[1]), doc: fit(size.doc[1]) }
   slide = strip.scrollWidth
-  section.style.height = `${Math.round(H * (1 + WORK + travel() + REST))}px`
+  section.style.height = `${Math.round(H * (1 + WORK / PACE + travel() + REST))}px`
 }
 // The strip starts off the right edge and stops when its last card is in full view.
-const travel = () => (slide / W) * (narrow ? 0.62 : 0.85)
+const travel = () => (slide / W) * (narrow ? 0.34 : 0.55)
 
 function render(s) {
+  put(pass, 0, 0, 1, 0, ease(-0.1, 0.1, s) * (1 - ease(WORK - 0.45, WORK - 0.2, s)))
   const edge = H * (narrow ? 0.46 : 0.5)
   says.forEach((el, i) => {
     const [a, b, c, d] = SAY[i], on = ease(a, b, s), off = ease(c, d, s)
@@ -131,7 +134,8 @@ export function work() {
   const tick = (now) => {
     if (!running) return
     const dt = Math.min(64, now - last); last = now
-    const to = -section.getBoundingClientRect().top / H
+    const raw = (BAR - section.getBoundingClientRect().top) / H
+    const to = raw < 0 ? raw : raw < WORK / PACE ? raw * PACE : WORK + raw - WORK / PACE
     s = s === null || Math.abs(to - s) > 2.5 ? to : s + (to - s) * (1 - Math.exp(-dt / 120))
     render(s)
     requestAnimationFrame(tick)
@@ -147,6 +151,6 @@ export function work() {
     const plat = e.target.closest('.plat')
     if (!plat || !e.target.matches(':focus-visible')) return
     const r = clamp((W - (W - plat.offsetWidth) * 0.6 + plat.offsetLeft) / slide)
-    scrollTo({ top: section.offsetTop + H * (WORK + r * travel()), behavior: 'instant' })
+    scrollTo({ top: section.offsetTop - BAR + H * (WORK / PACE + r * travel()), behavior: 'instant' })
   })
 }

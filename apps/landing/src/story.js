@@ -1,6 +1,9 @@
 // The scroll story: scattered papers become a citation network, then rows in the
 // Sitasia window. One number, `s` (screens scrolled inside the section), drives
 // everything, so scrolling back plays it in reverse.
+// One paper, with an orange ribbon, starts behind the sheet on the first screen and
+// travels through the story. The same ribbon marks it in the reader, in the second story
+// and behind the first download card.
 // Without this file, or with reduced motion, the section is a normal page section.
 
 // Title, byline, group, place in the network (-1..1), row in the library window.
@@ -26,16 +29,22 @@ const PAPERS = [
 ]
 // Who cites whom among these papers, as recorded by OpenAlex on 2 January 2027.
 const CITES = [[2, 3], [2, 5], [9, 3], [4, 3], [9, 4], [4, 6], [10, 4], [10, 9], [10, 8], [6, 14], [11, 6], [15, 14], [0, 12]]
+const THREAD = 1 // the paper with the ribbon
 // The app's own colours: dark-theme teal text, orange, yellow, and white.
 const COLOR = { ml: [147, 231, 237], health: [240, 107, 70], review: [242, 183, 5], open: [255, 255, 255] }
+// The bar above the stage, and how many screens of story one screen of scroll plays.
+export const BAR = 56
+const PACE = 1.45, END = 3.75
 const TEAL = [14, 90, 95], CANVAS = [247, 249, 249]
 
+const home = document.querySelector('.sheet .paper')
 const section = document.querySelector('.story')
 const stage = section.querySelector('.stage')
 const canvas = stage.querySelector('canvas')
 const g = canvas.getContext('2d')
 const [capA, capB, finale] = stage.querySelectorAll('.cap')
 const frame = stage.querySelector('.window')
+const pass = stage.querySelector('.pass')
 const covers = [...frame.querySelectorAll('i')]
 
 export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
@@ -50,6 +59,7 @@ const rand = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
 const degree = PAPERS.map((_, i) => CITES.filter((c) => c.includes(i)).length)
 
 let W = 0, H = 0, dpr = 1, narrow = false, sprites = [], win = null, sheet = 0
+let courier = null, rest = null // the paper while it is outside the canvas, and where it waits
 
 function drawSprite([title, byline], i) {
   const c = document.createElement('canvas'), w = 300, h = 392
@@ -72,6 +82,10 @@ function drawSprite([title, byline], i) {
     if (n === marked || n === marked + 1) { x.fillStyle = '#fbe08a'; x.fillRect(23, y - 5, wide + 6, 15) }
     x.fillStyle = '#c6d2d2'; x.fillRect(26, y, wide, 5)
   }
+  if (i === THREAD) {
+    x.fillStyle = '#d94e28'
+    x.beginPath(); x.moveTo(w - 50, 0); x.lineTo(w - 24, 0); x.lineTo(w - 24, 66); x.lineTo(w - 37, 52); x.lineTo(w - 50, 66); x.fill()
+  }
   return c
 }
 
@@ -80,14 +94,31 @@ function measure() {
   dpr = Math.min(devicePixelRatio || 1, 1.75)
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr)
   sheet = narrow ? Math.min(W * 0.27, H * 0.15) : Math.min(W * 0.115, H * 0.2, 210)
+  section.style.height = `${Math.round(H * (1 + END / PACE))}px`
   let x = 0, y = 0
   for (let el = frame; el && el !== stage; el = el.offsetParent) { x += el.offsetLeft; y += el.offsetTop }
   win = { x: x + frame.offsetWidth / 2, y, w: frame.offsetWidth, h: frame.offsetHeight }
+  x = 0; y = 0
+  for (let el = home; el; el = el.offsetParent) { x += el.offsetLeft; y += el.offsetTop }
+  const w = Math.min(home.offsetWidth * 0.5, 250, (home.offsetHeight - 20) / 1.307)
+  rest = { x: x + home.offsetWidth - 30 - w / 2, y: y - 30 + (w * 1.307) / 2, w, turn: 0.055 }
+  if (courier && !courier.dataset.away) carry(0)
+}
+
+// Moves the paper from behind the sheet (0) to its place among the scattered papers (1).
+function carry(t, p = null, top = 0) {
+  const gone = t >= 1
+  courier.dataset.away = gone || t > 0 ? '1' : ''
+  courier.style.visibility = gone ? 'hidden' : 'visible'
+  if (gone) return
+  const x = p ? mix(rest.x, p.x, t) : rest.x, y = p ? mix(rest.y, p.y + top + scrollY, t) + Math.sin(t * Math.PI) * (narrow ? 0 : 40) : rest.y
+  const w = p ? mix(rest.w, p.w, t) : rest.w, turn = p ? mix(rest.turn, p.turn, t) - Math.sin(t * Math.PI) * 0.25 : rest.turn
+  courier.style.transform = `translate3d(${(x - 150).toFixed(1)}px,${(y - 196).toFixed(1)}px,0) rotate(${turn.toFixed(4)}rad) scale(${(w / 300).toFixed(4)})`
 }
 
 // Where paper i floats while everything is scattered. The middle stays free for the words.
 function scattered(i) {
-  const depth = 0.62 + rand(i, 1) * 0.72
+  const depth = i === THREAD ? 1.36 : 0.62 + rand(i, 1) * 0.72 // the ribbon paper lies on top
   if (narrow) {
     const top = i % 2 ? 1 : -1, n = Math.floor(i / 2)
     return [W * (0.5 + ((n % 3) - 1) * 0.37 + (rand(i, 7) - 0.5) * 0.14), H * (0.5 + top * (0.25 + Math.floor(n / 3) * 0.12 + rand(i, 8) * 0.04)), depth * 0.9]
@@ -125,6 +156,7 @@ const show = (el, v, y) => {
 
 let px = 0, py = 0, tx = 0, ty = 0
 function render(s, time) {
+  show(pass, ease(-0.1, 0.1, s) * (1 - ease(2.9, 3.15, s)), 0)
   const ground = ease(2.6, 3.15, s)
   stage.style.backgroundColor = rgb(blend(TEAL, CANVAS, ground))
 
@@ -137,11 +169,12 @@ function render(s, time) {
 
   const rise = out(2.55, 3.5, s), angle = (1 - rise) * 0.84, lift = (1 - rise) * H * 0.62
   frame.style.opacity = ease(2.55, 2.85, s).toFixed(3)
+  frame.style.setProperty('--tag', ease(3.3, 3.55, s).toFixed(3))
   frame.style.transform = `translate3d(0,${lift.toFixed(1)}px,0) perspective(${DEPTH}px) rotateX(${angle.toFixed(4)}rad)`
 
   g.setTransform(dpr, 0, 0, dpr, 0, 0)
   g.clearRect(0, 0, W, H)
-  if (s > 3.95) { covers.forEach((el) => { el.style.opacity = 0 }); return }
+  if (s > 3.65) { covers.forEach((el) => { el.style.opacity = 0 }); return }
 
   const at = PAPERS.map(([, , group, , , row], i) => {
     const order = row < 0 ? 2 + (i % 5) : row
@@ -159,7 +192,7 @@ function render(s, time) {
     let w = sheet * depth * (1 + (1 - arrive) * 1.1), h = w * 1.307
     let turn = (rand(i, 4) - 0.5) * 0.5 + (1 - arrive) * (rand(i, 5) - 0.5) * 1.6
 
-    const [nx, ny] = network(i), r = (narrow ? 5 : 8) + degree[i] * (narrow ? 1.6 : 3)
+    const [nx, ny] = network(i), r = (narrow ? 5 : 8) + degree[i] * (narrow ? 1.6 : 3) + (i === THREAD ? 3 : 0)
     const arc = Math.sin(join * Math.PI) * (rand(i, 6) - 0.5) * H * 0.22
     x = mix(x, nx + px * 14, join); y = mix(y, ny + py * 10, join) + arc
     w = mix(w, r * 2, join); h = mix(h, r * 2, join); turn *= 1 - join
@@ -178,6 +211,11 @@ function render(s, time) {
     } else if (row >= 0) covers[row].style.opacity = 1
     return { i, x: x + wave[0], y: y + wave[1], w, h, turn, depth, join, land, arrive, color: COLOR[group], r: row }
   })
+
+  // Until the section has settled, the ribbon paper is an element above the page, not a drawing.
+  const from = Math.max(-0.72, (BAR - section.offsetTop) / H + 0.04), trip = ease(from, narrow ? -0.12 : 0.12, s)
+  const top = section.getBoundingClientRect().top
+  carry(trip, at[THREAD], Math.max(BAR, top))
 
   // Citations: each line grows from the newer paper to the one it cites.
   const fade = 1 - ease(2.45, 2.7, s)
@@ -198,7 +236,7 @@ function render(s, time) {
     // While the section is still sliding in, papers fade before its top edge instead of being cut.
     const edge = mix(1, clamp((p.y - p.h * 0.6) / 110), ease(0, -0.14, s))
     const seen = clamp(p.arrive * 2.5) * gone * edge
-    if (seen < 0.01) continue
+    if (seen < 0.01 || (p.i === THREAD && trip < 1)) continue
     g.save()
     g.globalAlpha = seen
     g.translate(p.x, p.y); g.rotate(p.turn)
@@ -216,7 +254,11 @@ function render(s, time) {
       g.drawImage(sprites[p.i], -p.w / 2, -p.h / 2, p.w, p.h)
     }
     g.restore()
-    const label = ease(0.85, 1, p.join) * fade * (narrow && degree[p.i] < 2 ? 0 : 1)
+    const label = ease(0.85, 1, p.join) * fade * (narrow && degree[p.i] < 2 && p.i !== THREAD ? 0 : 1)
+    if (p.i === THREAD && label > 0) { // the ribbon becomes a ring
+      g.globalAlpha = label; g.strokeStyle = '#f06b46'; g.lineWidth = narrow ? 2.5 : 3.5
+      g.beginPath(); g.arc(p.x, p.y, p.w / 2 + (narrow ? 5 : 7), 0, 7); g.stroke(); g.globalAlpha = 1
+    }
     if (label > 0) {
       g.globalAlpha = label; g.fillStyle = '#fff'; g.textAlign = 'center'
       g.font = `550 ${narrow ? 12 : 14}px Inter, sans-serif`
@@ -230,13 +272,20 @@ function render(s, time) {
 
 export function start() {
   section.classList.add('on')
+  courier = document.createElement('canvas')
+  courier.className = 'courier'; courier.width = 420; courier.height = 549
+  courier.setAttribute('aria-hidden', 'true')
+  document.body.append(courier)
   measure()
-  const ready = () => { sprites = PAPERS.map(drawSprite) }
+  const ready = () => {
+    sprites = PAPERS.map(drawSprite)
+    courier.getContext('2d').drawImage(sprites[THREAD], 0, 0)
+  }
   ready()
   document.fonts.load('600 25px Newsreader').then(() => document.fonts.load('500 15px Inter')).then(ready)
 
   let s = null, last = 0, running = false
-  const goal = () => -section.getBoundingClientRect().top / H
+  const goal = () => { const r = (BAR - section.getBoundingClientRect().top) / H; return r > 0 ? r * PACE : r }
   const tick = (now) => {
     if (!running) return
     const dt = Math.min(64, now - last); last = now
@@ -250,9 +299,10 @@ export function start() {
   // Nothing runs while the section is off screen.
   new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting && !running) { running = true; last = performance.now(); s = null; requestAnimationFrame(tick) }
-    else if (!entry.isIntersecting) running = false
+    else if (!entry.isIntersecting) { running = false; carry(entry.boundingClientRect.top > 0 ? 0 : 1) }
   }, { rootMargin: '10% 0px' }).observe(section)
   new ResizeObserver(measure).observe(stage)
+  new ResizeObserver(measure).observe(home.closest('.hero'))
   new ResizeObserver(measure).observe(frame)
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
     addEventListener('pointermove', (e) => { tx = e.clientX / innerWidth - 0.5; ty = e.clientY / innerHeight - 0.5 }, { passive: true })

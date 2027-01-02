@@ -1,0 +1,17 @@
+[
+ {
+  "id": "apa",
+  "cite": "(Itsnaini et al., 2023)",
+  "entry": "Itsnaini, Q. A., Hayaty, M., Putra, A. D., & Jabari, N. A. (2023). Abstractive Text Summarization using Pre-Trained Language Model \"Text-to-Text Transfer Transformer (T5)\". <i>ILKOM Jurnal Ilmiah</i>, <i>15</i>(1), 124–131. https://doi.org/10.33096/ilkom.v15i1.1532.124-131"
+ },
+ {
+  "id": "indonesia-author-date",
+  "cite": "(Itsnaini dkk., 2023)",
+  "entry": "Itsnaini, Q. A., M. Hayaty, A. D. Putra, dan N. A. Jabari. (2023). Abstractive Text Summarization using Pre-Trained Language Model \"Text-to-Text Transfer Transformer (T5)\". <i>ILKOM Jurnal Ilmiah</i>, 15(1), hal. 124–131. https://doi.org/10.33096/ilkom.v15i1.1532.124-131."
+ },
+ {
+  "id": "indonesia-ieee",
+  "cite": "[1]",
+  "entry": "[1] Q. A. Itsnaini, M. Hayaty, A. D. Putra, dan N. A. Jabari, “Abstractive Text Summarization using Pre-Trained Language Model \"Text-to-Text Transfer Transformer (T5)\",” <i>ILKOM Jurnal Ilmiah</i>, vol. 15, no. 1, hal. 124–131, 2023, doi: 10.33096/ilkom.v15i1.1532.124-131."
+ }
+]
